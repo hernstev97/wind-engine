@@ -158,12 +158,16 @@ template <class Sample> std::string write_png(const fs::path& path, Sample sampl
   state.info_png.color.colortype = LCT_RGB;
   state.encoder.auto_convert = 0;
   state.encoder.filter_strategy = LFS_ZERO;
-  // Keep the presentation images compact. Use DEFLATE stored blocks for
-  // local debug planes, which still undergo the same lossless disk readback.
-  if (path.filename() != "rgb.png" && path.filename() != "window.png") {
-    state.encoder.zlibsettings.btype = 0;
+  auto& compression = state.encoder.zlibsettings;
+  if (path.filename() == "rgb.png" || path.filename() == "window.png") {
+    compression.windowsize = 2048;
+  } else {
+    // Short, eager matches capture the repeated scalar and ID runs without
+    // long dictionary searches. Keep every diagnostic plane lossless.
+    compression.windowsize = 256;
+    compression.nicematch = 32;
+    compression.lazymatching = 0;
   }
-  state.encoder.zlibsettings.windowsize = 2048;
   Bytes encoded;
   if (const auto error = lodepng::encode(encoded, input, width, height, state)) {
     reject(3, "PNG_ENCODE", lodepng_error_text(error));

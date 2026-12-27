@@ -169,6 +169,14 @@ def verify(root, files, metrics):
             "unmatched calibration target")
     require(files["proof/before/view-0/rgb.png"] == files["proof/recovery/view-0/window.png"],
             "active pipeline did not recover")
+    # Compare the sky above the UI as well as the scene below it. A mapped
+    # client can still have black rows during the desktop's opening animation.
+    with Image.open(proof / "before/view-0/rgb.png") as original:
+        sky = np.asarray(original)[:12]
+    for frame in ("window-before", "window-rejected", "window-after", "window-gtao-off",
+                  *(f"reload-{i:02}" for i in range(1, 31))):
+        with Image.open(proof / (frame + ".png")) as candidate:
+            require(np.array_equal(sky, np.asarray(candidate)[:12]), "incomplete client: " + frame)
     valid = read(proof / "recovery/report.json")
     require(valid["shader_rejections"] == 2 and valid["shader_reloads"] == 5 and
             valid["asset_rejections"] == 2, "missing live failure")

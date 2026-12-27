@@ -49,7 +49,12 @@ class Window:
         image = self.window.get_image(0, 0, size.width, size.height, X.ZPixmap, 0xffffffff)
         if not image or image.depth not in (24, 32):
             raise RuntimeError("Need a 24/32-bit X11 drawable")
-        return np.frombuffer(image.data, np.uint8).reshape(540, 960, 4)[:, :, 2::-1]
+        frame = np.frombuffer(image.data, np.uint8).reshape(540, 960, 4)[:, :, 2::-1]
+        # A newly mapped X11 client may still be sliding into view. Both
+        # calibration shots have a lit sky edge and a lit terrain edge.
+        if not frame[0].any() or not frame[-1].any():
+            return None
+        return frame
 
     def wait(self, predicate, timeout=5.0):
         deadline = time.monotonic() + timeout
@@ -103,9 +108,7 @@ def record(bin_dir, folder, env, *args):
                 remaining = start + index / 24 - time.perf_counter()
                 if remaining > 0:
                     time.sleep(remaining)
-                frame = window.pixels()
-                if frame is None:
-                    raise RuntimeError("Window no longer mapped")
+                frame = window.wait(lambda _: True, timeout=.25)
                 frames.append(frame.tobytes())
         finally:
             window.close()
