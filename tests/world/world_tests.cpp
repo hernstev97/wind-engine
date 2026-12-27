@@ -377,7 +377,7 @@ void terrain_profiles() {
 
 void volumetric_queries() {
   // The unnormalized ray lands exactly on the common edge at t = 1.
-  // Independently rounded barycentric tests used to miss both outer samples.
+  // Independently rounded barycentric tests could reject both adjacent faces.
   TerrainChunkMesh quad;
   quad.positions = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
   quad.triangles = {{{0, 1, 2}, 1}, {{0, 2, 3}, 2}};
