@@ -43,6 +43,27 @@ The GPU needs Vulkan 1.3, dynamic rendering, synchronization2, maintenance4,
 multi-draw indirect, six color attachments and a graphics/compute queue with
 timestamps. The editor also needs presentation support. CPU devices are excluded.
 
+## Interactive editor
+
+The [editor quick start](../human/overview.md#try-the-editor) uses a private
+copy of `examples/editor/scene.json`. With no arguments the editor opens that
+example directly at 1280 × 720. Save writes to the open file. Use `--height`
+540, 720 or 1080 for interaction. File captures require 960 × 540.
+
+The interactive window watches the scene and Slang sources. A shader
+directory passed to `--watch-shader` reloads all nine entries from one
+generation, including changes to shared includes. Each module must pass
+SPIR-V validation and reflection. `--live-asset DIR` loads a static glTF,
+buffer and PNG together. See the [editor report](../../reports/wind-4/README.md)
+for the asset example and [IPC contract](command-protocol.md#live-editor-commands)
+for shared undo. Invalid reloads retain the last valid scene.
+
+Play starts an isolated Jolt run. Stopp restores the draft and camera.
+F9 records a short CPU repro. Press P or **GPU pausieren** to release device
+resources and the lock. The CPU keeps drawing the last frame and controls.
+Undo and redo remain available. If resumption returns `GPU_BUSY`, keep the
+still image and retry after the current owner exits.
+
 ## Terrain at the four-chunk junction
 
 The [terrain reference](../reference/terrain.md) fixes the overview, rock
@@ -140,7 +161,7 @@ Use `--watch-shader engine/render_vk/shaders/composite.slang` to replace
 differ from the embedded shader. Slang compiles a private candidate. SPIR-V validation
 and reflection must both succeed and the interface signature must match
 the active pipeline. Syntax and layout changes are rejected with diagnostics.
-Other entries and edits to included files require a build.
+Use [directory mode](#interactive-editor) to reload other entries and includes.
 
 For the extended bundle, `scripts/verify_pbr.py` measures movement of the
 rock at tick 0 from x = −30 mm to x = −810 mm. It verifies the X11 client,
@@ -162,6 +183,9 @@ The benchmark changes only ticks across fresh captures. Its 30 live reloads
 measure rock placement edits. These tests make no 1080p gameplay claim.
 
 ## Verification
+
+Run the [30-second visual preflight](anti-friction-rules.md#30-second-visual-preflight)
+on the saved pilot before any long benchmark or review package.
 
 A desktop X11 session or XWayland with a mapped, unobscured 960 × 540 client
 is required for the window proof. Install NumPy, Pillow and python-xlib for

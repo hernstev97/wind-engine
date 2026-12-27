@@ -2,6 +2,8 @@
 
 Run these commands at the repository root with Python 3.12 or newer. Setup is
 the only step that downloads missing archives. It needs no administrator access.
+Install NumPy and Pillow for the offline image and acceptance tests in
+`contracts.build_tools`. They run in all four CPU presets.
 
 | Build | One-time setup | Offline verification |
 | --- | --- | --- |

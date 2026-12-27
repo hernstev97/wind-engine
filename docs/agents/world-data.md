@@ -59,8 +59,9 @@ begin with a letter or digit. Every axis is bounded to ±32,000 mm.
 
 | Operation | Additional fields | Effect |
 | --- | --- | --- |
-| `terrain.stroke` | `center_mm` (XY), `radius_mm`, nonzero signed `delta_mm`, `falloff`, optional `profile` | Adds a radial displacement, rounded to millimeters and clamped to the vertical range. |
+| `terrain.stroke` | `center_mm` (XY), `radius_mm`, nonzero signed `delta_mm`, `falloff`, optional `profile` and `trail_mm` | Applies one displacement per vertex along a stroke, rounded to millimeters and clamped to the vertical range. |
 | `lake` | `center_mm` (XY), `radius_mm`, `depth_mm`, `water_level_mm`, `falloff`, optional `wet_band_mm` | Lowers the bed toward level minus depth. Strokes can raise it again. The free surface stays at the authored level. |
+| `lake.level` | `lake_id`, `water_level_mm` | Changes the surface level of an active lake without excavating the basin again. |
 | `path` | `points_mm` (2–128 XY pairs), `width_mm` | Marks cells within half the width of the polyline. Adjacent points must differ. |
 | `place` | `position_mm` (XYZ), `prefab` | Records a manual placement at an explicit world position. The command ID is its persistent ID. |
 | `play`, `stop` | None | Change playback state. New worlds start stopped. |
@@ -77,6 +78,9 @@ coordinate must connect to a flooded triangle along positive mesh edges at
 the same lake level. This keeps a hollow behind a dry ridge dry even if it
 falls inside the brush and below the upper edge of the band.
 
+The optional `trail_mm` array adds 1–127 XY samples after `center_mm`.
+Consecutive points must differ. The strongest local brush weight applies
+once per stroke. Undo removes the entire stroke in one transaction.
 The default `plain` stroke raises or lowers the ground. A negative `crater`
 stroke adds a raised lip with a peak 18% of the stroke magnitude at 78% of
 the radius. The `ridge` profile modulates the flank with seeded world-space

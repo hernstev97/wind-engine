@@ -1,9 +1,36 @@
 # Wind Engine
 
 Wind Engine is a C++20 engine for building and testing small 3D worlds on Linux.
-You can already dig a lake, lay out a path and replay edits from a text file.
-The window shows calibration scenes. The tools for drawing those edits directly
-in the viewport are still [on the roadmap](roadmap.md).
+At `0ad1066`, you can shape a hillside in the editor, roll a ball down it,
+dig a basin across its path and replay the experiment. You can also edit
+the world from a terminal with no graphics driver.
+
+## Try the editor
+
+After the [graphics build](../../README.md#run-the-foundation-on-linux),
+close any other graphics client. **Save writes to the open scene.** Start
+with a new copy so you can keep the original for comparison.
+
+```sh
+mkdir -p runs
+work=$(mktemp -d runs/editor-XXXXXXXX)
+cp examples/editor/scene.json "$work/scene.json"
+build/release/bin/wind_editor "$work/scene.json" --height 720 --ipc "$work/editor.sock"
+```
+
+1. Select **Gelände → Heben** and drag a short ridge just downhill of the
+   ball. Release the mouse to commit the whole stroke.
+2. Press **Play** and watch the Jolt ball for five seconds. **Stopp**
+   returns you to the draft and its camera.
+3. Use **See → Mulde** to dig a basin across the first route. Play again,
+   stop, then press **Ctrl+Z** to recover the first route. **Ctrl+Y**
+   restores the basin. **See → Pegel** changes only its water level.
+
+[Editor v1 (WIND-4)](../../reports/wind-4/README.md) shares undo history
+with commands sent over the optional local socket. It reloads scenes,
+shaders and supported static assets live. **GPU pausieren** releases the GPU
+in one click and leaves the controls available over a still image.
+The [1080p ball benchmark](status.md#editor-v1) averaged 457 FPS with GTAO.
 
 ## Try a lake edit
 
@@ -39,6 +66,10 @@ The [world guide](../agents/world-data.md) continues with undo, redo and replay.
    shows how a scanned rock, material samples and their shadows compare with
    a separate Blender Cycles rendering.
 
-The [status page](status.md) lists which parts work together today. Phase 0
-ends with a single mountain-and-lake scene that a person can edit, play,
-save and reopen without writing code.
+## What comes next
+
+The CPU grass packer and culler handle 106,120 instances in the test meadow.
+The [unit-07 character](default-robot.md) ships as four GLBs with five preview
+sheets. All four passed Khronos validation with zero errors and zero warnings.
+The [roadmap](roadmap.md) tracks their Vulkan integration and the planned
+water pass for a visible lake bed, light absorption with depth and refraction.

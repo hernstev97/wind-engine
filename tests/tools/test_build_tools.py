@@ -143,14 +143,57 @@ endif()
         self.assertIn("6 translation units, 0 failed", out)
         times = json.loads(report.read_text())["slowest"]
         self.assertEqual(len(times), 5)
-        self.assertEqual(times, sorted(times, key=lambda row: -row["ms"]))
+        self.assertEqual(times, sorted(times, key=lambda row: -row["wall_ms"]))
         for row in times:
-            self.assertGreater(row["ms"], 0)
-            self.assertIn(f"{row['ms']:.2f} ms  {row['source']}", out)
+            self.assertEqual(row["ms"], row["wall_ms"])
+            self.assertGreater(row["wall_ms"], 0)
+            self.assertGreater(row["cpu_ms"], 0)
+            self.assertIn(f"wall {row['wall_ms']:10.2f} ms  CPU (user+sys) {row['cpu_ms']:10.2f} ms"
+                          f"  {row['source']}", out)
         self.addCleanup(self.extra.write_text, self.extra.read_text())
         self.extra.write_text("#error full-build failure\n")
         self.assertIn("1 failed", self.run_tool(*self.tidy, code=1))
         self.assertIn("0 failed", self.run_tool(*self.tidy, "--cpu-only"))
+
+    def test_parallel_tidy_accounts_for_only_its_own_child(self):
+        worker = self.focus / "timing probe"
+        worker.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys, time
+
+def wait_for(path):
+    deadline = time.monotonic() + 10
+    while not path.exists():
+        if time.monotonic() > deadline:
+            raise TimeoutError(path)
+        time.sleep(.005)
+
+ready, done = (Path(__file__).with_name(k) for k in ('ready', 'done'))
+if Path(sys.argv[-1]).stem == 'one':
+    ready.touch()
+    wait_for(done)
+    time.sleep(.15)
+else:
+    wait_for(ready)
+    start = time.process_time()
+    while time.process_time() - start < .15:
+        pass
+    done.touch()
+    print('diagnostic' * 20000)
+    sys.exit(7)
+""")
+        worker.chmod(0o755)
+        report = self.focus / "parallel.json"
+        out = self.run_tool(sys.executable, "scripts/tidy.py", worker, self.focus, "-j", "2",
+                            "--files", self.module / "one.cpp", self.module / "two.cpp",
+                            "--report", report, code=1)
+        self.assertIn("diagnostic" * 20000, out)
+        rows = {Path(r["source"]).stem: r for r in json.loads(report.read_text())["slowest"]}
+        sleeper, busy = rows["one"], rows["two"]
+        self.assertEqual((sleeper["exit"], busy["exit"]), (0, 7))
+        self.assertGreaterEqual(busy["cpu_ms"], 145)
+        self.assertGreater(sleeper["wall_ms"] - sleeper["cpu_ms"], 120)
+        self.assertLess(sleeper["cpu_ms"], busy["cpu_ms"] / 2)
 
     def test_changed_includes_transitive_consumers(self):
         cmd = (*self.tidy, "--cpu-only", "--changed", "HEAD")
@@ -193,4 +236,8 @@ endif()
 
 
 if __name__ == "__main__":
+    # CTest invokes this file directly. Discovery already finds both modules.
+    from test_offline_acceptance import OfflineAcceptance
+    from test_offline_visual import OfflineVisual
+
     unittest.main()

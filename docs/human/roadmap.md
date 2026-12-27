@@ -2,17 +2,27 @@
 
 ## Phase 0 — Build one editable scene
 
-The [current components](status.md) have separate tests and calibration scenes.
-The next test is a person building and playing a small mountain-and-lake world
-in one viewport. The planning limit is 14 days and 24 hours of hands-on work,
-with a go/no-go review at 12 hours.
+At `0ad1066`, the [working components](status.md) cover three parts of this goal.
+
+- **WIND-4** delivered editor v1 with terrain and lake brushes, Play/Stopp
+  for the Jolt ball, live reload, shared undo over local IPC and one-click GPU
+  pause. The rolling-ball benchmark averaged 457 FPS at 1080p with GTAO.
+- **WIND-6** delivered the CPU packer and reference culler. The test meadow
+  has 106,120 packed instances.
+- **WIND-8** delivered [unit-07](default-robot.md) as a Blender scene, four
+  GLBs and five preview sheets. All four files passed Khronos validation with
+  zero errors and zero warnings.
+
+The planning limit is 14 days and 24 hours of hands-on work, with a go/no-go
+review at 12 hours.
 
 | Work left | How to tell it works |
 | --- | --- |
-| Interactive editor v1 | Sculpt terrain, draw a lake and a path, place objects and switch between play and stop. Each completed edit goes through the same command history as `worldctl`. |
-| Compute grass | Place at least 100,000 valid blades. Draw at least 25,000 in the close view. At least 90% of visible, untouched blades must bend by 1 cm or more. Check moving gusts and persistent tracks against a wind-off capture. |
-| Default robot | Build the [one-meter rigid character](default-robot.md) and verify the mechanical pivots and gripper motion against the [specification](../agents/default-robot-spec.json). |
-| Integrated scene | Join four 32 m chunks into a 64 × 64 m landscape. Include a sculpted mountain, lake and wet shore, a path, the scanned rock, moving grass, a rolling sphere and a six-plank footbridge that can lose a support. |
+| Paths, placement and bridge (WIND-5) | Draw a path, place objects and test the six-plank bridge in the viewport. Undo each edit through the shared command history. |
+| Compute grass (WIND-6) | Compare compute results with the CPU reference. Draw at least 25,000 of at least 100,000 valid blades in the close view. At least 90% of visible, untouched blades must bend by 1 cm or more. Check gusts and persistent tracks against a wind-off capture. |
+| Vulkan character (WIND-8) | Load the rigid robot in the engine. Check its scale, mechanical pivots and gripper motion against the [specification](../agents/default-robot-spec.json). |
+| Planned water pass | See the lake bed in shallow water. Check depth-dependent absorption and refraction against the same view with each effect switched off. |
+| Integrated scene (WIND-7) | Edit, save and reopen the 64 × 64 m landscape with a mountain, lake, wet shore, path, scanned rock, moving grass, rolling sphere and a footbridge that can lose a support. Repeat the performance checks in this scene. |
 
 **Five-minute usability test.** A person must be able to sculpt the hill, add
 the lake and path, undo and redo an edit, place the bridge and sphere, trigger

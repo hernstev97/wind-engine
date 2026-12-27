@@ -92,6 +92,17 @@ def configure_command(name, build):
             "-DWIND_EXTERNAL_PHYSICS_DIR:PATH=", f"-DWIND_SANITIZER={PRESETS[name]}")
 
 
+def tool_tests(output):
+    cases = re.findall(r"^(test_\w+) \(.+\) \.\.\. ok$", output, re.MULTILINE)
+    gates = {"test_parallel_tidy_accounts_for_only_its_own_child",
+             "test_resume_reuses_only_unchanged_successes", "test_handoff_uses_frozen_head_and_rejects_tampering",
+             "test_occluded_view_then_visible_in_all_views", "test_still_then_motion_only_in_the_target",
+             "test_clipped_and_blank_then_readable_label"}
+    require(gates <= set(cases) and f"Ran {len(cases)} tests in " in output,
+            "missing or skipped offline tool checks")
+    return cases
+
+
 def preset(report, name, jobs):
     build = BUILD / name
     sanitizer = PRESETS[name]
@@ -119,7 +130,8 @@ def preset(report, name, jobs):
     report["code"] = name + ".ctest"
     cases = build / "cases.xml"
     cases.unlink(missing_ok=True)
-    run(report, "ctest", "--preset", name, "--test-dir", build, "-j", jobs, "--output-junit", cases.name)
+    run(report, "ctest", "--preset", name, "--test-dir", build, "-j", jobs,
+        "--test-output-size-passed", "16384", "--output-junit", cases.name)
     tests = ET.parse(cases).findall("testcase")
     passed = {t.get("name"): t.findtext("system-out") for t in tests if t.get("status") == "run"}
     required = {"contracts.headers", "contracts.cpu_links", "contracts.toolchain", "contracts.build_tools",
@@ -130,6 +142,7 @@ def preset(report, name, jobs):
         required.add("nature.allocations")
     require(len(passed) == len(tests) and required <= passed.keys(), "missing or skipped CPU tests")
     report["presets"][name] = {"passed": sorted(passed), "graphics": False, "sanitizer": sanitizer,
+                               "tool_tests": tool_tests(passed["contracts.build_tools"]),
                                "cpu_targets": sorted(modules.binaries), "cpu_units": len(modules.sources),
                                "links_checked": len(artifacts),
                                "binaries_sha256": {p.name: sha256(p) for p in artifacts if p.suffix != ".a"}}
@@ -162,6 +175,13 @@ def hygiene(report, jobs):
     tidy = json.loads(timings.read_text())
     require(tidy["count"] == len(modules.sources) and tidy["failed"] == 0,
             "incomplete CPU clang-tidy coverage")
+    slowest = tidy["slowest"]
+    require(len(slowest) == min(5, tidy["count"]) and
+            all(row["exit"] == 0 and row["ms"] == row["wall_ms"] and
+                all(type(row[k]) in (float, int) and math.isfinite(row[k]) and row[k] > 0
+                    for k in ("wall_ms", "cpu_ms")) for row in slowest) and
+            slowest == sorted(slowest, key=lambda row: -row["wall_ms"]),
+            "incomplete CPU or wall timings")
     run(report, "clang-tidy", "--quiet", "--config-file=.clang-tidy", SOURCE, "--", *FLAGS)
     report["hygiene"] = {"format_files": len(files), "project_tidy": tidy["summary"],
                          "tidy": tidy, "probe_tidy": True}
