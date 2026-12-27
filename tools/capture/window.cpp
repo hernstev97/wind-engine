@@ -29,16 +29,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
     const auto prior_count = reload_count;
     const auto before = world->snapshot();
     const auto was_paused = paused;
-    if (watcher.changes() & scene_changed) {
-      auto status = load_scene();
-      feedback(status);
-      if (status) {
-        ++reload_count;
-        notice = "Szene geladen";
-      } else {
-        ++rejected_reloads;
-      }
-    }
+    reloads.poll(*this, renderer);
     const auto event = editor->poll();
     if (event.action == Action::toggle_gpu && !paused) {
       brush.reset();
@@ -65,6 +56,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
         const auto old = metrics;
         require(renderer.start(*lock, config.gpu, metrics, &editor->target()));
         accumulate(metrics, old);
+        reloads.restore(renderer);
         paused = false;
         ++resume_count;
         frozen = {};

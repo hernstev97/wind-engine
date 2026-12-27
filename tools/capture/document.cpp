@@ -321,8 +321,18 @@ void Session::poll_channel() {
   }
 }
 
-void Session::feedback(const Status& status) {
-  diagnostic = status ? "" : status.code;
+void Session::feedback(const Status& status, Issue issue) {
+  auto& error = errors.at(static_cast<std::size_t>(issue));
+  error = status ? "" : status.code;
+  diagnostic = error;
+  if (status) {
+    for (const auto& other : errors) {
+      if (!other.empty()) {
+        diagnostic = other;
+        break;
+      }
+    }
+  }
   if (!status) {
     notice.clear();
     std::cerr << status.code << " " << status.message << '\n';

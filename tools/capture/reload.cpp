@@ -1,11 +1,16 @@
 #include "reload.hpp"
 
+#include "scan.hpp"
+#include "session.hpp"
+
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <spawn.h>
 #include <string>
@@ -23,12 +28,12 @@ struct ResultFile {
     }
   }
 };
-} // namespace
+constexpr std::uint32_t shader_changed = 2U, scan_changed = 4U;
 
-world::Status reload_shader(render::Renderer& renderer, const std::filesystem::path& source) {
+ShaderResult compile(const fs::path& source) {
   // A private anonymous file transports the complete validated module together
   // with the reflected interface signature. Never form a shell command from a path.
-  world::Status failure{2, "SHADER_COMPILE", "No validated composeMain replacement", {}, {}};
+  const ShaderResult failure{{2, "SHADER_COMPILE", "No validated Slang generation", {}, {}}, {}};
   const ResultFile output{open("/tmp", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600)};
   if (output.descriptor < 0) {
     return failure;
@@ -40,9 +45,8 @@ world::Status reload_shader(render::Renderer& renderer, const std::filesystem::p
   std::string file = source.string();
   char interpreter[] = "python3";
   char flag[] = "-B";
-  char script[] = "scripts/shader.py";
-  char reload[] = "--reload";
-  std::array<char*, 6> command{interpreter, flag, script, reload, file.data(), nullptr};
+  char script[] = "scripts/editor_shaders.py";
+  std::array<char*, 5> command{interpreter, flag, script, file.data(), nullptr};
   pid_t pid{};
   const bool launched =
       posix_spawn_file_actions_adddup2(&actions, output.descriptor, STDOUT_FILENO) == 0 &&
@@ -59,18 +63,144 @@ world::Status reload_shader(render::Renderer& renderer, const std::filesystem::p
   if (child != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
     return failure;
   }
-  constexpr off_t header = 64;
   const auto size = lseek(output.descriptor, 0, SEEK_END);
-  if (size <= header || size > off_t{4} * 1024 * 1024 || size % 4 != 0) {
+  if (size <= 0 || size > 16 * 1024 * 1024 || size % 4 != 0) {
     return failure;
   }
-  std::string signature(header, '\0');
-  std::vector<std::uint32_t> code(static_cast<std::size_t>(size - header) / 4);
-  if (pread(output.descriptor, signature.data(), header, 0) != header ||
-      pread(output.descriptor, code.data(), static_cast<std::size_t>(size - header), header) !=
-          size - header) {
-    return failure;
+  struct Header {
+    char name[24];
+    char signature[64];
+    std::uint32_t bytes;
+  };
+  static_assert(sizeof(Header) == 92);
+  ShaderResult result;
+  off_t cursor = 0;
+  while (cursor < size) {
+    Header header{};
+    if (result.modules.size() >= 9 ||
+        pread(output.descriptor, &header, sizeof(header), cursor) != sizeof(header) ||
+        header.name[23] != '\0' || header.bytes == 0 || header.bytes % 4 != 0) {
+      return failure;
+    }
+    cursor += sizeof(header);
+    if (header.bytes > size - cursor) {
+      return failure;
+    }
+    auto& entry = result.modules.emplace_back();
+    entry.entry = header.name;
+    entry.signature.assign(header.signature, sizeof(header.signature));
+    entry.code.resize(header.bytes / 4);
+    if (pread(output.descriptor, entry.code.data(), header.bytes, cursor) != header.bytes) {
+      return failure;
+    }
+    cursor += header.bytes;
   }
-  return renderer.reload_composite(code, signature);
+  return result;
+}
+
+void watch(Session& session, const fs::path& path, std::uint32_t tag) {
+  if (!session.watcher.add(path, tag)) {
+    throw Failure{{5, "WATCH_ERROR", "Cannot monitor " + path.filename().string(), {}, {}}};
+  }
+}
+} // namespace
+
+void Reloads::start(Session& session) {
+  const auto& config = session.config;
+  if (!config.watch) {
+    return;
+  }
+  watch(session, config.scene, scene_changed);
+  source_ = config.shader.empty() ? fs::path("engine/render_vk/shaders") : config.shader;
+  if (!config.shader.empty() && !fs::is_directory(source_)) {
+    watch(session, source_, shader_changed);
+  } else {
+    for (const auto* name : {"view", "sky_hillaire", "shadow_pcf", "pbr_metallic_roughness",
+                             "landscape", "gtao", "tonemap_agx", "scene", "composite"}) {
+      watch(session, source_ / (std::string(name) + ".slang"), shader_changed);
+    }
+  }
+  if (!config.shader.empty()) {
+    initial_ = std::async(std::launch::async, compile, source_);
+  }
+  const auto root = config.gpu.asset_root / "source";
+  if (fs::is_directory(root)) {
+    for (const auto* name : {"manifest.json", "boulder_01.bin", "boulder_01_4k.gltf"}) {
+      watch(session, root / name, scan_changed);
+    }
+    if (fs::is_directory(root / "textures")) {
+      for (const auto* id : {"boulder_01", "stony_dirt_path"}) {
+        for (const auto* suffix : {"arm", "diff", "nor_gl"}) {
+          watch(session, root / "textures" / (std::string(id) + "_" + suffix + "_4k.jpg"),
+                scan_changed);
+        }
+      }
+    }
+  }
+}
+
+void Reloads::restore(render::Renderer& renderer) const {
+  if (!active_.empty()) {
+    require(renderer.reload_shaders(active_));
+  }
+}
+
+void Reloads::poll(Session& session, render::Renderer& renderer) {
+  if (!session.config.watch) {
+    return;
+  }
+  const auto changes = session.watcher.changes();
+  if (changes & scene_changed) {
+    auto status = session.load_scene();
+    session.feedback(status, Issue::scene);
+    if (status) {
+      ++session.reload_count;
+      session.notice = "Szene geladen";
+    } else {
+      ++session.rejected_reloads;
+    }
+  }
+  if (changes & shader_changed) {
+    shader_.invalidate();
+  }
+  if ((changes & scan_changed) && render::has_scan(*session.design())) {
+    scan_.invalidate();
+  }
+  const auto publish = [&](ShaderResult result) {
+    auto& status = result.status;
+    if (status) {
+      status = renderer.reload_shaders(result.modules);
+    }
+    if (status.exit_code == 4) {
+      throw Failure{status};
+    }
+    session.feedback(status, Issue::shader);
+    if (status) {
+      active_ = std::move(result.modules);
+      ++session.shader_reloads;
+      session.notice = "Shader geladen";
+    } else {
+      ++session.shader_rejections;
+    }
+  };
+  if (initial_.valid()) {
+    // An explicitly selected source governs even a one-frame capture.
+    auto first = initial_.get();
+    if (!(changes & shader_changed)) {
+      publish(std::move(first));
+    }
+  }
+  shader_.pump([source = source_] { return compile(source); }, publish, session.paused);
+  scan_.pump([root = session.config.gpu.asset_root] { return assets::verify(root); },
+             [&](const world::Status& status) {
+               if (status.exit_code == 4) {
+                 throw Failure{status};
+               }
+               session.feedback(status, Issue::scan);
+               session.invalid_source = !status;
+               if (!status) {
+                 ++session.asset_rejections;
+               }
+             });
 }
 } // namespace wind::capture

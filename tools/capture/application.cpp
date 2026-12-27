@@ -46,13 +46,12 @@ std::uint64_t number(std::string_view text, std::uint64_t limit) {
 
 void parse(Arguments& config, std::span<char*> args, bool editor) {
   std::size_t cursor = 0;
-  if (editor) {
-    config.scene = "examples/editor/scene.json";
-  }
   if (!editor && !args.empty() && std::string_view(args.front()) == "capture") {
     ++cursor;
   }
-  if (cursor < args.size() && !std::string_view(args[cursor]).starts_with("--")) {
+  const bool explicit_scene =
+      cursor < args.size() && !std::string_view(args[cursor]).starts_with("--");
+  if (explicit_scene) {
     config.scene = args[cursor++];
   }
   std::set<std::string_view> seen;
@@ -146,6 +145,10 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   }
   if (editor && config.frames == 0 && config.output.empty() && config.inputs.empty()) {
     config.watch = true;
+    // Keep the documented calibration default for script-driven frame captures.
+    if (!explicit_scene) {
+      config.scene = "examples/editor/scene.json";
+    }
   }
   if (!config.shader.empty() && !config.watch) {
     invalid("Shader reload requires --watch");
@@ -407,9 +410,7 @@ Json Session::execute(std::span<char*> args) {
       throw Failure{
           {5, lock->busy() ? "GPU_BUSY" : "LOCK_ERROR", "Cannot acquire GPU lock", {}, {}}};
     }
-    if (config.watch && !watcher.add(config.scene, scene_changed)) {
-      throw Failure{{5, "WATCH_ERROR", "Cannot watch scene directory", {}, {}}};
-    }
+    reloads.start(*this);
     require(load_scene());
     if (editor) {
       config.presets = config.scene.string() + ".views.json";

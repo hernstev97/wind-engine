@@ -4,6 +4,7 @@
 #include "failure.hpp"
 #include "output.hpp"
 #include "playback.hpp"
+#include "reload.hpp"
 
 #include <array>
 #include <chrono>
@@ -46,6 +47,8 @@ inline void require(Status status) {
   }
 }
 
+enum class Issue : std::uint8_t { input, scene, shader, scan, asset, count };
+
 struct Session {
   explicit Session(Editor* ui) : editor(ui) {}
   const Clock::time_point start{Clock::now()};
@@ -66,6 +69,8 @@ struct Session {
   std::uint64_t sequence{};
   platform::Channel channel;
   platform::Watcher watcher;
+  Reloads reloads;
+  std::array<std::string, static_cast<std::size_t>(Issue::count)> errors{};
   [[nodiscard]] std::shared_ptr<const world::Snapshot> design() const;
   [[nodiscard]] Status save();
   [[nodiscard]] Status save_view(std::size_t index);
@@ -73,7 +78,7 @@ struct Session {
   [[nodiscard]] Status input(const Input& event);
   [[nodiscard]] Status request(std::string_view packet);
   void poll_channel();
-  void feedback(const Status& status);
+  void feedback(const Status& status, Issue issue = Issue::input);
   void reserve_id();
   void sync_ui();
 
