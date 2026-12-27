@@ -5,12 +5,19 @@
 #include <array>
 #include <cstdint>
 #include <imgui.h>
+#include <memory>
 #include <optional>
+#include <span>
+#include <string>
 #include <vector>
+#include <wind/placement/bridge_assembly.hpp>
+#include <wind/placement/layout.hpp>
 
 struct SDL_Window;
 
 namespace wind::editor {
+
+struct View;
 
 class Controls final {
 public:
@@ -21,15 +28,28 @@ public:
     return footprint_;
   }
   void draw();
+  [[nodiscard]] capture::Cursor cursor() const noexcept {
+    return cursor_;
+  }
 
 private:
-  enum class Panel : std::uint8_t { hidden, brush, camera, lighting };
+  enum class Panel : std::uint8_t { hidden, brush, camera, lighting, path, place };
   using Point = std::array<int, 2>;
 
   void toolbar();
   void tools();
   void status();
   void viewport();
+  void construct(const View& view, ImVec2 mouse);
+  void path_handles(const View& view, ImVec2 mouse);
+  void path_command(capture::Action action);
+  void place(const View& view, ImVec2 mouse);
+  void placement_tools();
+  void path_tools();
+  void icon(placement::Prop prop, const char* text);
+  void check_panel();
+  [[nodiscard]] const world::Path* selected_path() const noexcept;
+  [[nodiscard]] bool has_bridge() const noexcept;
   void sample(world::Vec3 p);
   void stroke(capture::Action action);
   void cancel();
@@ -50,6 +70,25 @@ private:
   render::Camera picked_camera_{};
   ImVec2 picked_mouse_{};
   std::string id_, lake_id_;
+
+  capture::Cursor cursor_{};
+  int width_mm_{2480};
+  std::string route_;
+  std::optional<world::Vec3> first_;
+  std::optional<std::size_t> dragging_;
+  std::shared_ptr<const world::Snapshot> knots_scene_;
+  struct Knot {
+    std::size_t path, index;
+    world::Vec3 position;
+  };
+  std::vector<Knot> knots_;
+  std::optional<world::Vec3> cursor_m_;
+  placement::Prop prop_{placement::Prop::rock};
+  placement::Proposal proposal_;
+  placement::BridgeAssembly ghost_;
+  bool cursor_dirty_{true}, ghost_valid_{}, placed_{};
+  mutable std::uint32_t clipped_{};
+  std::uint32_t placed_at_{};
 };
 
 [[nodiscard]] world::Status software_frame(SDL_Window* window,

@@ -58,7 +58,7 @@ struct Session {
   std::unique_ptr<world::World> world{std::make_unique<world::World>()};
   Cameras presets{}, draft_cameras{};
   std::unique_ptr<world::World> draft;
-  Playback draft_preview;
+  Playback draft_preview, brush_preview;
   std::shared_ptr<const world::Snapshot> brush;
   std::uint64_t draft_tick{}, transitions{}, ipc_changes{}, ipc_conflicts{}, pause_count{},
       resume_count{}, busy_resumes{};

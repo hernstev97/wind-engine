@@ -65,12 +65,28 @@ struct World::State {
   std::uint64_t next_generation{1};
   bool playing{};
 
+  // Keep the original object's slot and ID. A drag replaces its value at that slot,
+  // while all accepted command bytes remain in the history and its fingerprint.
+  [[nodiscard]] auto effective() const {
+    std::vector<Step> steps;
+    steps.reserve(cursor);
+    for (std::size_t i = 0; i < cursor; ++i) {
+      const auto step = history[i];
+      if (const auto slot = log[step.command]->replaced) {
+        steps[*slot] = step;
+      } else {
+        steps.push_back(step);
+      }
+    }
+    return steps;
+  }
+
   // A file replacement can remove, reorder or undo terrain edits. Compare the effective
   // ordered commands per chunk, including edits that disappeared from the new scene.
   [[nodiscard]] auto terrain_keys() const {
     std::array<std::vector<std::string_view>, Dirty{}.size()> keys;
-    for (std::size_t i = 0; i < cursor; ++i) {
-      const auto& command = *log[history[i].command];
+    for (const auto step : effective()) {
+      const auto& command = *log[step.command];
       const auto affected = dirty_chunks(command.edit, generator);
       for (std::size_t chunk = 0; chunk < keys.size(); ++chunk) {
         if (affected.test(chunk)) {
@@ -89,6 +105,23 @@ struct World::State {
     }
     if (!ids.insert(command.id).second) {
       return {2, "DUPLICATE_ID", "Operation ID already used", path + "/id", command.id};
+    }
+    if (!command.replace_id.empty()) {
+      const auto steps = effective();
+      for (std::size_t i = 0; i < steps.size(); ++i) {
+        const auto& prior = *log[steps[i].command];
+        const auto& root = prior.replaced ? prior.replace_id : prior.id;
+        if (root == command.replace_id && prior.edit.index() == command.edit.index() &&
+            (std::holds_alternative<Route>(prior.edit) ||
+             std::get<Placement>(prior.edit).prefab == "jolt-ball")) {
+          command.replaced = i;
+          break;
+        }
+      }
+      if (!command.replaced) {
+        return {2, "TARGET_NOT_ACTIVE", "Expected an active path or matching ball",
+                path + "/replace_id", command.id};
+      }
     }
     if (auto* change = std::get_if<WaterLevel>(&command.edit)) {
       for (std::size_t i = 0; i < cursor; ++i) {
@@ -126,7 +159,19 @@ struct World::State {
 
     log.push_back(std::make_shared<const Command>(std::move(command)));
     auto& step = history[cursor];
-    const auto& edit = log[step.command]->edit;
+    const auto& entry = *log[step.command];
+    const auto& edit = entry.edit;
+    if (entry.replaced) {
+      const auto previous = effective()[*entry.replaced];
+      dirty |= dirty_chunks(log[previous.command]->edit, generator);
+      if (undo && std::holds_alternative<Placement>(edit)) {
+        for (auto& prior : history) {
+          if (prior.command == previous.command) {
+            prior.generation = next_generation++;
+          }
+        }
+      }
+    }
     dirty |= dirty_chunks(edit, generator);
     if (std::holds_alternative<Control>(edit)) {
       playing = !playing;
@@ -155,10 +200,12 @@ struct World::State {
     std::vector<const Edit*> terrain;
     std::uint64_t started = 0;
     for (std::size_t i = 0; i < cursor; ++i) {
-      const auto step = history[i];
-      const auto& command = *log[step.command];
+      const auto& command = *log[history[i].command];
       fingerprint.append(command.encoded);
       fingerprint.append(std::to_string(command.tick));
+    }
+    for (const auto step : effective()) {
+      const auto& command = *log[step.command];
       const auto& edit = command.edit;
       if (const auto* control = std::get_if<Control>(&edit)) {
         if (*control == Control::Play) {
@@ -188,7 +235,7 @@ struct World::State {
         target->center.z = meters(change->level);
       } else if (const auto* route = std::get_if<Route>(&edit)) {
         terrain.push_back(&edit);
-        Path path{command.id, {}, meters(route->width)};
+        Path path{command.replaced ? command.replace_id : command.id, {}, meters(route->width)};
         for (const Point point : route->points) {
           path.points.push_back({meters(point.x), meters(point.y)});
         }
@@ -345,9 +392,9 @@ Status World::inspect(std::string_view id, std::string& command_json) const noex
     if (!state) {
       return unavailable();
     }
-    for (std::size_t i = 0; i < state->cursor; ++i) {
-      const auto& command = *state->log[state->history[i].command];
-      if (command.id == id) {
+    for (std::size_t i = state->cursor; i > 0; --i) {
+      const auto& command = *state->log[state->history[i - 1].command];
+      if (command.id == id || (command.replaced && command.replace_id == id)) {
         command_json = command.encoded;
         return {0, "OK", {}, {}, command.id};
       }

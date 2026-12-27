@@ -117,6 +117,14 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.terrain.reflections = false;
     } else if (key == "--no-water") {
       config.terrain.water = false;
+    } else if (key == "--no-path") {
+      config.terrain.paths = false;
+    } else if (key == "--no-crossings") {
+      config.terrain.crossings = false;
+    } else if (key == "--no-bridge") {
+      config.terrain.bridges = false;
+    } else if (key == "--no-bending") {
+      config.terrain.bending = false;
     } else if (key == "--verify-motion" && !editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
@@ -263,9 +271,10 @@ void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = brush ? brush : world->snapshot();
   const auto tool =
       editor && !save && !snapshot->playing ? editor->footprint() : render::Footprint{};
-  const render::Frame frame{*snapshot,           cameras[view],  motion_tick,
-                            config.shadows,      config.effects, config.terrain,
-                            preview.transform(), model,          tool};
+  const auto& active = brush ? brush_preview : preview;
+  const render::Frame frame{*snapshot,      cameras[view],       motion_tick,        config.shadows,
+                            config.effects, config.terrain,      active.transform(), model,
+                            tool,           active.layout.get(), active.deck()};
   if (!save) {
     require(renderer.draw(frame));
     brush_visible = tool.tool != render::BrushTool::off;
@@ -291,8 +300,17 @@ void Session::offscreen(render::Renderer& renderer) {
     Playback moved;
     require(moved.load(*snapshot, advanced));
     render::Readback next;
-    require(renderer.draw({*snapshot, cameras.front(), advanced, config.shadows, config.effects,
-                           config.terrain, moved.transform(), model},
+    require(renderer.draw({*snapshot,
+                           cameras.front(),
+                           advanced,
+                           config.shadows,
+                           config.effects,
+                           config.terrain,
+                           moved.transform(),
+                           model,
+                           {},
+                           moved.layout.get(),
+                           moved.deck()},
                           &next));
     const auto ticks = advanced - motion_tick;
     const auto a = preview.pose.body.position;
@@ -311,10 +329,40 @@ void Session::offscreen(render::Renderer& renderer) {
 Json Session::report(const Status& status) const {
   const auto snapshot = design();
   const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
+  const auto cursor = editor ? editor->cursor() : Cursor{};
+  const auto coordinates = [](world::Vec3 v) { return Json::array({v.x, v.y, v.z}); };
   Json objects = Json::object();
+  Json bridges = Json::array();
   if (snapshot) {
     for (const auto& item : snapshot->placements) {
       objects[item.id] = render::object_id(item);
+      if (item.prefab == "timber-bridge") {
+        Json deck{
+            {"id", item.id}, {"weak_index", placement::weak_plank}, {"planks", Json::array()}};
+        constexpr auto count = placement::BridgeAssembly::plank_count;
+        for (std::size_t i = 0; i < count; ++i) {
+          auto id = render::plank_id(item, i);
+          Json beam;
+          if (!preview.planks().empty()) {
+            const auto& plank = preview.planks()[bridges.size() * count + i];
+            const auto p = plank.body.position;
+            const auto q = plank.rotation;
+            if (plank.fracture_tick != 0) {
+              id |= render::moving_bit;
+            }
+            beam = {{"position_m", {p.x, p.y, p.z}},
+                    {"rotation_xyzw", {q.x, q.y, q.z, q.w}},
+                    {"deflection_m", plank.deflection_m},
+                    {"stress_pa", plank.stress_pa},
+                    {"impulse_ns", plank.impulse_ns},
+                    {"fracture_tick", plank.fracture_tick},
+                    {"fracture_impulse_ns", plank.fracture_impulse_ns}};
+          }
+          beam["id"] = id;
+          deck["planks"].push_back(std::move(beam));
+        }
+        bridges.push_back(std::move(deck));
+      }
     }
   }
   Json waypoint;
@@ -350,6 +398,20 @@ Json Session::report(const Status& status) const {
       {"repro", repro_path},
       {"brush_preview", brush != nullptr},
       {"brush_visible", brush_visible},
+      {"cursor",
+       {{"tool", cursor.tool},
+        {"result", cursor.result},
+        {"foot_m", coordinates(cursor.foot_m)},
+        {"end_m", coordinates(cursor.end_m)},
+        {"center_m", coordinates(cursor.center_m)},
+        {"clipped", cursor.clipped}}},
+      {"path_id", render::path_id},
+      {"crossing_id", render::crossing_id},
+      {"path_count", preview.layout ? preview.layout->paths.size() : 0},
+      {"crossing_count", preview.layout ? preview.layout->crossings.size() : 0},
+      {"bridges", std::move(bridges)},
+      {"fractures", preview.fractures},
+      {"bend_mm", preview.bend_mm},
       {"ball_at_300_m", waypoint},
       {"diagnostic", diagnostic},
       {"dirty", dirty},
@@ -409,6 +471,10 @@ Json Session::report(const Status& status) const {
       {"wetness", config.terrain.wetness},
       {"water", config.terrain.water},
       {"reflections", config.terrain.reflections},
+      {"paths", config.terrain.paths},
+      {"crossings", config.terrain.crossings},
+      {"draw_bridges", config.terrain.bridges},
+      {"bending", config.terrain.bending},
       {"motion_tick", motion_tick},
       {"benchmark", performance},
       {"changed_moving_pixels", motion.changed_pixels},
@@ -453,7 +519,10 @@ Json Session::execute(std::span<char*> args) {
         return !mesh->water.empty() ||
                std::ranges::any_of(mesh->positions, [](world::Vec3 p) { return p.z != 0; });
       });
-      if (preview.has_ball()) {
+      if (std::ranges::any_of(world->snapshot()->placements,
+                              [](const auto& p) { return p.prefab == "timber-bridge"; })) {
+        config.views = "examples/bridge/views.json";
+      } else if (preview.has_ball()) {
         config.views = "examples/editor/views.json";
       } else if (terrain) {
         config.views = "examples/terrain/views.json";

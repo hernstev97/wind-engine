@@ -5,13 +5,13 @@
 
 struct Bounds {
     float3 center; float radius;
-    uint first; uint count; uint dynamicBall; uint pad1;
+    uint first; uint count; uint transformSlot; uint pad1;
 };
-struct SphereTransform {
-    float3 center; float radius;
+struct RigidTransform {
+    float3 center; float radiusOrBend;
     float4 rotation;
 };
-[[vk::binding(25,0)]] StructuredBuffer<SphereTransform> ball;
+[[vk::binding(25,0)]] StructuredBuffer<RigidTransform> poses;
 
 struct Command {
     uint vertexCount; uint instanceCount; uint firstVertex; uint firstInstance;
@@ -24,9 +24,9 @@ struct Command {
 void cullMain(uint index : SV_DispatchThreadID) {
     if (index >= camera.drawCount) return;
     Bounds b = bounds[index];
-    if (b.dynamicBall != 0) {
-        b.center = ball[0].center;
-        b.radius = ball[0].radius;
+    if (b.transformSlot != 0) {
+        b.center = poses[b.transformSlot-1].center;
+        if (b.transformSlot == 1) b.radius = poses[0].radiusOrBend;
     }
     float3 v = b.center - camera.eye;
     float z = dot(v, camera.forward);
@@ -71,13 +71,22 @@ float3 turn(float3 p, float moving) {
     return float3(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
 }
 
-float3 rotateBall(float3 point) {
-    float4 q = ball[0].rotation;
+float3 rotateRigid(float3 point, float4 q) {
     return point + 2.0 * cross(q.xyz, cross(q.xyz, point) + q.w * point);
 }
 
 float3 positionOf(Vertex v) {
-    if (v.moving == -2) return ball[0].center + ball[0].radius * rotateBall(v.position);
+    if (v.moving <= -2) {
+        RigidTransform pose = poses[uint(-v.moving-2)];
+        float3 p = v.position;
+        if (v.moving == -2) p *= pose.radiusOrBend;
+        else {
+            // Fixed ends, zero sag on the released rigid body.
+            float u = p.x / v.pivot.x;
+            p.z -= max(0,pose.radiusOrBend) * (1-u*u);
+        }
+        return pose.center + rotateRigid(p,pose.rotation);
+    }
     if (v.moving < 0) return v.position + float3(0,camera.travel,0);
     return v.moving > 0 ? v.pivot + turn(v.position - v.pivot, v.moving) : v.position;
 }
@@ -91,17 +100,28 @@ float4 shadowMain(Vertex v) : SV_Position {
 Varying vertexMain(Vertex v) {
     Varying result;
     result.world = positionOf(v);
-    result.normal = v.moving == -2 ? rotateBall(v.normal) : turn(v.normal, max(v.moving, 0));
+    result.id = v.id;
+    if (v.moving <= -2) {
+        RigidTransform pose = poses[uint(-v.moving-2)];
+        float3 n = v.normal;
+        if (v.moving < -2) {
+            n.x -= n.z * 2 * max(0,pose.radiusOrBend) * v.position.x / (v.pivot.x*v.pivot.x);
+            if (pose.radiusOrBend < 0) result.id |= 0x80000000u;
+        }
+        result.normal = rotateRigid(n,pose.rotation);
+    } else result.normal = turn(v.normal, max(v.moving, 0));
     result.uv = v.uv;
     result.tangent = v.tangent;
     result.metal = v.metal;
     result.emission = v.emission;
     result.material = v.material;
-    result.id = v.id;
     result.wetnessOrDepth = v.wetnessOrDepth;
     float3 rel = result.world - camera.eye;
     float z = dot(rel, camera.forward);
     float depth = camera.farClip * (z - camera.nearClip) / (camera.farClip - camera.nearClip);
+    // Resolve coplanar decals in D32 only. World-space receiver, shadow,
+    // reflection and lighting coordinates stay on the original triangles.
+    if (v.id == 3 || v.id == 4) depth -= z * 0.0000006;
     result.position = float4(dot(rel, camera.right) * camera.scaleX,
                              -dot(rel, camera.up) * camera.scaleY, depth, z);
     return result;
@@ -141,6 +161,36 @@ struct Output {
 // and receiver bias. Only the main view samples the reflection texture.
 [[vk::binding(26,0)]] Texture2D<float4> modelColor;
 
+// Board-local coordinates rotate with the released piece. Filter the grain
+// at the pixel footprint so the end paint stays legible at a distance.
+void dressedTimber(Varying input, inout Material mat) {
+    float2 p = input.uv;
+    float2 pixel = max(fwidth(p),.0001);
+    float seed = input.tangent.y * 7.13;
+    float knot = field(p*float2(1.7,5.4) + seed).x;
+    float v = p.y + .048 * knot;
+    float grain = field(float2(p.x*2.7 + seed, v*37)).x;
+    float ring = sin(v*153 + 3*grain) * (1-smoothstep(.011,.043,pixel.y));
+    float edge = input.tangent.x - abs(p.x);
+    mat.base *= .5 + .44*knot + .52*grain + .105*ring;
+    // Dark worn arrises separate adjacent boards even at grazing angles.
+    float arris = .22-abs(p.y);
+    mat.base *= .44 + .56*smoothstep(.002,.021+pixel.y*.4,arris);
+    mat.rough += .15*(grain-.5);
+    float bolt = length(float2(edge-.14, abs(p.y)-.122));
+    float rivet = 1-smoothstep(.021,.036+pixel.x*.4,bolt);
+    mat.base = lerp(mat.base,float3(.065,.057,.048),rivet);
+    mat.metal = .72*rivet;
+    if (input.tangent.z > .5) {
+        float band = abs(edge-.36);
+        float paint = 1-smoothstep(.066,.066+pixel.x,band);
+        mat.base = lerp(mat.base,float3(.97,.65,.16),paint);
+        float score = abs(p.x + .042*sin(p.y*37) + .018*sin(p.y*80));
+        float width = (input.id & 0x80000000u) != 0 ? .032 : .013;
+        mat.base *= .18+.82*smoothstep(width,width+pixel.x,score);
+    }
+}
+
 Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
@@ -154,6 +204,29 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
     } else if (input.id == 2) {
         mat.base = lake(input.world, input.wetnessOrDepth, mat.normal, mat.base);
         if (!enabled(8)) mat.normal = n;
+    } else if (input.id == 3 || input.tangent.w < -3.5) {
+        float3 p = input.world;
+        float3 w = n*n;
+        float broad = dot(w,float3(field(p.yz*2).x,field(p.zx*2).x,field(p.xy*2).x));
+        float2 uv = abs(n.z)>.65 ? p.xy : (abs(n.x)>abs(n.y) ? p.yz : p.zx);
+        float3 grit = field(uv*16 + .35*broad);
+        float filterWeight = 1-smoothstep(.022,.095,length(fwidth(uv)));
+        float fine = field(uv*37 + grit.x).x;
+        float contrast = lerp(.5,.71*grit.x + .29*fine,filterWeight);
+        mat.base *= .29 + .61*broad + .8*contrast;
+        if (input.id == 3) {
+            // Coarser stones still resolve in the distance.
+            float fleck = field(uv*6.2 + broad).x;
+            mat.base *= .65 + .57*fleck + .12*contrast;
+            mat.base += float3(.19,.17,.12)*smoothstep(.72,.89,fleck+.21*(grit.x-.5));
+        }
+        mat.rough -= .13*contrast;
+        if (enabled(8)) {
+            float3 slope = float3(grit.yz,0)*(.15*filterWeight);
+            mat.normal = normalize(n - slope + n*dot(n,slope));
+        }
+    } else if (input.tangent.w < -2.5) {
+        dressedTimber(input,mat);
     } else if (input.tangent.w > 1.5) {
         mat.base *= modelColor.Sample(linearSampler, input.uv).rgb;
     } else if (abs(input.tangent.w) > .5) {

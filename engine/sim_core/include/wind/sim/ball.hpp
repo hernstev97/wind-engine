@@ -27,6 +27,14 @@ struct ContactReport {
   float peak_mm{};
 };
 
+struct PlankPose {
+  BodyState body;
+  Rotation rotation;
+  double deflection_m{}, impulse_ns{}, fracture_impulse_ns{}, stress_pa{};
+  std::uint64_t fracture_tick{};
+  bool operator==(const PlankPose&) const = default;
+};
+
 // Offline oracle, independent of Jolt's contact points and collision mesh.
 // Always compare sampled poses against the authored surface.
 [[nodiscard]] Result<ContactReport> diagnose_contacts(const world::Snapshot& source,
@@ -35,11 +43,21 @@ struct ContactReport {
 class BallRun final {
 public:
   static constexpr float radius_m = 0.5F;
-  [[nodiscard]] Status start(const world::Snapshot& snapshot, world::Vec3 center) noexcept;
+  static constexpr float mass_kg = 32.0F;
+  BallRun() noexcept;
+  ~BallRun();
+  BallRun(BallRun&&) noexcept;
+  BallRun& operator=(BallRun&&) noexcept;
+  [[nodiscard]] Status start(const world::Snapshot& snapshot, world::Vec3 center,
+                             Launch launch = {}) noexcept;
   [[nodiscard]] Status advance(std::uint32_t ticks) noexcept;
   [[nodiscard]] Result<BallPose> sample() const noexcept;
+  // Six slots in stable order for each placed bridge, including released bodies.
+  [[nodiscard]] std::span<const PlankPose> planks() const noexcept;
 
 private:
+  struct Decks;
+  std::unique_ptr<Decks> decks_;
   std::unique_ptr<Simulation> sim_;
   std::array<BodyHandle, Simulation::terrain_capacity> ground_;
   BodyHandle sphere_;

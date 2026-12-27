@@ -3,6 +3,7 @@
 
 #include <array>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace wind::placement {
@@ -52,6 +53,53 @@ Cubic segment(std::span<const PathPoint> controls, std::size_t i) {
 struct Knot {
   double t{}, arc_m{};
 };
+
+// Bound each cubic by its Bezier control hull, expanded by the full lateral
+// reach of the strip. Keep the original triangle order, overhangs and exact
+// vertex data for all vertical queries, including shared-edge tie breaks.
+bool corridor(const world::Snapshot& source, std::span<const PathPoint> controls, int width_mm,
+              world::Snapshot& local) {
+  double xmin = 32, xmax = -32, ymin = 32, ymax = -32;
+  const double margin = width_mm / 2000.0 + 1e-5;
+  for (std::size_t i = 1; i < controls.size(); ++i) {
+    const auto c = segment(controls, i - 1);
+    for (const auto p : {c.a, c.b, c.c, c.d}) {
+      xmin = std::min(xmin, p.x - margin);
+      ymin = std::min(ymin, p.y - margin);
+      xmax = std::max(xmax, p.x + margin);
+      ymax = std::max(ymax, p.y + margin);
+    }
+  }
+  local.lakes = source.lakes;
+  for (std::size_t i = 0; i < source.chunks.size(); ++i) {
+    const auto& chunk = source.chunks[i];
+    if (!chunk || chunk->triangles.size() < 4096) {
+      local.chunks[i] = chunk;
+      continue;
+    }
+    const auto& p = chunk->positions;
+    auto part = std::make_shared<world::TerrainChunkMesh>();
+    part->id = chunk->id;
+    for (const auto& face : chunk->triangles) {
+      const auto [a, b, c] = face.indices;
+      if (std::max({a, b, c}) >= p.size() || !detail::finite(p[a]) || !detail::finite(p[b]) ||
+          !detail::finite(p[c])) {
+        return false;
+      }
+      if (std::min({p[a].x, p[b].x, p[c].x}) <= xmax &&
+          std::max({p[a].x, p[b].x, p[c].x}) >= xmin &&
+          std::min({p[a].y, p[b].y, p[c].y}) <= ymax &&
+          std::max({p[a].y, p[b].y, p[c].y}) >= ymin) {
+        part->triangles.push_back(face);
+      }
+    }
+    if (!part->triangles.empty()) {
+      part->positions = p;
+      local.chunks[i] = std::move(part);
+    }
+  }
+  return true;
+}
 
 // Bound both chord-length error and inverse-parameter interpolation error. Even a
 // straight cubic can have a non-uniform speed. Subdivide that case as well.
@@ -172,11 +220,15 @@ nature::Status PathSpline::build(const world::Snapshot& scene, std::span<const P
   }
   PathSpline candidate;
   candidate.controls_.assign(points.begin(), points.end());
-  if (auto result = sample(scene, points, width_mm, options, candidate.samples_); !result) {
+  world::Snapshot local;
+  if (!corridor(scene, points, width_mm, local)) {
+    return invalid;
+  }
+  if (auto result = sample(local, points, width_mm, options, candidate.samples_); !result) {
     return result;
   }
   candidate.index_segments(0, candidate.samples_.size() - 1);
-  if (auto result = candidate.build_strip(scene, options); !result) {
+  if (auto result = candidate.build_strip(local, options); !result) {
     return result;
   }
   *this = std::move(candidate);

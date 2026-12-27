@@ -13,7 +13,16 @@ struct BridgeSpec {
   double plank_width_m{0.20}, thickness_m{0.04}, gap_m{};
   double young_pa{10.0e9}, strength_pa{18.0e6};
   double clearance_m{0.20}, abutment_length_m{0.20};
+  // A positive approach replaces the crossbar below each end with a
+  // flush landing from the dry bank to the clear span.
+  double approach_m{};
+  std::size_t sacrificial{6};
+  double intact_young_pa{nature::Beam{}.young_pa};
 };
+
+// Six dressed beams, five reinforced. At midspan the scored beam reaches
+// its bending strength under a 5 N s normal impulse over one 60 Hz tick.
+[[nodiscard]] BridgeSpec timber_spec(world::Vec3 a, world::Vec3 b) noexcept;
 
 // Local X runs between the abutments. Local Y is Z cross X. The deck is level.
 struct ColliderBox {

@@ -52,13 +52,14 @@ struct Vertex {
 struct Draw {
   Vec3 center;
   float radius;
-  std::uint32_t first, count, pad0, pad1;
+  std::uint32_t first, count, transform, pad1;
 };
 static_assert(sizeof(Draw) == 32);
 
 struct Geometry {
   std::vector<Vertex> vertices;
   std::vector<Draw> draws;
+  std::vector<RigidTransform> rest;
   std::uint32_t caster_vertices{}, caster_draws{};
   bool relief{};
   std::optional<float> mirror_level;
@@ -87,7 +88,9 @@ struct View {
 static_assert(sizeof(View) == 128);
 
 [[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count, bool relief);
-[[nodiscard]] Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan,
-                                bool water, const LiveAsset* model);
+[[nodiscard]] Geometry geometry(const Frame& frame, const assets::Scan* scan);
+void add_routes(Geometry& scene, const Frame& frame);
+void add_bridge(Geometry& scene, const world::Placement& item);
+void add_stone(Geometry& scene, const world::Placement& item);
 inline constexpr float hub_height = 2.22F;
 } // namespace wind::render::detail

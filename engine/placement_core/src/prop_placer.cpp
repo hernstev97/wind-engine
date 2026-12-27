@@ -20,10 +20,10 @@ PlacementResult PropPlacer::place(const world::Snapshot& scene, world::Vec3 orig
   const auto n = hit->normal;
   const double slope = std::atan2(std::hypot(static_cast<double>(n.x), n.y), n.z);
   if (n.z <= 0 || slope > rules.max_slope_deg * (std::numbers::pi / 180.0)) {
-    return {PlacementCode::TOO_STEEP};
+    return {PlacementCode::TOO_STEEP, *hit};
   }
   if (rules.dry_only && detail::underwater(scene, hit->position)) {
-    return {PlacementCode::UNDERWATER};
+    return {PlacementCode::UNDERWATER, *hit};
   }
 
   const double min_m = rules.min_spacing_mm / 1000.0;
@@ -40,7 +40,7 @@ PlacementResult PropPlacer::place(const world::Snapshot& scene, world::Vec3 orig
     }
     if (std::ranges::any_of(occupied, overlaps) ||
         std::ranges::any_of(scene.placements, overlaps)) {
-      return {PlacementCode::OVERLAP};
+      return {PlacementCode::OVERLAP, *hit};
     }
   }
   return {PlacementCode::OK, *hit};

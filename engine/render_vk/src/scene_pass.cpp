@@ -161,15 +161,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   if (mesh_ && mesh_->model == frame.model && mesh_->hash == frame.snapshot.world_hash &&
-      mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections) {
+      mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
+      mesh_->paths == frame.terrain.paths && mesh_->crossings == frame.terrain.crossings &&
+      mesh_->bridges == frame.terrain.bridges) {
     return;
   }
   // The old resources stay valid until all allocations and uploads succeed.
   if (has_scan(frame.snapshot) && !materials_) {
     load_materials();
   }
-  const auto scene = geometry(frame.snapshot, materials_ ? &materials_->package.rock : nullptr,
-                              frame.terrain.water, frame.model.get());
+  auto scene = geometry(frame, materials_ ? &materials_->package.rock : nullptr);
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
       scene.vertices.empty()) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
@@ -194,17 +195,22 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   next->terrain_draws = static_cast<std::uint32_t>(frame.snapshot.chunks.size());
   next->relief = scene.relief;
   next->water = frame.terrain.water;
+  next->paths = frame.terrain.paths;
+  next->crossings = frame.terrain.crossings;
+  next->bridges = frame.terrain.bridges;
   next->reflections = frame.terrain.reflections;
   if (next->reflections) {
     next->mirror_level = scene.mirror_level;
   }
   next->caster_vertices = scene.caster_vertices;
   next->caster_draws = scene.caster_draws;
-  const auto ball = std::ranges::find(scene.draws, 1U, &Draw::pad0);
-  if (ball != scene.draws.end()) {
-    next->ball_draw = static_cast<std::uint32_t>(ball - scene.draws.begin());
-    next->ball.create(sizeof(SphereTransform), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                      Buffer::Memory::upload);
+  const auto ball = std::ranges::find(scene.draws, 1U, &Draw::transform);
+  next->ball_draw = static_cast<std::uint32_t>(ball - scene.draws.begin());
+  if (ball != scene.draws.end() || !scene.rest.empty()) {
+    next->rest = std::move(scene.rest);
+    next->transforms.resize(1 + next->rest.size());
+    next->poses.create(next->transforms.size() * sizeof(RigidTransform),
+                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Memory::upload);
   }
   // Geometry is immutable across simulation ticks. Fetching the entire
   // expanded terrain over PCIe for depth, reflection and color each frame
@@ -374,11 +380,25 @@ void ScenePass::record(const Frame& frame, bool capture) {
     view.brush_radius = frame.brush.radius_m;
     view.brush_tool = static_cast<std::uint32_t>(frame.brush.tool);
   }
-  if (mesh_->ball.handle) {
-    if (!(frame.ball.radius > 0)) {
+  if (mesh_->poses.handle) {
+    if (mesh_->ball_draw < mesh_->draw_count && !(frame.ball.radius_or_bend_m > 0)) {
       fail(3, "MISSING_POSE", "A rolling ball requires a sampled rigid transform");
     }
-    mesh_->ball.upload(std::as_bytes(std::span(&frame.ball, 1)));
+    mesh_->transforms.front() = frame.ball;
+    const auto planks = frame.planks.empty() || !mesh_->bridges
+                            ? std::span<const RigidTransform>(mesh_->rest)
+                            : frame.planks;
+    if (planks.size() != mesh_->rest.size()) {
+      fail(3, "MISSING_POSE", "Expected one rigid transform per plank");
+    }
+    std::size_t slot = 1;
+    for (auto pose : planks) {
+      if (!frame.terrain.bending && pose.radius_or_bend_m > 0) {
+        pose.radius_or_bend_m = 0;
+      }
+      mesh_->transforms[slot++] = pose;
+    }
+    mesh_->poses.upload(std::as_bytes(std::span(mesh_->transforms)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
   vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, Metrics::pass_count + 1);
@@ -478,7 +498,7 @@ void ScenePass::finish(Readback* output) {
     std::memcpy(&command, bytes + i * sizeof(command), sizeof(command));
     if (command.instanceCount != 0 && command.vertexCount != 0) {
       ++gpu.metrics.visible_draws;
-      gpu.metrics.ball_visible |= mesh_->ball.handle && mesh_->ball_draw == i;
+      gpu.metrics.ball_visible |= mesh_->ball_draw == i;
     }
   }
   if (!output) {

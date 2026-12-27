@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <span>
@@ -19,6 +20,7 @@
 #include <unistd.h>
 #include <utility>
 #include <vector>
+#include <wind/placement/layout.hpp>
 #include <wind/world/world.hpp>
 
 namespace {
@@ -90,17 +92,29 @@ std::string mesh_hash(const wind::world::TerrainChunkMesh& mesh) {
 
 struct Invocation {
   wind::world::World world;
+  std::shared_ptr<const wind::world::Snapshot> accepted;
   std::string_view file;
   std::string_view report;
   Json details = Json::object();
   std::optional<std::uint32_t> expected_revision;
+
+  [[nodiscard]] Status layout() {
+    wind::placement::Layout design;
+    if (auto result = design.build(*world.snapshot()); !result) {
+      return result;
+    }
+    accepted = world.snapshot();
+    details["paths"] = design.paths.size();
+    details["crossings"] = design.crossings.size();
+    return {};
+  }
 
   [[nodiscard]] Status load() {
     auto result = world.load_file(file);
     if (result && expected_revision && *expected_revision != world.snapshot()->revision) {
       return {2, "REVISION_CONFLICT", "The source revision changed", "/revision", {}};
     }
-    return result;
+    return result ? layout() : result;
   }
 
   [[nodiscard]] Status apply(Args args) {
@@ -127,6 +141,9 @@ struct Invocation {
     auto result = world.apply_file(command);
     if (!result) {
       return result;
+    }
+    if (auto status = layout(); !status) {
+      return status;
     }
     file = output;
     if (auto saved = world.save_file(output); !saved) {
@@ -156,6 +173,9 @@ struct Invocation {
     }
     file = args[3];
     auto result = world.replay_file(file, tick);
+    if (result) {
+      result = layout();
+    }
     if (result) {
       report = args[7];
       file = args[1];
@@ -222,7 +242,7 @@ struct Invocation {
   }
 
   [[nodiscard]] std::string output(const Status& result, Clock::time_point start) const {
-    const auto snapshot = world.snapshot();
+    const auto snapshot = accepted ? accepted : world.snapshot();
     Json response = {{"schema", 1},
                      {"status", result ? "ok" : "error"},
                      {"code", result.code},

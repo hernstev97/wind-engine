@@ -50,6 +50,16 @@ struct State {
   std::uint64_t ball_tick{};
   bool playing{}, shadows{}, gtao{}, paused{}, preview{}, connected{}, dirty{}, ball{}, compact{};
   bool closing{};
+  const placement::Layout* layout{};
+  std::size_t fractures{};
+  double bend_mm{};
+};
+
+// Values from the last submitted overlay, for live clients and window QA.
+struct Cursor {
+  std::string_view tool, result;
+  world::Vec3 foot_m, end_m, center_m;
+  std::uint32_t clipped{};
 };
 
 class Editor {
@@ -59,6 +69,7 @@ public:
   [[nodiscard]] virtual render::WindowTarget& target() noexcept = 0;
   [[nodiscard]] virtual Input poll() = 0;
   [[nodiscard]] virtual render::Footprint footprint() const noexcept = 0;
+  [[nodiscard]] virtual Cursor cursor() const noexcept = 0;
   virtual void set_state(const State& state) noexcept = 0;
   [[nodiscard]] virtual world::Status
   paused_frame(std::span<const std::uint32_t> pixels) noexcept = 0;

@@ -8,6 +8,7 @@
 #include <numbers>
 #include <set>
 #include <utility>
+#include <wind/placement/bridge_assembly.hpp>
 
 namespace wind::render {
 std::uint32_t object_id(const world::Placement& item) {
@@ -15,6 +16,13 @@ std::uint32_t object_id(const world::Placement& item) {
   for (const char c : item.id) {
     id = (id ^ static_cast<unsigned char>(c)) * 16777619U;
   }
+  return (id & 0x3fffffffU) | 0x40000000U;
+}
+
+std::uint32_t plank_id(const world::Placement& item, std::size_t plank) {
+  // A separator outside the authoring ID alphabet keeps submeshes distinct.
+  auto id = (object_id(item) ^ 0xffU) * 16777619U;
+  id = (id ^ static_cast<std::uint32_t>(plank)) * 16777619U;
   return (id & 0x3fffffffU) | 0x40000000U;
 }
 
@@ -60,6 +68,17 @@ world::Status validate_placements(const world::Snapshot& snapshot, const LiveAss
     if (!ids.emplace(object_id(item)).second) {
       return {2, "ID_CONFLICT", "Duplicate render ID", {}, item.id};
     }
+    if (item.prefab == "rock") {
+      continue;
+    }
+    if (item.prefab == "timber-bridge") {
+      for (std::size_t i = 0; i < placement::BridgeAssembly::plank_count; ++i) {
+        if (!ids.emplace(plank_id(item, i)).second) {
+          return {2, "ID_CONFLICT", "Duplicate plank ID", {}, item.id};
+        }
+      }
+      continue;
+    }
     if (item.prefab == "live-model") {
       if (!model) {
         return {2, "MISSING_ASSET", "live-model requires --live-asset", {}, item.id};
@@ -100,7 +119,6 @@ constexpr Surface steel{{0.22F, 0.36F, 0.4F}, 0.38F};
 // The survey marker uses a backlit cyan strip to keep its identity in shade.
 constexpr Surface mint{{0.005F, 0.22F, 0.22F}, 0.24F, 0.66F};
 constexpr Surface ground{{0.117F, 0.161F, 0.046F}, 0.91F};
-constexpr Surface path{{0.34F, 0.26F, 0.154F}, 0.86F};
 constexpr Surface pool{{0.009F, 0.043F, 0.050F}, 0.12F};
 constexpr Vec3 z_axis{0, 0, 1};
 constexpr Vec3 front{0, -1, 0};
@@ -305,7 +323,7 @@ struct Builder {
     }
     end_draw({}, radius + (rolling ? .27F : 0.0F));
     if (dynamic) {
-      scene.draws.back().pad0 = 1U;
+      scene.draws.back().transform = 1U;
     }
   }
 
@@ -329,8 +347,10 @@ struct Builder {
 
 } // namespace
 
-Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, bool water,
-                  const LiveAsset* model) {
+Geometry geometry(const Frame& data, const assets::Scan* scan) {
+  const auto& snapshot = data.snapshot;
+  const auto* model = data.model.get();
+  const bool water = data.terrain.water;
   if (auto status = validate_placements(snapshot, model); !status) {
     throw Failure{std::move(status)};
   }
@@ -362,17 +382,25 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, boo
           fail(3, "INVALID_MESH", "Invalid triangle index");
         }
         const Vec3 p = chunk->positions[index];
-        builder.add(p, chunk->normals[index], face.material_id == 2 ? path : ground,
-                    chunk->shore[index].coordinate);
+        builder.add(p, chunk->normals[index], ground, chunk->shore[index].coordinate);
         radius_squared = std::max(radius_squared, dot(p - center, p - center));
       }
     }
     builder.end_draw(center, std::sqrt(radius_squared));
   }
+  add_routes(builder.scene, data);
+  builder.first = static_cast<std::uint32_t>(builder.scene.vertices.size());
   for (const auto& placement : snapshot.placements) {
     builder.id = object_id(placement);
     builder.origin = placement.position;
-    if (placement.prefab == "rotor") {
+    if (placement.prefab == "timber-bridge" || placement.prefab == "rock") {
+      if (placement.prefab == "rock") {
+        add_stone(builder.scene, placement);
+      } else if (data.terrain.bridges) {
+        add_bridge(builder.scene, placement);
+      }
+      builder.first = static_cast<std::uint32_t>(builder.scene.vertices.size());
+    } else if (placement.prefab == "rotor") {
       builder.tower();
     } else if (placement.prefab == "live-model") {
       builder.model(*model);

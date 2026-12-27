@@ -62,6 +62,13 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   std::array<Series, render::Metrics::pass_count> passes{};
   unsigned moved = 0, spikes = 0;
+  const auto deck =
+      std::ranges::find(frame.snapshot.placements, "timber-bridge", &world::Placement::prefab);
+  const bool bridge = deck != frame.snapshot.placements.end();
+  std::array<std::uint64_t, runs + 1> fractures{};
+  std::array<double, runs + 1> sag{}, drop{};
+  const auto initial_z =
+      bridge ? previews[0].planks()[placement::weak_plank].body.position.z : 0.0F;
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
   for (std::size_t r = 0; r < previews.size(); ++r) {
@@ -75,7 +82,14 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       checked(preview.advance(1));
       const auto sim_ms = ms(begin);
       frame.ball = preview.transform();
+      frame.layout = preview.layout.get();
+      frame.planks = preview.deck();
       frame.motion_tick = tick + 1;
+      if (bridge) {
+        const auto& beam = preview.planks()[placement::weak_plank];
+        sag[r] = std::max(sag[r], beam.deflection_m * 1000);
+        drop[r] = std::max(drop[r], static_cast<double>(initial_z - beam.body.position.z));
+      }
       render::Readback* probe = nullptr;
       if (r == 0) {
         probe = tick == 0 ? &first : (tick + 1 == lap ? &last : nullptr);
@@ -100,6 +114,11 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       }
     }
     active(distance(frame.ball.center, origin) >= 1);
+    if (bridge) {
+      fractures[r] = preview.planks()[placement::weak_plank].fracture_tick;
+      active(preview.fractures == 1 && fractures[r] > 0 && sag[r] > 0 && drop[r] > .5);
+      active(fractures[r] == fractures.front() && sag[r] == sag.front() && drop[r] == drop.front());
+    }
     if (validation) {
       break;
     }
@@ -125,6 +144,28 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
               {"displacement_m", distance(frame.ball.center, origin)},
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
+  if (bridge) {
+    Json proof{{"fracture_ticks", Json::array()},
+               {"sag_mm", Json::array()},
+               {"drop_m", Json::array()},
+               {"plank_pixels", Json::array()},
+               {"path_pixels", std::ranges::count(first.ids, render::path_id)},
+               {"crossing_pixels", std::ranges::count(first.ids, render::crossing_id)}};
+    for (std::size_t i = 0; i < (validation ? 1U : previews.size()); ++i) {
+      proof["fracture_ticks"].push_back(fractures[i]);
+      proof["sag_mm"].push_back(sag[i]);
+      proof["drop_m"].push_back(drop[i]);
+    }
+    for (std::size_t i = 0; i < placement::BridgeAssembly::plank_count; ++i) {
+      const auto stable_id = render::plank_id(*deck, i);
+      const auto final_id = i == placement::weak_plank ? stable_id | render::moving_bit : stable_id;
+      const auto before = std::ranges::count(first.ids, stable_id);
+      const auto after = std::ranges::count(last.ids, final_id);
+      active(before > 100 && after > 100);
+      proof["plank_pixels"].push_back({before, after});
+    }
+    result["bridge"] = std::move(proof);
+  }
   if (!validation) {
     active(moved == gpu.size());
     constexpr std::array labels{"cull",  "shadows", "reflection", "water",

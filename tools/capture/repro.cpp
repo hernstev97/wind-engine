@@ -9,13 +9,23 @@
 namespace wind::capture {
 namespace {
 
-Json sample(const sim::BallPose& pose) {
+Json sample(const sim::BallPose& pose, std::span<const sim::PlankPose> planks) {
   const auto p = pose.body.position;
   const auto q = pose.rotation;
-  return {{"tick", pose.body.tick},
-          {"position_m", {p.x, p.y, p.z}},
-          {"rotation_xyzw", {q.x, q.y, q.z, q.w}},
-          {"contact", pose.contact}};
+  Json entry{{"tick", pose.body.tick},
+             {"position_m", {p.x, p.y, p.z}},
+             {"rotation_xyzw", {q.x, q.y, q.z, q.w}},
+             {"contact", pose.contact}};
+  for (const auto& plank : planks) {
+    const auto position = plank.body.position;
+    const auto rotation = plank.rotation;
+    entry["planks"].push_back({{"position_m", {position.x, position.y, position.z}},
+                               {"rotation_xyzw", {rotation.x, rotation.y, rotation.z, rotation.w}},
+                               {"deflection_m", plank.deflection_m},
+                               {"impulse_ns", plank.impulse_ns},
+                               {"fracture_tick", plank.fracture_tick}});
+  }
+  return entry;
 }
 } // namespace
 
@@ -45,8 +55,8 @@ Status Session::repro() {
     const auto item = std::ranges::find(scene->placements, "jolt-ball", &world::Placement::prefab);
     const auto begin = static_cast<std::uint32_t>(motion_tick > 30 ? motion_tick - 30 : 0);
     sim::BallRun run;
-    if (item == scene->placements.end() || !run.start(*scene, item->position) ||
-        !run.advance(begin)) {
+    if (item == scene->placements.end() ||
+        !run.start(*scene, placement::ball_center(*scene, *item)) || !run.advance(begin)) {
       return {3, "REPRO_FAILED", "Could not reproduce launch", {}, {}};
     }
     std::vector<sim::BallPose> track;
@@ -59,13 +69,14 @@ Status Session::repro() {
         return {3, "REPRO_FAILED", "No pose", {}, {}};
       }
       track.push_back(point.value);
-      data["samples"].push_back(sample(point.value));
+      data["samples"].push_back(sample(point.value, run.planks()));
     }
     const auto report = sim::diagnose_contacts(*scene, track);
     if (!report) {
       return {3, "REPRO_FAILED", "Cannot measure contacts", {}, {}};
     }
-    data["displayed"] = sample(preview.pose);
+    data["displayed"] =
+        sample(preview.pose, preview.planks().empty() ? run.planks() : preview.planks());
     data["contacts"] = report.value.count;
     data["peak_mm"] = report.value.peak_mm;
     data["peak_tick"] = report.value.peak_tick;

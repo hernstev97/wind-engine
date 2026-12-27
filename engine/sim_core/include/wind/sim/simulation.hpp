@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
 #include <wind/world/terrain.hpp>
 
@@ -54,6 +55,28 @@ struct BodyState {
   bool operator==(const BodyState&) const = default;
 };
 
+struct Box {
+  world::Vec3 center_m{}, half_m{};
+  float yaw_rad{};
+  bool releasable{};
+};
+
+struct Launch {
+  float mass_kg{}; // zero keeps the shape's default density
+  world::Vec3 velocity_m_s{};
+};
+
+struct SupportContact {
+  BodyHandle body;
+  world::Vec3 point_m{};
+  double impulse_ns{};
+};
+
+struct WaterPlane {
+  world::Vec3 center_m{};
+  float radius_m{};
+};
+
 // Each simulation has one owner thread. Hand off sampled values to other threads.
 class Simulation {
 public:
@@ -63,7 +86,7 @@ public:
   static constexpr std::uint32_t terrain_capacity = 4;
   // Both modes publish at 60 Hz. Fine contacts subdivide the collision solve
   // within the tick for a rolling body on a densely triangulated surface.
-  enum class Contacts : std::uint8_t { standard, fine };
+  enum class Contacts : std::uint8_t { standard, fine, deck };
   [[nodiscard]] static Result<std::unique_ptr<Simulation>>
   create(Contacts mode = Contacts::standard) noexcept;
   virtual ~Simulation() = default;
@@ -74,8 +97,13 @@ public:
   [[nodiscard]] virtual Status replace_terrain(const BodyHandle& handle,
                                                const world::TerrainChunkMesh& mesh) noexcept = 0;
   // Minimum radius 1 cm. Round-off and contact tolerances matter below this scale.
-  [[nodiscard]] virtual Result<BodyHandle> add_sphere(world::Vec3 center,
-                                                      float radius_m) noexcept = 0;
+  [[nodiscard]] virtual Result<BodyHandle> add_sphere(world::Vec3 center, float radius_m,
+                                                      Launch launch = {}) noexcept = 0;
+  [[nodiscard]] virtual Result<BodyHandle> add_box(Box box) noexcept = 0;
+  [[nodiscard]] virtual Result<BodyHandle>
+  add_hull(std::span<const world::Vec3> points_m) noexcept = 0;
+  // Change the existing support in place. A second release is an error.
+  [[nodiscard]] virtual Status release_box(const SupportContact& contact) noexcept = 0;
   [[nodiscard]] virtual Status remove(const BodyHandle& handle) noexcept = 0;
   [[nodiscard]] virtual Result<BodyState> sample(const BodyHandle& handle) const noexcept = 0;
   [[nodiscard]] virtual Result<Rotation> rotation(const BodyHandle& handle) const noexcept = 0;
@@ -87,6 +115,9 @@ public:
                                                 const BodyHandle& second) const noexcept = 0;
   // Advances exactly one tick. An update failure invalidates this simulation.
   [[nodiscard]] virtual Status step() noexcept = 0;
+  // Resolve the rolling sphere's support impulses over the same 60 Hz tick.
+  [[nodiscard]] virtual Status step(const BodyHandle& sphere, std::span<SupportContact> supports,
+                                    std::span<const WaterPlane> water = {}) noexcept = 0;
 
 private:
   struct Impl;

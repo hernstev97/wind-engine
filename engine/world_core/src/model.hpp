@@ -57,6 +57,8 @@ struct Command {
   std::string id, encoded;
   Edit edit;
   std::uint64_t tick{};
+  std::string replace_id{};
+  std::optional<std::size_t> replaced{};
 };
 
 struct Generator {

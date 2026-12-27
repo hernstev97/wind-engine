@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "generator": 2,
+  "seed": 511,
+  "commands": [
+    {"schema":1,"id":"hill","op":"terrain.stroke","center_mm":[-10600,-4600],"trail_mm":[[-10600,1800]],"radius_mm":6000,"delta_mm":1840,"falloff":"linear"},
+    {"schema":1,"id":"ridge","op":"terrain.stroke","center_mm":[-5800,11000],"radius_mm":7200,"delta_mm":5100,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"cliff","op":"terrain.stroke","center_mm":[7700,4900],"radius_mm":3700,"delta_mm":4460,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"pond","op":"lake","center_mm":[0,0],"radius_mm":4300,"depth_mm":2400,"water_level_mm":-960,"wet_band_mm":440,"falloff":"smooth"},
+    {"schema":1,"id":"ball","op":"place","prefab":"jolt-ball","position_mm":[-7330,-1180,1360]},
+    {"schema":1,"id":"ford","op":"path","points_mm":[[-9500,0],[-4550,0],[4600,0],[6600,-920]],"width_mm":2480},
+    {"schema":1,"id":"planks","op":"place","prefab":"timber-bridge","position_mm":[-4165,7,-17],"end_mm":[4168,208,-16]}
+  ]
+}

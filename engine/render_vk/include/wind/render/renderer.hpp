@@ -12,6 +12,10 @@
 #include <wind/render/asset.hpp>
 #include <wind/world/world.hpp>
 
+namespace wind::placement {
+struct Layout;
+}
+
 namespace wind::render {
 
 inline constexpr std::uint32_t width = 960;
@@ -60,15 +64,18 @@ struct Effects {
 
 struct TerrainEffects {
   bool triplanar{true}, wetness{true}, water{true}, reflections{true};
+  bool paths{true}, crossings{true}, bridges{true}, bending{true};
 };
 
 // Position and XYZW rotation come from the same completed physics tick.
-struct SphereTransform {
+struct RigidTransform {
   world::Vec3 center{};
-  float radius{};
+  // Sphere radius or plank midspan deflection in metres. A released
+  // rigid plank has no bending and uses a negative value.
+  float radius_or_bend_m{};
   std::array<float, 4> rotation{0, 0, 0, 1};
 };
-static_assert(sizeof(SphereTransform) == 32);
+static_assert(sizeof(RigidTransform) == 32);
 
 enum class BrushTool : std::uint8_t { off, raise, lower, lake };
 
@@ -84,9 +91,11 @@ struct Frame {
   bool shadows{true};
   Effects effects{};
   TerrainEffects terrain{};
-  SphereTransform ball{};
+  RigidTransform ball{};
   std::shared_ptr<const LiveAsset> model{};
   Footprint brush{};
+  const placement::Layout* layout{};
+  std::span<const RigidTransform> planks{};
 };
 
 struct TerrainSample {
@@ -111,6 +120,9 @@ inline constexpr std::uint32_t moving_bit = 0x80000000U;
 [[nodiscard]] float sphere_travel(std::uint64_t tick) noexcept;
 inline constexpr std::uint32_t terrain_id = 1U;
 inline constexpr std::uint32_t water_id = 2U;
+inline constexpr std::uint32_t path_id = 3U;
+inline constexpr std::uint32_t crossing_id = 4U;
+[[nodiscard]] std::uint32_t plank_id(const world::Placement& item, std::size_t plank);
 inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 

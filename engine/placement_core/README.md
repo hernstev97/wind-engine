@@ -1,7 +1,7 @@
 # CPU placement
 
 Link `placement_core`. Its public types use world metres (Z up), integer authoring
-millimetres and SI loads. Only the integration test links the physics SDK.
+millimetres and SI loads. The physics SDK stays behind `sim_core`.
 A build or reset may allocate. Read queries and bridge steps use existing storage.
 A rejected operation preserves the previous result. Keep borrowed views local
 to one revision and copy any data needed after the next successful update.
@@ -32,6 +32,33 @@ to one revision and copy any data needed after the next successful update.
    hits for batch placement. Spacing checks three-dimensional pivot distances
    against those hits and saved placements. Prefab volume and orientation
    remain the caller's responsibility.
+
+## Editing a layout
+
+Both the editor and `worldctl` build a candidate [Layout](include/wind/placement/layout.hpp)
+before publishing an edit. It owns the projected strips, wet chords and bank
+proposals. Preview and commit use the same surface queries, rounded XY
+coordinates and conservative XY footprints. A rock needs a dry pivot on a
+slope up to 38°, a ball up to 32° and both bridge feet up to 34°. Stored
+pivots must be within 1 mm of the hit. Moving terrain out from underneath
+a grounded object rejects the candidate.
+
+* A `path` carries the entire `points_mm` array and `width_mm`. To edit one
+  route, pass its original ID as `replace_id` and give the operation a fresh
+  `id`. Control drags preview a temporary snapshot and commit one command on
+  release. Undo and redo retain the original route slot.
+* For `place`, `rock` uses the ground hit in `position_mm`. A `jolt-ball` with
+  `"anchor":"ground"` stores its foot, and its centre lies one radius along
+  the geometric normal. Without the anchor flag the legacy position is the
+  centre. Reposition the single ball with `replace_id`.
+* A `timber-bridge` stores its two bank pivots in `position_mm` and `end_mm`.
+  The editor snaps to a wet interval with two dry banks. The resulting
+  structure remains in place when the route changes. A second structure or
+  prop cannot intersect its swept footprint. The two landings take 1.5 m
+  each and leave a 32 mm gap at the ends of the clear span.
+
+See the [authoring commands](../../examples/bridge) and the
+[interactive checks](../../reports/wind-5/README.md).
 
 ## Grass upload and CPU visibility
 
@@ -100,11 +127,37 @@ the configured peak stress. The deflection is a quasi-static midspan reading.
 It returns to zero on unloading. The rigid support boxes stay at rest until
 failure. A failure immediately removes its box from `colliders()`. Consume
 `events()` before the next successful step to retire the matching static body.
-The event includes the released box for a later debris simulation.
+The event includes the released box and the response at failure.
 
 The impulse boundary test uses a 2 m × 0.2 m × 0.04 m specimen with a strength
 of 2.8125 MPa. A 5 N s central impulse in one tick produces 300 N and reaches
 that stress. The default 18 MPa material has a different failure load.
+
+The editor uses `timber_spec` for six 440 × 80 mm sections. The scored
+plank at negative local Y has a calibrated failure stress of
+`1.5 × (5 N s / Δt) × span / (width × thickness²)`. This represents a
+designed weak point. An off-centre hit has a shorter moment arm. The scored
+section uses an effective Young's modulus of 1.15 GPa. The five intact
+sections use 10 GPa and are exempt from failure. The two-click crossing
+in the solver test also checks their response to a second, harder impact
+as the ball drops past the newly exposed edge.
+
+In the [Jolt integration](../sim_core/src/ball.cpp) an added or persisted
+contact identifies the supporting face. Each of four substeps measures the
+ball's solved vertical impulse as `m × (Δv_z − g_z Δt)` after applying
+buoyancy. Simultaneous top contacts share this resultant equally, an
+approximation at joints. Accumulate impulse-weighted contact positions for
+one 60 Hz tick. The rigid support stays at nominal deck height while the
+renderer bends the board using the measured midspan deflection. On failure,
+the same preallocated body becomes dynamic and receives the opposite
+impulse at the contact point. The released plank has density 550 kg/m³.
+Jolt clips its oriented volume at the lake plane for buoyancy in fresh water.
+
+The [solver boundary test](../../tests/placement/bridge_physics.cpp) launches
+1 kg into a 2 m clear span. It measures the delivered impulse, release
+velocity and fall, checks the reinforced control and counts heap calls from
+the first update. The separate replay compares the binary poses of the ball
+and all six bodies across two processes.
 
 See the [physical support test](../../tests/placement/jolt.cpp) and the
 [geometry and history tests](../../tests/placement/geometry.cpp).
