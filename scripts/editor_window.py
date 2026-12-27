@@ -168,10 +168,10 @@ class Proof:
 
 
 class Editor:
-    def __init__(self, proof, folder, scene, *args, height=540, validate=True):
+    def __init__(self, proof, folder, scene, *args, height=540, validate=True, endpoint=None):
         self.proof, self.directory = proof, folder
         self.validate = validate
-        self.ipc = folder/"editor.sock"
+        self.ipc = endpoint or folder/"editor.sock"
         self.height = height
         self.cmd = list(map(str, (proof.bin/"wind_editor", scene, "--watch", "--ipc", self.ipc,
                                   "--height", height, *args)))

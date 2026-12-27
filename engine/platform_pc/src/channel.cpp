@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <chrono>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -6,6 +5,7 @@
 #include <unistd.h>
 #include <utility>
 #include <wind/platform/channel.hpp>
+#include <wind/platform/socket_path.hpp>
 
 namespace wind::platform {
 namespace {
@@ -30,12 +30,11 @@ Channel::~Channel() {
 }
 
 bool Channel::listen(const std::filesystem::path& path) {
-  sockaddr_un address{};
-  address.sun_family = AF_UNIX;
-  if (listener_ >= 0 || path.empty() || path.native().size() >= sizeof(address.sun_path)) {
+  const SocketPath endpoint{path};
+  const auto& address = endpoint.address();
+  if (listener_ >= 0 || address.sun_family != AF_UNIX) {
     return false;
   }
-  std::ranges::copy(path.native(), address.sun_path);
   listener_ = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
   // Never unlink an existing path, even when it looks like a stale endpoint.
   if (listener_ < 0 ||
@@ -43,13 +42,13 @@ bool Channel::listen(const std::filesystem::path& path) {
     return false;
   }
   struct stat info{};
-  if (lstat(path.c_str(), &info) != 0 || !S_ISSOCK(info.st_mode) || info.st_uid != geteuid()) {
+  if (lstat(address.sun_path, &info) != 0 || !S_ISSOCK(info.st_mode) || info.st_uid != geteuid()) {
     return false;
   }
   bound_ = path;
   inode_ = info.st_ino;
   device_ = info.st_dev;
-  return chmod(path.c_str(), 0600) == 0 &&
+  return chmod(address.sun_path, 0600) == 0 &&
          ::listen(listener_, static_cast<int>(peers_.size())) == 0;
 }
 
