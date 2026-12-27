@@ -323,11 +323,12 @@ std::string binary_hash() {
 }
 
 Motion compare(const render::Readback& first, const render::Readback& second, std::uint64_t ticks,
-               float displacement) {
+               float displacement, std::uint32_t ball_id) {
   std::size_t changed = 0;
   for (std::size_t i = 0; i < pixels; ++i) {
-    if (((first.ids[i] | second.ids[i]) & render::moving_bit) != 0 &&
-        first.ids[i] != second.ids[i] && first.rgba[i] != second.rgba[i]) {
+    const bool in_mask = ball_id ? (first.ids[i] == ball_id || second.ids[i] == ball_id)
+                                 : ((first.ids[i] | second.ids[i]) & render::moving_bit) != 0;
+    if (in_mask && first.ids[i] != second.ids[i] && first.rgba[i] != second.rgba[i]) {
       ++changed;
     }
   }

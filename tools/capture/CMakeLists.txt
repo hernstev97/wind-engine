@@ -1,5 +1,5 @@
-add_library(wind_capture STATIC application.cpp output.cpp reload.cpp)
+add_library(wind_capture STATIC application.cpp benchmark.cpp output.cpp reload.cpp playback.cpp)
 wind_target(wind_capture)
 target_include_directories(wind_capture PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(wind_capture PUBLIC render_vk PRIVATE wind_assets wind_png nlohmann_json::nlohmann_json)
+target_link_libraries(wind_capture PUBLIC render_vk PRIVATE sim_core wind_assets wind_png nlohmann_json::nlohmann_json)
 target_include_directories(wind_capture PRIVATE "${PROJECT_SOURCE_DIR}/engine/common")

@@ -1,7 +1,9 @@
 #include "application.hpp"
 
+#include "benchmark.hpp"
 #include "failure.hpp"
 #include "output.hpp"
+#include "playback.hpp"
 #include "reload.hpp"
 #include "scan.hpp"
 
@@ -42,7 +44,7 @@ struct Arguments {
   render::TerrainEffects terrain;
   std::optional<std::uint64_t> tick;
   std::uint64_t frames{};
-  bool watch{}, verify_motion{}, freeze{}, shadows{true};
+  bool bench{}, watch{}, verify_motion{}, freeze{}, shadows{true};
 };
 
 [[noreturn]] void invalid(std::string context) {
@@ -95,6 +97,9 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.inputs = value();
     } else if (key == "--tick") {
       config.tick = number(value(), 4'294'967'295ULL);
+    } else if (key == "--benchmark" && !editor) {
+      config.bench = true;
+      config.gpu.image_height = 1080;
     } else if (key == "--validate") {
       config.gpu.validation = true;
     } else if (key == "--test-sync-hazard" && !editor) {
@@ -158,7 +163,11 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   if (editor && !config.watch && !config.output.empty() && config.frames == 0) {
     config.frames = 1;
   }
-  if (!editor && config.output.empty()) {
+  if (config.bench && (!config.output.empty() || config.freeze || config.verify_motion ||
+                       config.tick.value_or(0) != 0)) {
+    invalid("Benchmark requires a moving scene at tick 0 and no capture output");
+  }
+  if (!editor && !config.bench && config.output.empty()) {
     config.output = "runs/capture-" + std::to_string(Clock::now().time_since_epoch().count());
   }
   if (!config.output.empty() && fs::exists(config.output)) {
@@ -258,6 +267,8 @@ struct Session {
   std::array<std::uint64_t, 30> reload_usage{};
   render::Metrics metrics;
   Motion motion;
+  Playback preview;
+  Json performance;
   std::vector<Shot> shots;
   std::uint64_t motion_tick{}, reload_count{}, rejected_reloads{};
   std::size_t selected{};
@@ -274,8 +285,8 @@ struct Session {
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = world->snapshot();
-  const render::Frame frame{*snapshot,      cameras[view],  motion_tick,
-                            config.shadows, config.effects, config.terrain};
+  const render::Frame frame{*snapshot,      cameras[view],  motion_tick,        config.shadows,
+                            config.effects, config.terrain, preview.transform()};
   if (!save) {
     require(renderer.draw(frame));
     return;
@@ -295,20 +306,25 @@ void Session::offscreen(render::Renderer& renderer) {
   }
   if (config.verify_motion) {
     const auto snapshot = world->snapshot();
-    constexpr std::uint64_t interval = 3;
+    const std::uint64_t interval = preview.has_ball() ? 30 : 3;
     const auto advanced = motion_tick + (snapshot->playing && !config.freeze ? interval : 0);
+    Playback moved;
+    require(moved.load(*snapshot, advanced));
     render::Readback next;
-    require(renderer.draw(
-        {*snapshot, cameras.front(), advanced, config.shadows, config.effects, config.terrain},
-        &next));
+    require(renderer.draw({*snapshot, cameras.front(), advanced, config.shadows, config.effects,
+                           config.terrain, moved.transform()},
+                          &next));
     const auto ticks = advanced - motion_tick;
+    const auto a = preview.pose.body.position;
+    const auto b = moved.pose.body.position;
     const auto displacement =
-        render::has_scan(*snapshot)
+        preview.has_ball() ? std::hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+        : render::has_scan(*snapshot)
             ? std::abs(render::sphere_travel(advanced) - render::sphere_travel(motion_tick))
             : 2.0F * render::blade_radius *
                   std::abs(std::sin(std::numbers::pi_v<float> * static_cast<float>(ticks) /
                                     static_cast<float>(render::revolution_ticks)));
-    motion = compare(shots.front().image, next, ticks, displacement);
+    motion = compare(shots.front().image, next, ticks, displacement, preview.id);
   }
 }
 
@@ -328,7 +344,13 @@ Status Session::update(std::string_view command) {
       (invalid_source || (world->snapshot() && !render::has_scan(*world->snapshot())))) {
     status = assets::verify(config.gpu.asset_root);
   }
+  Playback next;
   if (status) {
+    const auto seek = config.freeze ? 0 : candidate->snapshot()->playing_ticks;
+    status = next.load(*candidate->snapshot(), seek);
+  }
+  if (status) {
+    preview = std::move(next);
     world.swap(candidate);
     if (command.empty()) {
       motion_tick = config.freeze ? 0 : world->snapshot()->playing_ticks;
@@ -445,6 +467,7 @@ void Session::window_loop(render::Renderer& renderer) {
     if (!config.tick && !config.freeze && snapshot->playing) {
       fraction += std::chrono::duration<double>(now - previous).count() * 60.0;
       const auto elapsed = static_cast<std::uint64_t>(fraction);
+      require(preview.advance(static_cast<std::uint32_t>(elapsed)));
       motion_tick += elapsed;
       fraction -= static_cast<double>(elapsed);
     }
@@ -473,66 +496,75 @@ Json Session::report(const Status& status) const {
   for (std::size_t i = 0; i < reload_count && i < reload_usage.size(); ++i) {
     usage.push_back(reload_usage[i]);
   }
-  return {{"schema", 1},
-          {"status", status ? "ok" : "error"},
-          {"code", status.code},
-          {"exit_code", status.exit_code},
-          {"file", config.scene.string()},
-          {"pointer", status.pointer},
-          {"op_id", status.op_id},
-          {"tick", snapshot ? snapshot->tick : 0},
-          {"world_hash", snapshot ? snapshot->world_hash : ""},
-          {"revision", snapshot ? snapshot->revision : 0U},
-          {"playing", snapshot && snapshot->playing},
-          {"elapsed_ms", elapsed.count()},
-          {"camera_pose", pose(cameras[selected])},
-          {"hashes", Json::object()},
-          {"object_ids", objects},
-          {"device", metrics.device},
-          {"frame_ms", shots.empty() ? metrics.frame_ms : shots.front().frame_ms},
-          {"gpu_ms", shots.empty() ? metrics.gpu_ms : shots.front().gpu_ms},
-          {"vram_used_bytes", metrics.vram_used_bytes},
-          {"vram_budget_bytes", metrics.vram_budget_bytes},
-          {"vram_peak_bytes", metrics.peak_bytes},
-          {"allocation_bytes", metrics.allocation_bytes},
-          {"vram_cap_bytes", config.gpu.cap_bytes},
-          {"budget_checks", metrics.budget_checks},
-          {"rejected_bytes", metrics.rejected_bytes},
-          {"budget_source", metrics.device.empty()
-                                ? "unavailable"
-                                : (metrics.memory_budget_ext ? "VK_EXT_memory_budget"
-                                                             : "heap_size_75_percent_estimate")},
-          {"samples", metrics.samples},
-          {"validation_errors", metrics.validation_errors},
-          {"validation_warnings", metrics.validation_warnings},
-          {"sync_errors", metrics.sync_errors},
-          {"validate_sync", metrics.validate_sync},
-          {"validation_message_id", metrics.validation_message},
-          {"presented_frames", metrics.presented_frames},
-          {"scene_reloads", reload_count},
-          {"reload_vram_bytes", std::move(usage)},
-          {"rejected_reloads", rejected_reloads},
-          {"shader_reloads", shader_reloads},
-          {"shader_rejections", shader_rejections},
-          {"asset_rejections", asset_rejections},
-          {"shadows", config.shadows},
-          {"gtao", config.effects.gtao},
-          {"sky", config.effects.atmosphere},
-          {"agx", config.effects.agx},
-          {"normal_maps", config.effects.normals},
-          {"specular", config.effects.specular},
-          {"sun_elevation_deg", config.effects.sun_elevation_deg},
-          {"scan", snapshot && render::has_scan(*snapshot)},
-          {"displacement_m", motion.tip_displacement_m},
-          {"triplanar", config.terrain.triplanar},
-          {"wetness", config.terrain.wetness},
-          {"water", config.terrain.water},
-          {"reflections", config.terrain.reflections},
-          {"motion_tick", motion_tick},
-          {"changed_moving_pixels", motion.changed_pixels},
-          {"motion_sample_ticks", motion.interval_ticks},
-          {"tip_displacement_m",
-           snapshot && render::has_scan(*snapshot) ? 0.0F : motion.tip_displacement_m}};
+  return {
+      {"schema", 1},
+      {"status", status ? "ok" : "error"},
+      {"code", status.code},
+      {"exit_code", status.exit_code},
+      {"file", config.scene.string()},
+      {"pointer", status.pointer},
+      {"op_id", status.op_id},
+      {"tick", snapshot ? snapshot->tick : 0},
+      {"world_hash", snapshot ? snapshot->world_hash : ""},
+      {"revision", snapshot ? snapshot->revision : 0U},
+      {"playing", snapshot && snapshot->playing},
+      {"elapsed_ms", elapsed.count()},
+      {"camera_pose", pose(cameras[selected])},
+      {"hashes", Json::object()},
+      {"object_ids", objects},
+      {"ball_id", preview.id},
+      {"ball_tick", preview.pose.body.tick},
+      {"ball_position_m",
+       {preview.pose.body.position.x, preview.pose.body.position.y, preview.pose.body.position.z}},
+      {"ball_rotation_xyzw", preview.transform().rotation},
+      {"ball_contact", preview.pose.contact},
+      {"device", metrics.device},
+      {"frame_ms", shots.empty() ? metrics.frame_ms : shots.front().frame_ms},
+      {"gpu_ms", shots.empty() ? metrics.gpu_ms : shots.front().gpu_ms},
+      {"vram_used_bytes", metrics.vram_used_bytes},
+      {"vram_budget_bytes", metrics.vram_budget_bytes},
+      {"vram_peak_bytes", metrics.peak_bytes},
+      {"allocation_bytes", metrics.allocation_bytes},
+      {"vram_cap_bytes", config.gpu.cap_bytes},
+      {"budget_checks", metrics.budget_checks},
+      {"rejected_bytes", metrics.rejected_bytes},
+      {"budget_source", metrics.device.empty()
+                            ? "unavailable"
+                            : (metrics.memory_budget_ext ? "VK_EXT_memory_budget"
+                                                         : "heap_size_75_percent_estimate")},
+      {"samples", metrics.samples},
+      {"validation_errors", metrics.validation_errors},
+      {"validation_warnings", metrics.validation_warnings},
+      {"sync_errors", metrics.sync_errors},
+      {"validate_sync", metrics.validate_sync},
+      {"validation_message_id", metrics.validation_message},
+      {"presented_frames", metrics.presented_frames},
+      {"scene_reloads", reload_count},
+      {"reload_vram_bytes", std::move(usage)},
+      {"rejected_reloads", rejected_reloads},
+      {"shader_reloads", shader_reloads},
+      {"shader_rejections", shader_rejections},
+      {"asset_rejections", asset_rejections},
+      {"shadows", config.shadows},
+      {"gtao", config.effects.gtao},
+      {"sky", config.effects.atmosphere},
+      {"agx", config.effects.agx},
+      {"normal_maps", config.effects.normals},
+      {"specular", config.effects.specular},
+      {"sun_elevation_deg", config.effects.sun_elevation_deg},
+      {"scan", snapshot && render::has_scan(*snapshot)},
+      {"displacement_m", motion.tip_displacement_m},
+      {"triplanar", config.terrain.triplanar},
+      {"wetness", config.terrain.wetness},
+      {"water", config.terrain.water},
+      {"reflections", config.terrain.reflections},
+      {"motion_tick", motion_tick},
+      {"benchmark", performance},
+      {"changed_moving_pixels", motion.changed_pixels},
+      {"motion_sample_ticks", motion.interval_ticks},
+      {"tip_displacement_m", snapshot && (preview.has_ball() || render::has_scan(*snapshot))
+                                 ? 0.0F
+                                 : motion.tip_displacement_m}};
 }
 
 struct WindowLifetime {
@@ -561,7 +593,9 @@ Json Session::execute(std::span<char*> args) {
         return !mesh->water.empty() ||
                std::ranges::any_of(mesh->positions, [](world::Vec3 p) { return p.z != 0; });
       });
-      if (terrain) {
+      if (preview.has_ball()) {
+        config.views = "examples/editor/views.json";
+      } else if (terrain) {
         config.views = "examples/terrain/views.json";
       } else {
         config.views = render::has_scan(*world->snapshot()) ? "examples/pbr/views.json"
@@ -577,6 +611,11 @@ Json Session::execute(std::span<char*> args) {
     require(renderer.start(lock, config.gpu, metrics, editor ? &editor->target() : nullptr));
     if (editor) {
       window_loop(renderer);
+    } else if (config.bench) {
+      performance = benchmark(
+          renderer, metrics,
+          {*world->snapshot(), cameras.front(), 0, config.shadows, config.effects, config.terrain},
+          config.gpu.validation);
     } else {
       offscreen(renderer);
     }

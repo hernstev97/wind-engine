@@ -41,6 +41,8 @@ struct Renderer::Impl {
     }
     gpu.begin();
     pass.record(frame, capture != nullptr);
+    gpu.metrics.prepare_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (presenter) {
       presenter->compose(pass.final_color, capture != nullptr);
       gpu.submit(presenter->available(), presenter->finished());

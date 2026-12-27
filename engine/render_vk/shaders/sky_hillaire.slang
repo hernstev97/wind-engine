@@ -136,7 +136,7 @@ float3 horizon(float3 d) {
 float3 atmosphere(float3 ray) {
     if (!enabled(4)) return 0;
     float r = .0046513; // half of the 0.533 degree solar diameter
-    float edge = 1.0 / (dimensions.y * camera.scaleY);
+    float edge = 1.0 / (imageSize().y * camera.scaleY);
     float angle = length(ray - camera.towardLight);
     float disk = 1 - smoothstep(r - edge, r + edge, angle);
     return horizon(ray) + disk * min(sunlight[9].rgb / (pi*r*r), 65000);

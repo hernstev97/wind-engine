@@ -5,8 +5,14 @@
 
 struct Bounds {
     float3 center; float radius;
-    uint first; uint count; uint pad0; uint pad1;
+    uint first; uint count; uint dynamicBall; uint pad1;
 };
+struct SphereTransform {
+    float3 center; float radius;
+    float4 rotation;
+};
+[[vk::binding(25,0)]] StructuredBuffer<SphereTransform> ball;
+
 struct Command {
     uint vertexCount; uint instanceCount; uint firstVertex; uint firstInstance;
 };
@@ -18,6 +24,10 @@ struct Command {
 void cullMain(uint index : SV_DispatchThreadID) {
     if (index >= camera.drawCount) return;
     Bounds b = bounds[index];
+    if (b.dynamicBall != 0) {
+        b.center = ball[0].center;
+        b.radius = ball[0].radius;
+    }
     float3 v = b.center - camera.eye;
     float z = dot(v, camera.forward);
     float2 s = float2(camera.scaleX, camera.scaleY);
@@ -61,7 +71,13 @@ float3 turn(float3 p, float moving) {
     return float3(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
 }
 
+float3 rotateBall(float3 point) {
+    float4 q = ball[0].rotation;
+    return point + 2.0 * cross(q.xyz, cross(q.xyz, point) + q.w * point);
+}
+
 float3 positionOf(Vertex v) {
+    if (v.moving == -2) return ball[0].center + ball[0].radius * rotateBall(v.position);
     if (v.moving < 0) return v.position + float3(0,camera.travel,0);
     return v.moving > 0 ? v.pivot + turn(v.position - v.pivot, v.moving) : v.position;
 }
@@ -75,7 +91,7 @@ float4 shadowMain(Vertex v) : SV_Position {
 Varying vertexMain(Vertex v) {
     Varying result;
     result.world = positionOf(v);
-    result.normal = turn(v.normal, max(v.moving, 0));
+    result.normal = v.moving == -2 ? rotateBall(v.normal) : turn(v.normal, max(v.moving, 0));
     result.uv = v.uv;
     result.tangent = v.tangent;
     result.metal = v.metal;

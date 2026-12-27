@@ -1,5 +1,4 @@
 static const float pi = 3.141592653589793;
-static const uint2 dimensions = uint2(960, 540);
 
 struct View {
     float3 eye; float angle;
@@ -8,16 +7,18 @@ struct View {
     float3 forward; float nearClip;
     float farClip; uint drawCount; uint shadows; uint features;
     float3 towardLight; float shadowRadius;
-    float travel; uint terrainFlags; float mirrorLevel; float pad;
+    float travel; uint terrainFlags; float mirrorLevel; uint imageHeight;
 };
 [[vk::push_constant]] ConstantBuffer<View> camera;
+
+uint2 imageSize() { return uint2(camera.imageHeight * 16 / 9, camera.imageHeight); }
 
 bool enabled(uint flag) { return (camera.features & flag) != 0; }
 
 bool terrainEnabled(uint flag) { return (camera.terrainFlags & flag) != 0; }
 
 float3 rayAt(int2 pixel) {
-    float2 ndc = 2.0 * (float2(pixel) + .5) / float2(dimensions) - 1;
+    float2 ndc = 2.0 * (float2(pixel) + .5) / float2(imageSize()) - 1;
     return camera.forward + (ndc.x / camera.scaleX) * camera.right
                           - (ndc.y / camera.scaleY) * camera.up;
 }

@@ -33,6 +33,7 @@ struct Options {
   std::uint64_t cap_bytes{max_local_bytes};
   bool validation{};
   bool test_sync_hazard{};
+  std::uint32_t image_height{height};
   std::filesystem::path asset_root{".cache/pbr"};
 };
 
@@ -43,7 +44,9 @@ struct Metrics {
   std::uint64_t rejected_bytes{};
   std::uint32_t validation_errors{}, validation_warnings{}, sync_errors{}, budget_checks{};
   std::uint32_t visible_draws{}, presented_frames{}, samples{};
-  double frame_ms{}, gpu_ms{};
+  double frame_ms{}, gpu_ms{}, prepare_ms{};
+  bool ball_visible{};
+  std::array<double, 6> pass_ms{};
   bool memory_budget_ext{}, validate_sync{};
 };
 
@@ -56,6 +59,14 @@ struct TerrainEffects {
   bool triplanar{true}, wetness{true}, water{true}, reflections{true};
 };
 
+// Position and XYZW rotation come from the same completed physics tick.
+struct SphereTransform {
+  world::Vec3 center{};
+  float radius{};
+  std::array<float, 4> rotation{0, 0, 0, 1};
+};
+static_assert(sizeof(SphereTransform) == 32);
+
 struct Frame {
   const world::Snapshot& snapshot;
   Camera camera;
@@ -63,6 +74,7 @@ struct Frame {
   bool shadows{true};
   Effects effects{};
   TerrainEffects terrain{};
+  SphereTransform ball{};
 };
 
 struct TerrainSample {

@@ -22,7 +22,7 @@ float3 diffuseVisibility(float visibility, float3 albedo) {
 [shader("compute")]
 [numthreads(8,8,1)]
 void composeMain(uint2 at : SV_DispatchThreadID) {
-    if (any(at >= dimensions)) return;
+    if (any(at >= imageSize())) return;
     float4 direct = directBuffer[at];
     float4 aux = geometryBuffer[at];
     float coverage = direct.a;
