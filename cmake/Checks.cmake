@@ -28,5 +28,6 @@ if(BUILD_TESTING)
   add_test(NAME contracts.cpu_links
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py"
             "$<TARGET_FILE:world_core>" "$<TARGET_FILE:sim_core>" "$<TARGET_FILE:worldctl>"
-            "$<TARGET_FILE:world_tests>" "$<TARGET_FILE:sim_tests>" "$<TARGET_FILE:Jolt>")
+            "$<TARGET_FILE:world_tests>" "$<TARGET_FILE:sim_tests>" "$<TARGET_FILE:Jolt>"
+            "$<TARGET_FILE:nature_sim>" "$<TARGET_FILE:nature_tests>" "$<TARGET_FILE:nature_bench>")
 endif()

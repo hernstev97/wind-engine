@@ -17,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EDIT = Path("engine/world_core/src/terrain.cpp")
 ORIGINAL = "return t * t * (3.0F - 2.0F * t);"
 BINARY = Path("build/cpu-only/bin/world_tests")
-FORBIDDEN = re.compile(r"/dev/(?:dri|nvidia|kfd)|lib(?:vulkan|SDL|imgui)|/vulkan/icd")
+FORBIDDEN = re.compile(r"/dev/(?:dri|nvidia|kfd)|/vulkan/icd|"
+                       r"lib(?:vulkan|SDL|imgui|GL|OpenGL|EGL|cuda|nvidia|drm|OpenCL)")
 
 
 def sha(path):
@@ -69,7 +70,7 @@ def setup(root, trace):
         raise RuntimeError(f"Unexpected CPU cache contents: {installed}")
     audit = {}
     build = root / "build/cpu-only"
-    for name in ("worldctl", "sim_tests", "world_tests"):
+    for name in ("worldctl", "sim_tests", "world_tests", "nature_tests"):
         binary = build / "bin" / name
         _, listing = run(root, "ldd", binary)
         libs = sorted({Path(line.strip().split()[0]).name for line in listing.splitlines() if line.strip()})
@@ -80,7 +81,7 @@ def setup(root, trace):
     if trace:
         log = root / "trace.log"
         run(root, trace, "-f", "-qq", "-e", "trace=%file", "-o", log, "ctest",
-            "--preset", "cpu-only", "-R", r"^(world\.|sim\.)")
+            "--preset", "cpu-only", "-R", r"^(world|sim|nature)\.")
         events = log.read_text()
         if FORBIDDEN.search(events) or not all(f"/bin/{name}" in events for name in audit):
             raise RuntimeError("CPU device-access audit failed")
