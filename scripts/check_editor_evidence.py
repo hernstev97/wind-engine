@@ -13,6 +13,8 @@ from bench_editor import verify_gameplay, visible
 from editor_window import POND, changed, check, decoded, exact, revision, safe_gpu, sha
 from terrain_pixels import planes
 
+RECORDINGS = ("window", "basin", "reload")
+
 
 def load(path):
     return json.loads(path.read_text())
@@ -72,7 +74,7 @@ def edit(before, after):
 
 def clips(root):
     rolls = {}
-    for name in ("window", "basin", "reload"):
+    for name in RECORDINGS:
         file = root/(name+".mp4")
         receipt = load(root/(name+"-recording")/"receipt.json")
         check(sha(file) == receipt["sha256"], "Stale recording")
@@ -179,10 +181,12 @@ def verify(root, binaries=None):
                       ("window-blue", "broken-gltf"), ("window-blue", "broken-binary"),
                       ("window-blue", "broken-texture"), ("window-blue", "resume-broken-file")):
         check(exact(decoded(hot/(good+".png")), decoded(hot/(bad+".png"))), f"Stale fallback {bad}")
+    # Native video and warm timings run separately from the sync-validation pass.
+    timed = {root/"warm", *(root/(name+"-recording") for name in RECORDINGS)}
     for path in root.glob("**/editor.json"):
         if path.parent != root:
             data = load(path)
-            safe_gpu(data, path.parent.name not in ("warm", "window-recording", "reload-recording"))
+            safe_gpu(data, path.parent not in timed)
     if info["clips"]:
         clips(root)
     if info["benchmark"]:
