@@ -1,0 +1,30 @@
+function(placement_test target)
+  add_executable(${target} ${ARGN})
+  wind_target(${target})
+  target_compile_options(${target} PRIVATE -fno-fast-math -ffp-contract=off -fno-associative-math)
+  target_link_libraries(${target} PRIVATE placement_core)
+endfunction()
+
+placement_test(placement_tests main.cpp geometry.cpp bridge.cpp replay.cpp)
+foreach(suite path props bridge rest)
+  add_test(NAME placement.${suite} COMMAND placement_tests ${suite})
+endforeach()
+add_test(NAME placement.replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/replay.py"
+         "$<TARGET_FILE:placement_tests>")
+if(WIND_SANITIZER STREQUAL "address,undefined")
+  add_test(NAME placement.allocations COMMAND placement_tests allocations)
+endif()
+
+placement_test(placement_bench benchmark.cpp)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(NAME placement.budget COMMAND placement_bench)
+  set_tests_properties(placement.budget PROPERTIES RUN_SERIAL TRUE)
+endif()
+
+placement_test(placement_jolt_tests jolt.cpp)
+target_link_libraries(placement_jolt_tests PRIVATE Jolt::Jolt)
+add_test(NAME placement.jolt COMMAND placement_jolt_tests)
+add_test(NAME placement.cpu_links
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py"
+          "$<TARGET_FILE:placement_core>" "$<TARGET_FILE:placement_tests>"
+          "$<TARGET_FILE:placement_bench>" "$<TARGET_FILE:placement_jolt_tests>")
