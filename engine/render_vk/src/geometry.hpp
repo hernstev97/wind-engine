@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 #include <wind/render/renderer.hpp>
 
@@ -45,6 +46,7 @@ struct Vertex {
   std::array<float, 2> uv{};
   std::array<float, 4> tangent{};
   float metal{};
+  float wetness_or_depth{};
 };
 
 struct Draw {
@@ -57,6 +59,9 @@ static_assert(sizeof(Draw) == 32);
 struct Geometry {
   std::vector<Vertex> vertices;
   std::vector<Draw> draws;
+  std::uint32_t caster_vertices{};
+  bool relief{};
+  std::optional<float> mirror_level;
 };
 
 struct View {
@@ -73,12 +78,14 @@ struct View {
   Vec3 toward_light;
   float shadow_radius;
   float travel;
-  std::array<float, 3> pad{};
+  std::uint32_t terrain_flags{};
+  float mirror_level{};
+  float pad{};
 };
 static_assert(sizeof(View) == 112);
 
-[[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count);
-[[nodiscard]] Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan);
-inline constexpr std::uint32_t terrain_id = 1U;
+[[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count, bool relief);
+[[nodiscard]] Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan,
+                                bool water);
 inline constexpr float hub_height = 2.22F;
 } // namespace wind::render::detail

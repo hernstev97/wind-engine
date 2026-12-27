@@ -63,6 +63,11 @@ def run(binary, fixtures, work):
     check(inspected["command"] == lake and inspected["world_hash"] == expected_hash, inspected)
 
     original = next_scene.read_bytes()
+    # Existing replay tapes use a digest of these exact native scene bytes.
+    prefix = f'{{"schema":1,"generator":1,"base_world_hash":"{base}","tick":0,'
+    canonical = json.dumps(lake, sort_keys=True, separators=(",", ":"))
+    check(original == (prefix + '"command_ticks":[0],"commands":[\n  ' + canonical + '\n]}\n').encode(),
+          "generator 1 scene bytes changed")
     invoke("apply", next_scene, command, expected=2, code="DUPLICATE_ID")
     check(next_scene.read_bytes() == original, "Duplicate ID changed the source")
     invoke("apply", scene, "--command", command, "--out", command, expected=2, code="OUTPUT_CONFLICT")
@@ -118,6 +123,74 @@ def run(binary, fixtures, work):
     check(report.read_bytes() == before, "Invalid replay overwrote the report")
     invoke("replay", next_scene, "--inputs", inputs, "--ticks", "600", "--report", next_scene,
            expected=2, code="OUTPUT_CONFLICT")
+    terrain = fixtures.parent / "terrain"
+    sample = terrain / "hill_and_lake.json"
+    island = terrain / "raise_island.json"
+    initial = json.loads(sample.read_bytes())
+    original = invoke("validate", sample, "--if-revision", "8")
+    check(original["seed"] == initial["seed"] and len(set(original["mesh_hashes"])) == 4, original)
+    pool = invoke("inspect", sample, "--id", "pool", "--if-revision", "8")["command"]
+    check(pool["wet_band_mm"] == 430 and pool["water_level_mm"] == -660, pool)
+    for token in ("-1", "8x", "4294967296", ""):
+        invoke("validate", sample, "--if-revision", token, expected=2, code="INVALID_REVISION")
+    for args in [("validate", sample), ("inspect", sample, "--id", "pool"),
+                 ("replay", sample, "--inputs", inputs, "--ticks", "0", "--report", report)]:
+        invoke(*args, "--if-revision", "7", expected=2, code="REVISION_CONFLICT")
+    check(report.read_bytes() == before, "stale replay replaced its report")
+    produced = []
+    for index in range(2):
+        save = work / f"island-{index}.json"
+        result = invoke("apply", sample, island, "--out", save, "--if-revision", "8")
+        check(result["revision"] == 9 and all(a != b for a, b in
+              zip(result["mesh_hashes"], original["mesh_hashes"], strict=True)), result)
+        reload = invoke("validate", save, "--if-revision", "9")
+        for field in ("world_hash", "mesh_hashes", "revision", "seed"):
+            check(reload[field] == result[field], field, reload)
+        check(invoke("inspect", save, "--id", "pool")["command"] == pool, "lossy lake")
+        produced.append((result["world_hash"], result["mesh_hashes"], save.read_bytes()))
+    check(produced[0] == produced[1], "seeded saves diverged")
+    command.write_text('{"schema":1,"id":"u","op":"undo"}')
+    invoke("apply", save, command, "--if-revision", "8", expected=2, code="REVISION_CONFLICT")
+    check(save.read_bytes() == produced[0][2], "stale writer modified scene")
+    back = invoke("apply", save, "--command", command, "--if-revision", "9")
+    check(back["revision"] == 10 and back["world_hash"] == original["world_hash"] and
+          back["mesh_hashes"] == original["mesh_hashes"], "undo changed mesh")
+    command.write_text('{"schema":1,"id":"r","op":"redo"}')
+    again = invoke("apply", save, command, "--if-revision", "10")
+    check(again["revision"] == 11 and again["world_hash"] == result["world_hash"] and
+          again["mesh_hashes"] == result["mesh_hashes"], "redo changed mesh")
+    base_scene, stream = work / "seed.json", work / "stream.json"
+    base_scene.write_text(json.dumps({**initial, "commands": []}))
+    stream.write_text(json.dumps({"schema": 1, "events": [
+        {"tick": 0, "command": edit} for edit in initial["commands"] + [json.loads(island.read_bytes())]
+    ]}))
+    replayed = invoke("replay", base_scene, "--inputs", stream, "--ticks", "0", "--report", report,
+                      "--if-revision", "0")
+    check(replayed["world_hash"] == result["world_hash"] and
+          replayed["mesh_hashes"] == result["mesh_hashes"], "timeline differs from apply")
+    malformed = [{**pool, "level_mm": 0}, {**pool, "water_level_mm": 1},
+                 {k: v for k, v in pool.items() if k != "water_level_mm"},
+                 {**pool, "wet_band_mm": 0}, {**pool, "wet_band_mm": 4001},
+                 {**json.loads(island.read_bytes()), "profile": "crater"},
+                 {**json.loads(island.read_bytes()), "profile": "unknown"}]
+    original_bytes = save.read_bytes()
+    for edit in malformed:
+        command.write_text(json.dumps(edit))
+        invoke("apply", base_scene, command, "--out", save, expected=2)
+        check(save.read_bytes() == original_bytes, "invalid edit replaced prior result")
+    for value in ({"seed": -1}, {"seed": 2**32}, {"revision": 7}, {"generator": 3}):
+        command.write_text(json.dumps({**initial, **value}))
+        invoke("validate", command, expected=2)
+    # Both processes have the same optimistic revision. Exactly one can commit.
+    scene.write_bytes(sample.read_bytes())
+    writers = [subprocess.Popen([binary, "apply", scene, island, "--if-revision", "8"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
+    outcomes = [json.loads(writer.communicate(timeout=30)[0]) for writer in writers]
+    check(sorted(writer.returncode for writer in writers) == [0, 2] and
+          {r["code"] for r in outcomes} == {"OK", "REVISION_CONFLICT"} and
+          scene.read_bytes() == produced[0][2], outcomes)
+    print(f"Terrain revision 8 -> 9: {original['world_hash']} -> {result['world_hash']}, "
+          f"independent replay/restart matched {result['mesh_hashes']}")
     print(f"worldctl round trip {baseline} -> {expected_hash}, exit codes 0/2/3/4/5 verified")
 
 

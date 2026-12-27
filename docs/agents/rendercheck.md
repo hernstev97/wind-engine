@@ -1,4 +1,4 @@
-# Calibration window and capture contract
+# Editor and capture contract
 
 Run commands at the repository root. See [dependency setup](dependencies.md) and
 the [procedural rig](../reference/calibration.md) or the
@@ -43,6 +43,46 @@ The GPU needs Vulkan 1.3, dynamic rendering, synchronization2, maintenance4,
 multi-draw indirect, six color attachments and a graphics/compute queue with
 timestamps. The editor also needs presentation support. CPU devices are excluded.
 
+## Terrain at the four-chunk junction
+
+The [terrain reference](../reference/terrain.md) fixes the overview, rock
+and bank cameras. Start the watched copy in one terminal and apply the edit
+in another from the same directory.
+
+```sh
+mkdir -p runs/terrain
+cp examples/terrain/hill_and_lake.json runs/terrain/scene.json
+build/release/bin/wind_editor runs/terrain/scene.json --views examples/terrain/views.json --watch --tick 0 --validate
+```
+
+```sh
+build/release/bin/worldctl apply runs/terrain/scene.json examples/terrain/raise_island.json --if-revision 8
+```
+
+The new island spans all four chunks. Close the window before launching
+`rendercheck`. The two programs select the landscape cameras for initially
+nonflat or flooded geometry. An explicit `--views` file fixes the poses for
+the whole session. Only the calibration file requests `"metric_grid": true`.
+
+The Slang material samples XY, YZ and ZX in world meters and weights each
+projection by the normalized fourth power of the corresponding normal
+component. Steep faces reach the rock material at about 40°. Filtering
+attenuates fine grain with distance. Centroid interpolation keeps the
+connected wet bank inside the brush at MSAA edges. It darkens the material
+and lowers roughness.
+
+The terrain uses the outdoor lighting path at 25° solar elevation. Its
+2048 × 2048 PCF map covers the landscape. The shared FP16 composite applies
+GTAO to indirect light, blends the finite outer apron into the atmospheric
+horizon, then applies AgX. Water combines optical depth and a perturbed
+normal with Fresnel reflectance for an air/water interface. A half-resolution
+FP16 pass mirrors solid geometry above the lake plane and uses the same
+materials, sun and shadows. Rays missing that geometry sample the Hillaire
+sky. When several water levels are present, the renderer uses sky reflection alone.
+Toggle `--no-triplanar`, `--no-wetness`, `--no-water` and `--no-reflections`
+independently to compare the same poses. The XY-only control keeps the rock
+material so the projection can be tested independently of its color.
+
 ## Output
 
 Each invocation emits one JSON object. See [exit codes](command-protocol.md).
@@ -64,16 +104,17 @@ Every `view-0`, `view-1` and `view-2` contains the following files, each
 | `rgb.png` | AgX Base followed by the sRGB display transfer, RGB8 |
 | `hdr.rgba16f.bin` | Little-endian scene-linear Rec.709 RGB and coverage, four half floats per pixel before display mapping |
 | `depth.f32.bin` | Little-endian Float32, linear camera-forward distance in meters, zero for background |
-| `depth.png` | Logarithmic false color at 1, 2, 4, 8 and 16 m, clamped outside that interval |
-| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, stable placement IDs with bit 31 set on moving parts |
+| `depth.png` | Logarithmic false color from 1 to 16 m for calibration. Linear scale from 0.4 to 1.6 times the camera target distance for terrain. |
+| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, 2 water, stable placement IDs with bit 31 set on moving parts |
 | `id.png` | False colors derived from IDs. Use the integer plane for picking. |
 | `albedo.png`, `roughness.png` | sRGB base color and linear perceptual roughness |
 | `normal.png` | World-space shading normal after mapping, encoded as 0.5 N + 0.5 |
 | `gtao.png`, `shadow.png` | Bilaterally filtered screen-space visibility and sun visibility respectively, white means unoccluded |
 | `lighting.png` | Surface irradiance diagnostic before base color and specular, scaled by 1/12 and encoded as sRGB |
+| `wetness.png`, `triplanar_rock.png` | Landscape only. Per-fragment masks on visible soil. The report counts values ≥128 and ≥250 respectively. |
 
-When supported, 4× MSAA averages color and resolves ID and depth from sample
-zero together. Otherwise the pass uses one sample. Hardware D32 depth `d`
+When supported, 4× MSAA averages linear radiance and resolves ID, depth and
+terrain masks from sample zero together. Otherwise the pass uses one sample. Hardware D32 depth `d`
 converts to `near * far / (far - d * (far - near))`. The hero camera is also
 reported at the top level. `frame_ms` is host time through fence completion
 for that view, including presentation in window mode. `gpu_ms` uses queue
@@ -134,9 +175,25 @@ before device initialization.
 
 ```sh
 cmake --build --preset release --target gpu-check
+cmake --build --preset release --target terrain-check
+python3 -B scripts/verify_terrain.py --out runs/terrain-proof --clip --bench
 python3 -B scripts/bench_capture.py --out runs/benchmark --clip
 python3 -B scripts/bench_rebuild.py --strace "$(command -v strace)" --out runs/rebuild.json
 ```
+
+The terrain proof checks every row outside the two editor overlays and the
+full acquired image against a fresh capture. Both E2E timers start before launching
+`worldctl apply`. The first ends at the changed client pixels and the second
+after editor shutdown, fresh process exit and independent decoding of the new
+overview. Raw float depth and camera rays must recover the water level.
+The proof checks the dry hollow at every nonzero wetness value. It disables
+the four landscape effects and six outdoor effects one at a time, checking
+the changed pixels and the attachments that must remain identical.
+Additional top and axis views cover the junction. Three nearly face-on views
+of an approximately 80° cone compare directional albedo changes with the
+XY-only control. The optional benchmark measures 30 different atomic shore
+edits in a single window and 30 fresh three-view processes, separately from
+validation. The overview keeps the moving rotor in frame.
 
 The benchmark includes the GPU check. It requires a real
 `VK_EXT_memory_budget` measurement. The driver reports local heap usage and

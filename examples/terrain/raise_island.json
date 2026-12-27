@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "island",
+  "op": "terrain.stroke",
+  "center_mm": [0, 0],
+  "radius_mm": 3650,
+  "delta_mm": 7950,
+  "falloff": "smooth",
+  "profile": "ridge"
+}

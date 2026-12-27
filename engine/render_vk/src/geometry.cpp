@@ -80,8 +80,9 @@ constexpr Surface frame{{0.034F, 0.069F, 0.095F}, 0.48F};
 constexpr Surface steel{{0.22F, 0.36F, 0.4F}, 0.38F};
 // The survey marker uses a backlit cyan strip to keep its identity in shade.
 constexpr Surface mint{{0.005F, 0.22F, 0.22F}, 0.24F, 0.66F};
-constexpr Surface ground{{0.069F, 0.13F, 0.16F}, 0.91F};
+constexpr Surface ground{{0.117F, 0.161F, 0.046F}, 0.91F};
 constexpr Surface path{{0.34F, 0.26F, 0.154F}, 0.86F};
+constexpr Surface pool{{0.009F, 0.043F, 0.050F}, 0.12F};
 constexpr Vec3 z_axis{0, 0, 1};
 constexpr Vec3 front{0, -1, 0};
 
@@ -93,8 +94,17 @@ struct Builder {
   Vec3 pivot{};
   bool moving{};
 
-  void add(Vec3 p, Vec3 normal, Surface material) {
-    scene.vertices.push_back({origin + p, normal, material, id, pivot, moving ? 1.0F : 0.0F});
+  void add(Vec3 p, Vec3 normal, Surface material, float wetness_or_depth = 0.0F) {
+    scene.vertices.push_back({origin + p,
+                              normal,
+                              material,
+                              id,
+                              pivot,
+                              moving ? 1.0F : 0.0F,
+                              {},
+                              {},
+                              0,
+                              wetness_or_depth});
   }
 
   void end_draw(Vec3 center, float radius) {
@@ -277,19 +287,22 @@ struct Builder {
 
 } // namespace
 
-Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan) {
+Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, bool water) {
   if (auto status = validate_placements(snapshot); !status) {
     throw Failure{std::move(status)};
   }
   Builder builder;
-  if (scan) {
-    builder.scene.vertices.reserve(scan->corners.size() + 110000);
-  }
   builder.id = terrain_id;
+  std::size_t count = scan ? scan->corners.size() : 0;
   for (const auto& chunk : snapshot.chunks) {
-    if (!chunk || chunk->positions.empty() || chunk->positions.size() != chunk->normals.size()) {
+    if (!chunk || chunk->positions.empty() || chunk->positions.size() != chunk->normals.size() ||
+        chunk->positions.size() != chunk->shore.size()) {
       fail(3, "INVALID_MESH", "Missing terrain data");
     }
+    count += 3 * (chunk->triangles.size() + (water ? chunk->water.size() : 0));
+  }
+  builder.scene.vertices.reserve(count + 8192 * snapshot.placements.size());
+  for (const auto& chunk : snapshot.chunks) {
     // Fit a sphere to this mesh alone, including vertical relief and overhangs.
     Vec3 low = chunk->positions.front();
     Vec3 high = low;
@@ -297,6 +310,7 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan) {
       low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
       high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
     }
+    builder.scene.relief |= low.z != 0 || high.z != 0 || !chunk->water.empty();
     const Vec3 center = (low + high) * 0.5F;
     float radius_squared = 0;
     for (const auto& face : chunk->triangles) {
@@ -305,7 +319,8 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan) {
           fail(3, "INVALID_MESH", "Invalid triangle index");
         }
         const Vec3 p = chunk->positions[index];
-        builder.add(p, chunk->normals[index], face.material_id == 2 ? path : ground);
+        builder.add(p, chunk->normals[index], face.material_id == 2 ? path : ground,
+                    chunk->shore[index].coordinate);
         radius_squared = std::max(radius_squared, dot(p - center, p - center));
       }
     }
@@ -331,10 +346,41 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan) {
       builder.survey_marker(placement.prefab == "beacon");
     }
   }
+  builder.scene.caster_vertices = builder.first;
+  if (water) {
+    builder.origin = {};
+    builder.id = water_id;
+    bool multiple_levels = false;
+    for (const auto& chunk : snapshot.chunks) {
+      if (chunk->water.empty()) {
+        continue;
+      }
+      const Vec3 center = chunk->water.front().front().position;
+      float radius_squared = 0;
+      for (const auto& face : chunk->water) {
+        for (const auto& vertex : face) {
+          const float level = vertex.position.z;
+          if (builder.scene.mirror_level && *builder.scene.mirror_level != level) {
+            multiple_levels = true;
+          }
+          builder.scene.mirror_level = level;
+          builder.add(vertex.position, z_axis, pool, vertex.depth_m);
+          const auto offset = vertex.position - center;
+          radius_squared = std::max(radius_squared, dot(offset, offset));
+        }
+      }
+      builder.end_draw(center, std::sqrt(radius_squared));
+    }
+    // A single planar projection is valid only for coplanar pools. In a scene
+    // with multiple levels, reflect the sky without reusing mismatched geometry.
+    if (multiple_levels) {
+      builder.scene.mirror_level.reset();
+    }
+  }
   return std::move(builder.scene);
 }
 
-View view_constants(const Frame& frame_data, std::uint32_t draw_count) {
+View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool relief) {
   const auto& camera = frame_data.camera;
   const auto look = camera.target - camera.eye;
   const auto side = cross(look, z_axis);
@@ -351,7 +397,10 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count) {
       tau * (1.0F / 24.0F + static_cast<float>(frame_data.motion_tick % revolution_ticks) /
                                 static_cast<float>(revolution_ticks));
   const auto& effects = frame_data.effects;
-  const bool scanned = has_scan(frame_data.snapshot);
+  const bool scanned = !relief && has_scan(frame_data.snapshot);
+  const bool landscape = !camera.metric_grid && !scanned;
+  const unsigned terrain_flags = (landscape ? 1U : 0U) | (frame_data.terrain.triplanar ? 2U : 0U) |
+                                 (frame_data.terrain.wetness ? 4U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};
@@ -371,8 +420,8 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count) {
           frame_data.shadows ? 1U : 0U,
           features,
           toward_light,
-          scanned ? 3.5F : 8.0F,
+          landscape ? 46.0F : (scanned ? 3.5F : 8.0F),
           sphere_travel(frame_data.motion_tick),
-          {}};
+          terrain_flags};
 }
 } // namespace wind::render::detail

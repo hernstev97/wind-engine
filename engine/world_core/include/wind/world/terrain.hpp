@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -25,11 +26,31 @@ struct Hit {
   std::uint32_t chunk_id{}, material_id{};
 };
 
-// One normal per position. CCW triangles carry per-face material IDs.
+// The free surface is separate from the solid faces used for collision and queries.
+struct WaterVertex {
+  Vec3 position;
+  float depth_m{};
+  bool operator==(const WaterVertex&) const = default;
+};
+
+// Interpolate the signed band coordinate before saturation. Clamping at the
+// vertices would leave a sawtooth along steep banks that cross a single face.
+struct ShoreSample {
+  float coordinate{}; // 0 at the dry edge, 1 at the waterline
+  [[nodiscard]] float wetness() const noexcept {
+    const float t = std::clamp(coordinate, 0.0F, 1.0F);
+    return t * t * (3.0F - 2.0F * t);
+  }
+  bool operator==(const ShoreSample&) const = default;
+};
+
+// One normal and shore sample per solid position. Triangles are CCW.
 struct TerrainChunkMesh {
   std::uint32_t id{};
   std::vector<Vec3> positions, normals;
   std::vector<Triangle> triangles;
+  std::vector<ShoreSample> shore;
+  std::vector<std::array<WaterVertex, 3>> water;
 
   // Two-sided. Returns the closest intersection along the ray, including its endpoints.
   [[nodiscard]] std::optional<Hit> raycast(Vec3 origin, Vec3 direction,

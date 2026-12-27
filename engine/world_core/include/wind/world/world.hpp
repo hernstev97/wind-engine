@@ -38,6 +38,8 @@ struct Lake {
   std::string id;
   Vec3 center;
   float radius{}, depth{};
+  int water_level_mm{}, wet_band_mm{};
+  bool operator==(const Lake&) const = default;
 };
 
 struct Path {
@@ -52,6 +54,7 @@ struct Snapshot {
   std::vector<Lake> lakes;
   std::vector<Path> paths;
   std::string world_hash;
+  std::uint32_t revision{}, seed{};
   bool playing{};
   std::uint64_t tick{};
   std::uint64_t playing_ticks{};

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <barrier>
 #include <cmath>
 #include <cstddef>
@@ -8,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <source_location>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
@@ -171,6 +173,138 @@ void deterministic_drop() {
             << peak_penetration << " m, free sphere z " << mailbox.outside.position.z << " m\n";
 }
 
+struct Crossing {
+  std::string_view name, center;
+  Vec3 start, direction;
+  unsigned entry, exit;
+};
+
+void roll_over_edit(const Crossing& route) {
+  wind::world::World world;
+  require(static_cast<bool>(world.load(R"({"schema":1,"generator":2,"commands":[]})")),
+          "initial mesh");
+  auto simulation = checked(Simulation::create());
+  std::array<BodyHandle, Simulation::terrain_capacity> ground;
+  const auto flat = world.snapshot();
+  for (const auto& mesh : flat->chunks) {
+    ground.at(mesh->id) = checked(simulation->add_terrain(*mesh));
+  }
+
+  const auto slope = std::string(R"({"schema":1,"id":"slope","op":"terrain.stroke","center_mm":)") +
+                     std::string(route.center) +
+                     R"(,"delta_mm":3200,"radius_mm":12000,"falloff":"linear"})";
+  require(static_cast<bool>(world.apply(slope)), "inclined ramp");
+  const auto hill = world.snapshot();
+  for (const auto& mesh : hill->chunks) {
+    checked(simulation->replace_terrain(ground.at(mesh->id), *mesh));
+  }
+  require(simulation->replace_terrain(ground[0], *hill->chunks[1]).code == Error::invalid_mesh,
+          "replaced the wrong chunk");
+  auto invalid = *hill->chunks[0];
+  invalid.triangles.front().indices[0] = 999999;
+  require(simulation->replace_terrain(ground[0], invalid).code == Error::invalid_mesh,
+          "replaced valid terrain with invalid geometry");
+  const auto ball = checked(simulation->add_sphere(route.start, 0.4F));
+  const auto along = [&](Vec3 p) { return p.x * route.direction.x + p.y * route.direction.y; };
+  auto previous = route.start;
+  bool left = false;
+  bool right = false;
+  float slowest = 100.0F;
+  float peak_error = 0;
+  float peak_slip = 0;
+  unsigned crossing = 0;
+  unsigned samples = 0;
+  for (unsigned tick = 1; tick <= 210; ++tick) {
+    checked(simulation->step());
+    const auto body = checked(simulation->sample(ball));
+    const auto p = body.position;
+    const float distance = along(p);
+    const float speed = along(body.velocity);
+    if (tick == 6) {
+      require(body.velocity.z < -0.9F && speed == 0, "missing initial free fall");
+    }
+    if (distance < -1 && p.z > 2.0F && checked(simulation->in_contact(ground[route.entry], ball))) {
+      left = true;
+    }
+    if (std::abs(distance) < 0.45F) {
+      require(speed > 1.0F && body.active && distance > along(previous),
+              "stalled at chunk boundary");
+      require(std::ranges::any_of(
+                  ground,
+                  [&](const BodyHandle& h) { return checked(simulation->in_contact(h, ball)); }),
+              "no supporting contact at seam");
+      slowest = std::min(slowest, speed);
+      const auto under = hill->surface_below(p, 1.0F);
+      if (!under) {
+        fail("fell through the updated mesh");
+      }
+      peak_error = std::max(peak_error, std::abs(under->distance * under->normal.z - 0.4F));
+      // Tangential speed of the point in contact is v + omega x (-r * normal).
+      const auto spin = checked(simulation->angular_velocity(ball));
+      const auto n = under->normal;
+      const Vec3 spin_cross_normal{spin.y * n.z - spin.z * n.y, spin.z * n.x - spin.x * n.z, 0};
+      peak_slip = std::max(peak_slip, std::abs(speed - 0.4F * along(spin_cross_normal)));
+      ++samples;
+    }
+    if (distance >= 0 && !crossing) {
+      crossing = tick;
+      if (route.direction.x != 0 && route.direction.y != 0) {
+        const float t = -along(previous) / (distance - along(previous));
+        const float miss = std::hypot(std::lerp(previous.x, p.x, t), std::lerp(previous.y, p.y, t));
+        require(miss < .08F, "diagonal missed the four-way junction");
+        std::cout << route.name << " distance to junction " << 1000 * miss << " mm\n";
+      }
+    }
+    previous = p;
+    if (distance > 1.5F && p.z > 1.0F &&
+        checked(simulation->in_contact(ground[route.exit], ball))) {
+      right = true;
+      break;
+    }
+  }
+  std::cout << "Jolt edited slope " << route.name << " crossing tick " << crossing
+            << ", minimum forward speed " << slowest << " m/s, peak contact error "
+            << 1000.0F * peak_error << " mm, peak forward slip " << peak_slip << " m/s in "
+            << samples << " seam samples\n";
+  require(left && right && crossing && samples >= 8 && peak_error < 0.008F && peak_slip < 0.1F,
+          "no continuous rolling contact across edited chunks");
+  checked(simulation->remove(ground[0]));
+  require(simulation->replace_terrain(ground[0], *flat->chunks[0]).code == Error::stale_handle,
+          "stale terrain replacement");
+}
+
+void lake_replaces_support(std::string_view scene) {
+  wind::world::World world;
+  require(static_cast<bool>(world.load(scene)), "initial bed");
+  auto simulation = checked(Simulation::create());
+  const auto ground = checked(simulation->add_terrain(*world.snapshot()->chunks[0]));
+  const auto ball = checked(simulation->add_sphere({-12, -12, 1.5F}, 0.4F));
+  for (int tick = 0; tick < 180; ++tick) {
+    checked(simulation->step());
+  }
+  require(!checked(simulation->sample(ball)).active, "ball never settled");
+  require(static_cast<bool>(world.apply(
+              R"({"schema":1,"id":"dig","op":"lake","center_mm":[-12000,-12000],)"
+              R"("radius_mm":8000,"depth_mm":1950,"water_level_mm":-650,"falloff":"smooth"})")),
+          "excavate under sleeping sphere");
+  const auto bed = world.snapshot()->chunks[0];
+  require(!bed->water.empty(), "lake missing");
+  checked(simulation->replace_terrain(ground, *bed));
+  require(checked(simulation->sample(ball)).active, "replacement did not wake the sphere");
+  bool touched = false;
+  unsigned elapsed = 0;
+  while (elapsed < 1200 && checked(simulation->sample(ball)).active) {
+    checked(simulation->step());
+    ++elapsed;
+    touched |= checked(simulation->in_contact(ground, ball));
+  }
+  const auto rest = checked(simulation->sample(ball));
+  require(touched && !rest.active && std::abs(rest.position.z + 2.2F) < 0.01F,
+          "the sphere must rest on the lowered solid bed, below the free surface");
+  std::cout << "Jolt lake edit: woken sphere settled at " << rest.position.z << " m at tick "
+            << elapsed << ", water -0.65 m, bed -2.6 m\n";
+}
+
 void stacked_surfaces() {
   TerrainChunkMesh mesh;
   for (const float z : {-1.0F, 1.5F}) {
@@ -233,9 +367,12 @@ void handles_and_validation() {
               Error::invalid_sphere,
           "accepted bad position");
   const auto original = checked(sim->add_sphere({}, 1));
+  require(checked(sim->angular_velocity(original)) == Vec3{}, "new sphere already spinning");
   auto other = checked(Simulation::create());
   const auto foreign = checked(other->add_sphere({}, 1));
   require(sim->sample(foreign).status.code == Error::stale_handle, "accepted foreign handle");
+  require(sim->angular_velocity(foreign).status.code == Error::stale_handle,
+          "queried foreign spin");
   other.reset();
   require(sim->remove(foreign).code == Error::stale_handle, "accepted expired handle");
   checked(sim->remove(original));
@@ -243,6 +380,8 @@ void handles_and_validation() {
   for (int i = 0; i < 300; ++i) {
     const auto next = checked(sim->add_sphere({1, 2, 3}, 1));
     require(sim->sample(original).status.code == Error::stale_handle, "revived stale generation");
+    require(sim->angular_velocity(original).status.code == Error::stale_handle,
+            "queried stale spin");
     require(sim->in_contact(original, next).status.code == Error::stale_handle,
             "queried stale contact");
     checked(sim->remove(next));
@@ -261,13 +400,37 @@ void handles_and_validation() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
 #if __has_feature(address_sanitizer)
   const auto hooks = __sanitizer_install_malloc_and_free_hooks(
       [](const volatile void*, std::size_t) { ++heap_allocations; }, [](const volatile void*) {});
   require(hooks > 0, "could not install allocation counter");
 #endif
-  deterministic_drop();
-  stacked_surfaces();
-  handles_and_validation();
+  require(argc <= 2, "expected one physics suite name");
+  const std::string_view suite = argc == 2 ? argv[1] : "all";
+  if (suite == "all" || suite == "fixed_step") {
+    deterministic_drop();
+    lake_replaces_support(R"({"schema":1,"commands":[]})");
+    lake_replaces_support(R"({"schema":1,"generator":2,"commands":[]})");
+    stacked_surfaces();
+    handles_and_validation();
+    if (suite == "fixed_step") {
+      return 0;
+    }
+  }
+  constexpr float diagonal = 0.70710678F;
+  constexpr std::array<Crossing, 4> routes{{
+      {"SW-SE", "[-6000,-2700]", {-3.25F, -2.7F, 3.2F}, {1, 0, 0}, 0, 1},
+      {"SW-NW", "[-2700,-6000]", {-2.7F, -3.25F, 3.2F}, {0, 1, 0}, 0, 2},
+      {"SW-NE", "[-4500,-4500]", {-2.3F, -2.3F, 3.2F}, {diagonal, diagonal, 0}, 0, 3},
+      {"SE-NW", "[4500,-4500]", {2.3F, -2.3F, 3.2F}, {-diagonal, diagonal, 0}, 1, 2},
+  }};
+  bool ran = false;
+  for (const auto& route : routes) {
+    if (suite == "all" || suite == route.name) {
+      roll_over_edit(route);
+      ran = true;
+    }
+  }
+  require(ran, "unknown physics suite");
 }

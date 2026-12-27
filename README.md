@@ -91,6 +91,21 @@ Optional local comparison stills can be supplied with
 `--look-references runs/local/selection`. They and the entire bundle stay
 under ignored `runs/`. Never publish the local bundle.
 
+## Shape the terrain
+
+The [64 m landscape](examples/terrain/hill_and_lake.json) has a steep ridge
+and a lake crossing four chunks. Lift the shared corner into an island and
+inspect the resulting revision from the overview, cliff and shore cameras.
+
+```sh
+mkdir -p runs/terrain
+build/release/bin/worldctl apply examples/terrain/hill_and_lake.json examples/terrain/raise_island.json --out runs/terrain/island.json --if-revision 8
+build/release/bin/rendercheck capture runs/terrain/island.json --tick 0 --validate --verify-motion
+```
+
+The [terrain proof](docs/agents/rendercheck.md#terrain-at-the-four-chunk-junction)
+also exercises live reload, the water level, wet bank and triplanar projections.
+
 ## Acceptance and review
 
 After the release build, run the doctor with the editor closed. JSON goes to
@@ -129,6 +144,7 @@ as `REVIEW_SHA256`. The local checksum detects accidental edits. The external
 pin also detects replacement of both files. Verification and comparison need
 only Python, NumPy, Pillow and the frozen directories. The regression test
 additionally runs the real doctor and damages only a temporary bundle copy.
+
 
 ## Documentation
 

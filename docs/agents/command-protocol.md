@@ -12,7 +12,8 @@ Every world mutation — whether drawn with a mouse in `editor_app` or submitted
   "center_mm": [0, 0],
   "radius_mm": 7000,
   "depth_mm": 1400,
-  "level_mm": -400,
+  "water_level_mm": -400,
+  "wet_band_mm": 350,
   "falloff": "smooth"
 }
 ```
@@ -27,9 +28,15 @@ worldctl validate world.json
 worldctl apply world.json --command op.json --out next.json
 worldctl inspect next.json --id lake-01
 worldctl replay next.json --inputs run.json --ticks 600 --report cpu.json
+worldctl apply examples/terrain/hill_and_lake.json examples/terrain/raise_island.json --out island.json --if-revision 8
 rendercheck capture next.json --inputs run.json --tick 180 --views views-3.json --out run-001
 wind_import .cache/pbr/source runs/rock.mesh
 ```
+
+Append `--if-revision N` to validate, apply, inspect or replay to require
+that source command count. A stale precondition returns `REVISION_CONFLICT`
+and exit 2 before writing anything. See [world data](world-data.md) for
+stroke profiles, lake bounds, generator versions and mesh fingerprints.
 
 ## Contract & Determinism Rules
 

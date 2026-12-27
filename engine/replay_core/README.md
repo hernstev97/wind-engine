@@ -39,7 +39,10 @@ They do not authenticate the writer.
   migration, preserves all commands and samples, derives the clock and
   fingerprint from the scene and initializes the absent delta sets as empty.
 - Save v2 adds `sim_tick`, `world_hash`, `trails` and `fractures`. The loader
-  checks clock and fingerprint against a freshly loaded scene. Writers order
+  checks clock and fingerprint against a freshly loaded scene. Generator 2
+  and seeded generator 1 include the native world's 32-bit `seed` and
+  `revision` as a pair. This seed is independent of the session's 64-bit seed.
+  Unseeded generator 1 keeps the original scene encoding. Writers order
   bodies by ID, trails by cell and fractures by tick then plank. Finite float
   components are unsigned IEEE 754 binary32 words in decimal, preserving
   signed zero. Position and velocity arrays follow XYZ order. The limits are

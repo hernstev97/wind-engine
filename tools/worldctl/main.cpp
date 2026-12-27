@@ -1,13 +1,21 @@
+#include "fingerprint.hpp"
+
+#include <bit>
+#include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <fcntl.h>
 #include <filesystem>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 #include <wind/world/world.hpp>
@@ -28,25 +36,90 @@ Status usage() {
   return {2, "USAGE", "Use schema --json, validate, apply, inspect, or replay", {}, {}};
 }
 
+// Lock a stable inode across the complete load/check/rename cycle. Locking
+// the scene file itself would lose exclusion on the first atomic rename.
+class DirectoryLock {
+public:
+  explicit DirectoryLock(const std::filesystem::path& output) {
+    const auto parent = output.has_parent_path() ? output.parent_path() : ".";
+    fd_ = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd_ >= 0) {
+      while (::flock(fd_, LOCK_EX) != 0) {
+        if (errno != EINTR) {
+          ::close(fd_);
+          fd_ = -1;
+          break;
+        }
+      }
+    }
+  }
+  ~DirectoryLock() {
+    if (fd_ >= 0) {
+      ::close(fd_);
+    }
+  }
+  DirectoryLock(const DirectoryLock&) = delete;
+  DirectoryLock& operator=(const DirectoryLock&) = delete;
+  [[nodiscard]] bool held() const {
+    return fd_ >= 0;
+  }
+
+private:
+  int fd_{-1};
+};
+
+// Independently identify the *produced* geometry across process restarts.
+std::string mesh_hash(const wind::world::TerrainChunkMesh& mesh) {
+  using namespace wind::world;
+  static_assert(std::endian::native == std::endian::little && sizeof(Vec3) == 12 &&
+                sizeof(Triangle) == 16 && sizeof(WaterVertex) == 16 && sizeof(ShoreSample) == 4);
+  wind::Fingerprint hash;
+  hash.append(std::to_string(mesh.id));
+  const auto plane = [&hash](const auto& data) {
+    hash.append("/" + std::to_string(data.size()) + "/");
+    hash.update(std::as_bytes(std::span(data)));
+  };
+  plane(mesh.positions);
+  plane(mesh.normals);
+  plane(mesh.triangles);
+  plane(mesh.shore);
+  plane(mesh.water);
+  return hash.result();
+}
+
 struct Invocation {
   wind::world::World world;
   std::string_view file;
   std::string_view report;
   Json details = Json::object();
+  std::optional<std::uint32_t> expected_revision;
+
+  [[nodiscard]] Status load() {
+    auto result = world.load_file(file);
+    if (result && expected_revision && *expected_revision != world.snapshot()->revision) {
+      return {2, "REVISION_CONFLICT", "The source revision changed", "/revision", {}};
+    }
+    return result;
+  }
 
   [[nodiscard]] Status apply(Args args) {
-    const bool flags = args.size() == 6 && args[2] == "--command" && args[4] == "--out";
+    const bool flags =
+        (args.size() == 4 || (args.size() == 6 && args[4] == "--out")) && args[2] == "--command";
     const bool positional = (args.size() == 3 || (args.size() == 5 && args[3] == "--out")) &&
                             !args[2].starts_with("--");
     if (!flags && !positional) {
       return usage();
     }
     const auto command = flags ? args[3] : args[2];
-    const auto output = args.size() == 3 ? args[1] : args.back();
+    const auto output = args.size() <= 4 ? args[1] : args.back();
     if (same_file(output, command)) {
       return {2, "OUTPUT_CONFLICT", "Refusing to overwrite the input command", {}, {}};
     }
-    if (auto loaded = world.load_file(file); !loaded) {
+    const DirectoryLock lock(output);
+    if (!lock.held()) {
+      return {5, "WRITE_FAILED", "Could not lock destination directory", {}, {}};
+    }
+    if (auto loaded = load(); !loaded) {
       return loaded;
     }
     file = command;
@@ -77,7 +150,7 @@ struct Invocation {
     if (same_file(args[7], args[1]) || same_file(args[7], args[3])) {
       return {2, "OUTPUT_CONFLICT", "Refusing to overwrite a replay input", {}, {}};
     }
-    if (auto loaded = world.load_file(file); !loaded) {
+    if (auto loaded = load(); !loaded) {
       return loaded;
     }
     file = args[3];
@@ -102,14 +175,26 @@ struct Invocation {
       return result;
     }
     file = args[1];
+    if (args.size() >= 4 && args[args.size() - 2] == "--if-revision") {
+      const auto token = args.back();
+      std::uint32_t revision{};
+      const auto* first = token.data();
+      const auto* end = first + token.size();
+      const auto parsed = std::from_chars(first, end, revision);
+      if (parsed.ec != std::errc{} || parsed.ptr != end) {
+        return {2, "INVALID_REVISION", "Expected an unsigned revision", "/revision", {}};
+      }
+      expected_revision = revision;
+      args = args.first(args.size() - 2);
+    }
     if (args[0] == "validate" && args.size() == 2) {
-      return world.load_file(file);
+      return load();
     }
     if (args[0] == "apply") {
       return apply(args);
     }
     if (args[0] == "inspect" && args.size() == 4 && args[2] == "--id") {
-      if (auto loaded = world.load_file(file); !loaded) {
+      if (auto loaded = load(); !loaded) {
         return loaded;
       }
       std::string text;
@@ -127,7 +212,6 @@ struct Invocation {
 
   [[nodiscard]] std::string output(const Status& result, Clock::time_point start) const {
     const auto snapshot = world.snapshot();
-    const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
     Json response = {{"schema", 1},
                      {"status", result ? "ok" : "error"},
                      {"code", result.code},
@@ -136,13 +220,19 @@ struct Invocation {
                      {"pointer", result.pointer},
                      {"op_id", result.op_id},
                      {"tick", snapshot ? snapshot->tick : 0U},
-                     {"world_hash", snapshot ? snapshot->world_hash : ""},
-                     {"elapsed_ms", elapsed.count()}};
+                     {"world_hash", snapshot ? snapshot->world_hash : ""}};
     if (snapshot) {
+      response["revision"] = snapshot->revision;
+      response["seed"] = snapshot->seed;
+      for (const auto& chunk : snapshot->chunks) {
+        response["mesh_hashes"].push_back(mesh_hash(*chunk));
+      }
       response["playing"] = snapshot->playing;
       response["placement_count"] = snapshot->placements.size();
     }
     response.update(details);
+    response["elapsed_ms"] =
+        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     return response.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n";
   }
 };

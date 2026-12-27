@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
@@ -23,11 +24,15 @@ struct Point {
   bool operator==(const Point&) const = default;
 };
 
+enum class Profile : std::uint8_t { Plain, Crater, Ridge };
+
 struct Brush {
   Point center;
   int radius{}, delta{};
   bool smooth{};
   std::optional<int> water_level;
+  int wet_band{};
+  Profile profile{};
 };
 
 struct Route {
@@ -45,19 +50,28 @@ struct Command {
   std::uint64_t tick{};
 };
 
+struct Generator {
+  std::uint32_t version{1}, seed{};
+  bool operator==(const Generator&) const = default;
+};
+
 struct Scene {
   std::vector<Command> commands;
   std::uint64_t tick{};
+  Generator generator;
 };
 
 [[nodiscard]] Status parse_scene(std::string_view text, Scene& scene);
 [[nodiscard]] Status parse_command(std::string_view text, Command& command);
 [[nodiscard]] Status parse_inputs(std::string_view text, std::vector<Command>& commands);
 
-[[nodiscard]] std::string base_hash();
-[[nodiscard]] Dirty dirty_chunks(const Edit& edit);
-[[nodiscard]] std::shared_ptr<const TerrainChunkMesh>
-build_chunk(std::uint32_t id, std::span<const Edit* const> edits);
+[[nodiscard]] std::string base_hash(std::uint32_t version);
+[[nodiscard]] Dirty dirty_chunks(const Edit& edit, Generator generator);
+using Rebuilt = std::array<std::shared_ptr<TerrainChunkMesh>, Dirty{}.size()>;
+[[nodiscard]] std::shared_ptr<TerrainChunkMesh>
+build_chunk(std::uint32_t id, std::span<const Edit* const> edits, Generator generator);
+
+void add_water(Snapshot& draft, Rebuilt& rebuilt);
 
 constexpr float meters(int mm) noexcept {
   return static_cast<float>(mm) / 1000.0F;

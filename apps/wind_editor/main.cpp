@@ -58,8 +58,8 @@ public:
     if (!SDL_Init(SDL_INIT_VIDEO)) {
       return {5, "SDL_VIDEO", SDL_GetError(), {}, {}};
     }
-    window_.reset(SDL_CreateWindow("Wind Engine | Kalibrierung", wind::render::width,
-                                   wind::render::height, SDL_WINDOW_VULKAN));
+    window_.reset(SDL_CreateWindow("Wind Engine", wind::render::width, wind::render::height,
+                                   SDL_WINDOW_VULKAN));
     if (!window_) {
       return {5, "SDL_WINDOW", SDL_GetError(), {}, {}};
     }

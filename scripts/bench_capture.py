@@ -81,7 +81,8 @@ def reloads(proof):
     return result
 
 
-def cold_starts(proof, scene=SCENE, poses=VIEWS, verify=verify_views, motion=motion_metrics):
+def cold_starts(proof, scene=SCENE, poses=VIEWS, verify=verify_views, motion=motion_metrics,
+                moving_views=(0, 1, 2)):
     # No performance series without separately validated render, sync probe and motion checks.
     reference = json.loads((proof.out / "before/report.json").read_text())
     live_metrics(reference, validated=True)
@@ -98,7 +99,9 @@ def cold_starts(proof, scene=SCENE, poses=VIEWS, verify=verify_views, motion=mot
               report["device"] == reference["device"], "Benchmark configuration changed")
         # Timed process already encoded and decoded every PNG. Recheck all files independently.
         views = verify(folder, report)
-        for view in views:
+        # Only cameras with the moving object in frame must change at every tick.
+        for index in moving_views:
+            view = views[index]
             for name in ("rgb.png", "id.u32.bin", "depth.f32.bin"):
                 digest = view["files_sha256"][name]
                 check(digest not in fingerprints, f"Stale {name} in {folder}")

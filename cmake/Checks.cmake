@@ -22,6 +22,9 @@ if(BUILD_TESTING)
   add_test(NAME contracts.headers
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_headers.py"
             "${CMAKE_CXX_COMPILER}")
+  add_test(NAME contracts.terrain_boundary
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_terrain_boundary.py"
+            "${CMAKE_CXX_COMPILER}" "${PROJECT_BINARY_DIR}")
   add_test(NAME contracts.physics_option
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/test_physics_option.py"
             "${PROJECT_BINARY_DIR}")

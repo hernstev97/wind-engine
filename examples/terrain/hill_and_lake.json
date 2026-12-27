@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "generator": 2,
+  "seed": 9173,
+  "commands": [
+    {"schema": 1, "id": "ridge", "op": "terrain.stroke", "center_mm": [-5400, 4300], "radius_mm": 10900, "delta_mm": 7240, "falloff": "smooth", "profile": "ridge"},
+    {"schema": 1, "id": "shoulder", "op": "terrain.stroke", "center_mm": [-11300, 5350], "radius_mm": 8000, "delta_mm": 5100, "falloff": "smooth", "profile": "ridge"},
+    {"schema": 1, "id": "knoll", "op": "terrain.stroke", "center_mm": [9500, 11500], "radius_mm": 11700, "delta_mm": 3500, "falloff": "smooth", "profile": "ridge"},
+    {"schema": 1, "id": "inlet", "op": "terrain.stroke", "center_mm": [5700, 2500], "radius_mm": 3800, "delta_mm": -1710, "falloff": "smooth"},
+    {"schema": 1, "id": "hollow", "op": "terrain.stroke", "center_mm": [-10200, -7000], "radius_mm": 4300, "delta_mm": -990, "falloff": "smooth", "profile": "crater"},
+    {"schema": 1, "id": "pool", "op": "lake", "center_mm": [225, -520], "radius_mm": 10600, "depth_mm": 3450, "water_level_mm": -660, "wet_band_mm": 430, "falloff": "smooth"},
+    {"schema": 1, "id": "tower", "op": "place", "prefab": "rotor", "position_mm": [10400, -3300, 0]},
+    {"schema": 1, "id": "start", "op": "play"}
+  ]
+}

@@ -39,6 +39,7 @@ struct Vertex {
     [[vk::location(7)]] float4 tangent;
     [[vk::location(8)]] float metal;
     [[vk::location(9)]] float emission;
+    [[vk::location(10)]] float wetnessOrDepth;
 };
 
 struct Varying {
@@ -51,6 +52,7 @@ struct Varying {
     [[vk::location(5)]] float4 tangent;
     [[vk::location(6)]] nointerpolation float metal;
     [[vk::location(7)]] nointerpolation float emission;
+    [[vk::location(8)]] centroid float wetnessOrDepth;
 };
 
 float3 turn(float3 p, float moving) {
@@ -80,6 +82,7 @@ Varying vertexMain(Vertex v) {
     result.emission = v.emission;
     result.material = v.material;
     result.id = v.id;
+    result.wetnessOrDepth = v.wetnessOrDepth;
     float3 rel = result.world - camera.eye;
     float z = dot(rel, camera.forward);
     float depth = camera.farClip * (z - camera.nearClip) / (camera.farClip - camera.nearClip);
@@ -96,7 +99,8 @@ float grid(float2 xy) {
     return max(lines.x, lines.y);
 }
 
-float3 terrain(float3 p, float3 n, float3 base) {
+float3 calibrationGrid(float3 p, float3 n) {
+    float3 base = float3(0.069, 0.13, 0.16);
     float3 weights = pow(abs(n), 4.0);
     weights /= max(0.0001, dot(weights, float3(1)));
     float major = dot(weights, float3(grid(p.yz), grid(p.zx), grid(p.xy)));
@@ -105,6 +109,8 @@ float3 terrain(float3 p, float3 n, float3 base) {
     float fade = 1.0 - smoothstep(3.0, 15.0, length(p));
     return base * (0.32 + 0.68 * fade) + float3(0.13,0.2,0.22) * fade * (major + 0.27 * minor);
 }
+
+#include "landscape.slang"
 
 struct Output {
     float4 direct : SV_Target0;
@@ -115,34 +121,80 @@ struct Output {
     float4 indirect : SV_Target5;
 };
 
-[shader("fragment")]
-Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
-    float3 n = normalize(input.normal);
-    float3 v = normalize(camera.eye - input.world);
+// The main view and the reflected scene share material evaluation, lighting
+// and receiver bias. Only the main view samples the reflection texture.
+Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
+    wet = rock = 0;
     if (input.id == 1) {
         if (enabled(1)) mat = groundMaterial(input.world, n);
-        else mat.base = terrain(input.world, n, mat.base);
+        else if (terrainEnabled(1)) {
+            wet = terrainEnabled(4) ? smoothstep(0, 1, input.wetnessOrDepth) : 0;
+            mat.base = landscape(input.world, mat.normal, mat.base, wet, mat.rough, rock);
+            if (!enabled(8)) mat.normal = n;
+        } else mat.base = calibrationGrid(input.world, n);
+    } else if (input.id == 2) {
+        mat.base = lake(input.world, input.wetnessOrDepth, mat.normal, mat.base);
+        if (!enabled(8)) mat.normal = n;
     } else if (abs(input.tangent.w) > .5) {
         mat = scanMaterial(input.uv, n, input.tangent);
     }
-    // Both sides are rasterized. Orient the entire mapped normal as well as
-    // the geometric one used for horizon occlusion and receiver bias.
     if (!frontFace) {
         n = -n;
         mat.normal = -mat.normal;
     }
-    float shadow = sunVisibility(input.world, n);
+    return mat;
+}
+
+float3 directLight(Varying input, Material mat, float3 n, float3 v, out float shadow) {
+    shadow = sunVisibility(input.world, n);
     float3 l = camera.towardLight;
-    float3 direct = directBrdf(mat,v,l) * shadow * sunlight[9].rgb;
+    float3 direct = input.id == 2 ? directBrdf(mat,v,l,waterF0) : directBrdf(mat,v,l);
+    direct *= shadow;
+    direct *= sunlight[9].rgb;
     // A tangent detail normal must not illuminate the back side of a solid.
     direct *= smoothstep(-.02, .04, dot(n,l));
+    return direct + mat.base * input.emission;
+}
+
+[shader("fragment")]
+float4 reflectionMain(Varying input, bool frontFace : SV_IsFrontFace,
+                      out float mirrorDepth : SV_DepthGreaterEqual) : SV_Target0 {
+    // LESS rejects the submerged bed. Clear alpha stays zero for sky rays.
+    mirrorDepth = input.world.z < camera.mirrorLevel ? 1 : input.position.z;
+    float3 n = normalize(input.normal);
+    float3 v = normalize(camera.eye - input.world);
+    float wet, rock, shadow;
+    Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
+    float3 direct = directLight(input, mat, n, v, shadow);
+    return float4(direct + indirectBrdf(mat,input.world,v) * mat.ao, 1);
+}
+
+[shader("fragment")]
+Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
+    float3 n = normalize(input.normal);
+    float3 v = normalize(camera.eye - input.world);
+    float wet, rock, shadow;
+    Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
+    float3 direct = directLight(input, mat, n, v, shadow);
+    float3 indirect;
+    if (input.id == 2) {
+        indirect = lakeEnvironment(input, mat, v, wet);
+    } else {
+        indirect = indirectBrdf(mat,input.world,v);
+    }
     Output o;
-    o.direct = float4(direct + mat.base * input.emission, 1);
+    o.direct = float4(direct, 1);
     o.id = input.id;
+    // Fixed surface IDs have no placement bits. Keep the two UNORM masks in
+    // this sample-zero integer target, independent of geometry, AO and HDR.
+    if (terrainEnabled(1) && (input.id == 1 || input.id == 2)) {
+        o.id |= uint(round(saturate(wet) * 255)) << 8;
+        if (terrainEnabled(2)) o.id |= uint(round(saturate(rock) * 255)) << 16;
+    }
     o.albedoRoughness = float4(srgb(mat.base), mat.rough);
     o.normals = float4(mat.normal * .5 + .5, mat.ao);
     o.geometry = float4(n * .5 + .5, shadow);
-    o.indirect = float4(indirectBrdf(mat,input.world,v), mat.metal);
+    o.indirect = float4(indirect, mat.metal);
     return o;
 }

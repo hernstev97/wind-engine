@@ -20,7 +20,7 @@
       "libsim_core.a",
       "libworld_core.a",
       "libJolt.a",
-      "libDeoPhysicsCore.a"
+      "[external archive name redacted]"
     ]
   }
 }

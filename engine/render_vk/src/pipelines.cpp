@@ -5,6 +5,7 @@
 #include "shaders/gtaoMain.hpp"
 #include "shaders/pixelMain.hpp"
 #include "shaders/projectMain.hpp"
+#include "shaders/reflectionMain.hpp"
 #include "shaders/shadowMain.hpp"
 #include "shaders/skyMain.hpp"
 #include "shaders/vertexMain.hpp"
@@ -53,17 +54,17 @@ constexpr auto sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 constexpr auto buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
-constexpr std::array types{buffer,  buffer,  sampled,      sampler_type, sampled, sampled,
-                           sampled, sampled, sampler_type, storage,      sampled, buffer,
-                           buffer,  sampled, sampled,      storage,      sampled, sampled,
-                           sampled, storage, storage,      storage,      sampled, sampled};
+constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled, sampled, sampled,
+                           sampled, sampler_type, storage, sampled,      buffer,  buffer,  sampled,
+                           sampled, storage,      sampled, sampled,      sampled, storage, storage,
+                           storage, sampled,      sampled, sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if (i >= 2 && i <= 7) {
+    if ((i >= 2 && i <= 7) || i == 24) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 8 || i == 10 || i == 12) {
@@ -157,6 +158,7 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
   image(21, radiance);
   image(22, colors[3]);
   image(23, colors[2]);
+  image(24, mirror_ ? *mirror_ : sky);
   vkUpdateDescriptorSets(gpu.handle, writes.size(), writes.data(), 0, nullptr);
 }
 
@@ -173,8 +175,8 @@ void ScenePass::pipelines() {
   projection_ = compute_pipeline("projectMain", spirv::projectMain);
   ao_ = compute_pipeline("gtaoMain", spirv::gtaoMain);
   composite_ = compute_pipeline("composeMain", spirv::composeMain);
-  graphics_pipeline(true, sun_);
-  graphics_pipeline(false, shade_);
+  graphics_pipeline(Pass::shadow, sun_);
+  graphics_pipeline(Pass::scene, shade_);
 }
 
 VkPipeline ScenePass::compute_pipeline(const char* name,
@@ -202,16 +204,19 @@ void ScenePass::reload_composite(std::span<const std::uint32_t> code, std::strin
   vkDestroyPipeline(gpu.handle, std::exchange(composite_, replacement), nullptr);
 }
 
-void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
+void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target) const {
+  const bool shadow_only = pass == Pass::shadow;
+  const bool reflection = pass == Pass::reflection;
   const auto code = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
                                 : std::span<const std::uint32_t>(spirv::vertexMain);
   const Shader vs(gpu.handle, code);
-  const Shader fs(gpu.handle, spirv::pixelMain);
+  const Shader fs(gpu.handle, reflection ? std::span<const std::uint32_t>(spirv::reflectionMain)
+                                         : std::span<const std::uint32_t>(spirv::pixelMain));
   const std::array shaders{
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, shadow_only ? "shadowMain" : "vertexMain"),
-      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, "pixelMain")};
+      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, reflection ? "reflectionMain" : "pixelMain")};
   constexpr VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-  constexpr std::array<VkVertexInputAttributeDescription, 10> attributes{{
+  constexpr std::array<VkVertexInputAttributeDescription, 11> attributes{{
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
       {4, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, pivot)},
       {5, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, moving)},
@@ -222,6 +227,7 @@ void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
       {7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
       {8, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, metal)},
       {9, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, surface) + offsetof(Surface, emission)},
+      {10, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, wetness_or_depth)},
   }};
   auto input = info<VkPipelineVertexInputStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
@@ -234,7 +240,7 @@ void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
   auto assembly = info<VkPipelineInputAssemblyStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
   assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-  const auto dimensions = shadow_only ? shadow_extent : extent;
+  const auto dimensions = shadow_only ? shadow_extent : (reflection ? mirror_extent : extent);
   const VkViewport viewport{
       0,    0,   static_cast<float>(dimensions.width), static_cast<float>(dimensions.height),
       0.0F, 1.0F};
@@ -250,12 +256,13 @@ void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
   raster.polygonMode = VK_POLYGON_MODE_FILL;
   raster.lineWidth = 1.0F;
   raster.cullMode = VK_CULL_MODE_NONE;
-  raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  // Mirroring the camera across the lake reverses projected winding.
+  raster.frontFace = reflection ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
   VkPipelineMultisampleStateCreateInfo msaa{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
       .pNext = nullptr,
       .flags = 0,
-      .rasterizationSamples = shadow_only ? VK_SAMPLE_COUNT_1_BIT : samples_,
+      .rasterizationSamples = pass == Pass::scene ? samples_ : VK_SAMPLE_COUNT_1_BIT,
       .sampleShadingEnable = VK_FALSE,
       .minSampleShading = 0.0F,
       .pSampleMask = nullptr,
@@ -275,7 +282,8 @@ void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
   }
   auto color = info<VkPipelineColorBlendStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-  color.attachmentCount = shadow_only ? 0U : static_cast<std::uint32_t>(blend.size());
+  color.attachmentCount =
+      shadow_only ? 0U : (reflection ? 1U : static_cast<std::uint32_t>(blend.size()));
   color.pAttachments = blend.data();
   auto rendering =
       info<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);

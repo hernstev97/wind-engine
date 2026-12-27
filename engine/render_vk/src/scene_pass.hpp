@@ -10,6 +10,7 @@
 namespace wind::render::detail {
 
 inline constexpr VkExtent2D extent{width, height};
+inline constexpr VkExtent2D mirror_extent{width / 2, height / 2};
 inline constexpr VkExtent2D shadow_extent{2048, 2048};
 inline constexpr VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
@@ -49,10 +50,14 @@ private:
   struct Mesh {
     explicit Mesh(Device& device) : vertices(device), bounds(device), commands(device) {}
     Buffer vertices, bounds, commands;
-    std::uint32_t draw_count{}, vertex_count{};
+    std::uint32_t draw_count{}, caster_vertices{};
+    bool water{}, reflections{}, relief{};
+    std::optional<float> mirror_level;
     std::string hash;
   };
   std::unique_ptr<Mesh> mesh_;
+  std::unique_ptr<Image> mirror_;
+  bool capture_landscape_{};
   struct Materials {
     explicit Materials(Device& device)
         : images{Image(device), Image(device), Image(device), Image(device)} {}
@@ -69,7 +74,8 @@ private:
   VkDescriptorPool pool_{};
   VkDescriptorSet set_{};
   VkPipelineLayout layout_{};
-  VkPipeline shade_{}, sun_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, composite_{};
+  VkPipeline shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{},
+      composite_{};
 
   void load_materials();
   void upload_materials() const;
@@ -82,7 +88,9 @@ private:
   void create_descriptors();
   void bind_mesh(const Mesh& mesh) const;
   void pipelines();
-  void graphics_pipeline(bool shadow_only, VkPipeline& target) const;
+  enum class Pass : std::uint8_t { shadow, reflection, scene };
+  void graphics_pipeline(Pass pass, VkPipeline& target) const;
+  void render_reflection(View view);
   void render_depth() const;
   void render_scene() const;
 };

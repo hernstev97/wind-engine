@@ -26,7 +26,7 @@ class Window:
             try:
                 client = self.display.create_resource_object("window", int(xid))
                 pid = client.get_full_property(self.pid, X.AnyPropertyType)
-                if pid and pid.value[0] == self.process.pid and client.get_wm_name() == "Wind Engine | Kalibrierung":
+                if pid and pid.value[0] == self.process.pid and client.get_wm_name() == "Wind Engine":
                     self.window = client
                     return
             except error.BadWindow:

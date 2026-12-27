@@ -209,20 +209,45 @@ struct Simulation::Impl final : Simulation {
   }
 
   [[nodiscard]] Result<BodyHandle>
-  add_terrain(const world::TerrainChunkMesh& mesh) noexcept override try {
+  add_terrain(const world::TerrainChunkMesh& mesh) noexcept override {
+    return install_terrain(mesh, nullptr);
+  }
+
+  [[nodiscard]] Status replace_terrain(const BodyHandle& handle,
+                                       const world::TerrainChunkMesh& mesh) noexcept override {
+    return install_terrain(mesh, &handle).status;
+  }
+
+  void wake_neighbors(JPH::BodyID id) {
+    auto& api = physics.GetBodyInterface();
+    auto bounds = api.GetTransformedShape(id).GetWorldSpaceBounds();
+    bounds.ExpandBy(
+        JPH::Vec3::sReplicate(physics.GetPhysicsSettings().mSpeculativeContactDistance));
+    api.ActivateBodiesInAABox(bounds, {}, JPH::SpecifiedObjectLayerFilter{moving});
+  }
+
+  [[nodiscard]] Result<BodyHandle> install_terrain(const world::TerrainChunkMesh& mesh,
+                                                   const BodyHandle* existing) noexcept try {
     if (invalid) {
       return {{}, failed};
+    }
+    const auto id = existing ? resolve(*existing) : JPH::BodyID{};
+    if (existing && id.IsInvalid()) {
+      return {{}, stale};
+    }
+    if (existing && bodies[id.GetIndex()]->chunk_id != mesh.id) {
+      return {{}, {Error::invalid_mesh, "Replacement requires the same terrain chunk"}};
     }
     std::uint32_t chunks = 0;
     for (const auto& body : bodies) {
       if (body && body->chunk_id) {
-        if (*body->chunk_id == mesh.id) {
+        if (!existing && *body->chunk_id == mesh.id) {
           return {{}, {Error::invalid_mesh, "Terrain chunk is already registered"}};
         }
         ++chunks;
       }
     }
-    if (chunks == terrain_capacity) {
+    if (!existing && chunks == terrain_capacity) {
       return {{}, {Error::capacity, "Terrain chunk capacity exhausted"}};
     }
     if (mesh.triangles.empty() || mesh.triangles.size() > std::numeric_limits<int>::max() ||
@@ -259,6 +284,12 @@ struct Simulation::Impl final : Simulation {
     const auto shape = geometry.Create();
     if (shape.HasError()) {
       return {{}, {Error::invalid_mesh, "Failed to construct terrain shape"}};
+    }
+    if (existing) {
+      wake_neighbors(id);
+      physics.GetBodyInterface().SetShape(id, shape.Get(), false, JPH::EActivation::DontActivate);
+      wake_neighbors(id);
+      return {*existing};
     }
     JPH::BodyCreationSettings settings{shape.Get(), JPH::RVec3::sZero(), JPH::Quat::sIdentity(),
                                        JPH::EMotionType::Static, fixed};
@@ -303,11 +334,7 @@ struct Simulation::Impl final : Simulation {
       return stale;
     }
     // Sleeping neighbors must fall if an edit removes their support.
-    auto& api = physics.GetBodyInterface();
-    auto bounds = api.GetTransformedShape(id).GetWorldSpaceBounds();
-    bounds.ExpandBy(
-        JPH::Vec3::sReplicate(physics.GetPhysicsSettings().mSpeculativeContactDistance));
-    api.ActivateBodiesInAABox(bounds, {}, JPH::SpecifiedObjectLayerFilter{moving});
+    wake_neighbors(id);
     destroy(id);
     return {};
   } catch (...) {
@@ -325,6 +352,18 @@ struct Simulation::Impl final : Simulation {
     const auto& api = physics.GetBodyInterface();
     return {
         {vector(api.GetPosition(id)), vector(api.GetLinearVelocity(id)), tick, api.IsActive(id)}};
+  }
+
+  [[nodiscard]] Result<world::Vec3>
+  angular_velocity(const BodyHandle& handle) const noexcept override {
+    if (invalid) {
+      return {{}, failed};
+    }
+    const auto id = resolve(handle);
+    if (id.IsInvalid()) {
+      return {{}, stale};
+    }
+    return {vector(physics.GetBodyInterface().GetAngularVelocity(id))};
   }
 
   [[nodiscard]] Result<bool> in_contact(const BodyHandle& first,

@@ -65,6 +65,9 @@ def invoke(*args):
 
 def save(work):
     raw = Path(__file__).with_name("v1.json").read_bytes()
+    terrain = Path(__file__).resolve().parents[2] / "examples/terrain"
+    for name in ("hill_and_lake.json", "raise_island.json"):
+        (work / name).write_bytes((terrain / name).read_bytes())
     legacy = verify(raw)
     scene = legacy["world"]
     current = dict(legacy, schema_version=2, sim_tick=scene["tick"], trails=[], fractures=[],
@@ -96,6 +99,10 @@ def save(work):
         "unknown": sealed(dict(current, unknown=0)),
         "duplicate-key": good.replace(b'"active":true', b'"active":true,"active":true'),
         "base": sealed(dict(current, world=dict(scene, base_world_hash="fnv1a64:0"))),
+        "partial-terrain": sealed(dict(current, world=dict(scene, seed=7))),
+        "stale-terrain": sealed(dict(current, world=dict(scene, seed=7, revision=3))),
+        "unknown-terrain": sealed(dict(current, world=dict(scene, seed=7, revision=4, extra=0))),
+        "legacy-terrain": sealed(dict(legacy, world=dict(scene, seed=7, revision=4))),
         "time": sealed(dict(current, sim_tick=124)),
         "fingerprint": sealed(dict(current, world_hash="fnv1a64:0")),
         "duplicate-id": sealed(dict(current, bodies=current["bodies"] * 2)),
@@ -116,6 +123,13 @@ def save(work):
     for name, data in cases.items():
         (work / name).write_bytes(data)
     invoke("save", work)
+    island = verify((work / "island.json").read_bytes())
+    hill = json.loads((terrain / "hill_and_lake.json").read_bytes())
+    edit = json.loads((terrain / "raise_island.json").read_bytes())
+    check(island["seed"] == legacy["seed"] and island["world"]["seed"] == hill["seed"]
+          and island["world"]["revision"] == 9 and island["world"]["generator"] == 2
+          and island["world"]["commands"] == hill["commands"] + [edit],
+          "terrain revision, session seed or world seed lost")
     check(source.read_bytes() == raw and (work / "migrated.json").read_bytes() == good,
           "migration changed v1 or lost state")
     active = dict(current, trails=[[3, 0x3d000000], [99, 0x3e000000]],

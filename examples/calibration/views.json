@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "metric_grid": true,
   "views": [
     {"eye_mm": [4800, -9600, 4350], "target_mm": [0, 0, 1900], "vertical_fov_deg": 30},
     {"eye_mm": [-6200, -7000, 3800], "target_mm": [0, 0, 1900], "vertical_fov_deg": 38},
