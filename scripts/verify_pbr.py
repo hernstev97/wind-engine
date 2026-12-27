@@ -16,6 +16,8 @@ import time
 import numpy as np
 from PIL import Image
 
+from headless_window import isolate_window_tests, require_nested
+
 from bench_capture import cold_starts, p95
 from pbr_checks import SCENE, VIEWS, compare_reference, controls, motion, verify_views
 from pbr_readback import dimmed_scene, gray_card, matches_scene
@@ -78,7 +80,7 @@ class PBRProof(Proof):
         stderr = self.out / (label + ".stderr.txt")
         start = time.perf_counter_ns()
         with stderr.open("w") as log, subprocess.Popen(
-                command, env=self.env, stdout=subprocess.PIPE, stderr=log, text=True) as process:
+                command, env=require_nested(self.env), stdout=subprocess.PIPE, stderr=log, text=True) as process:
             window = Window(process)
             try:
                 yield window
@@ -394,6 +396,7 @@ def main():
     parser.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
     os.chdir(ROOT)
+    isolate_window_tests(args.out)
     proof = PBRProof(args.bin, args.out)
     try:
         proof.verify(args.reference, args.clip, args.benchmark)

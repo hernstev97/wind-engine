@@ -18,6 +18,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 using wind::render::detail::Budget;
@@ -54,18 +55,27 @@ Status overlay_error(VkResult result) {
 
 class Desktop final : public wind::capture::Editor, public wind::render::WindowTarget {
 public:
-  [[nodiscard]] Status open(std::uint32_t rows) noexcept override {
-    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
-    if (SDL_getenv("DISPLAY")) {
-      SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_DEFAULT);
-    }
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
-      return {5, "SDL_VIDEO", SDL_GetError(), {}, {}};
-    }
-    window_.reset(SDL_CreateWindow("Wind Engine", static_cast<int>(rows * 16 / 9),
-                                   static_cast<int>(rows), SDL_WINDOW_VULKAN));
-    if (!window_) {
-      return {5, "SDL_WINDOW", SDL_GetError(), {}, {}};
+  [[nodiscard]] Status open(std::uint32_t rows, const wind::capture::PanelSize* headless) override {
+    rows_ = rows;
+    if (headless) {
+      // No SDL initialization, video driver, display connection or Vulkan surface.
+      pixels_.resize(static_cast<std::size_t>(rows) * (rows * 16 / 9));
+    } else {
+      SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+      if (SDL_getenv("DISPLAY")) {
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_DEFAULT);
+      }
+      if (!SDL_Init(SDL_INIT_VIDEO)) {
+        return {5, "SDL_VIDEO", SDL_GetError(), {}, {}};
+      }
+      sdl_initialized_ = true;
+      window_.reset(SDL_CreateWindow("Wind Engine", static_cast<int>(rows * 16 / 9),
+                                     static_cast<int>(rows),
+                                     SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE));
+      if (!window_) {
+        return {5, "SDL_WINDOW", SDL_GetError(), {}, {}};
+      }
+      SDL_SetWindowMinimumSize(window_.get(), 960, 540);
     }
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -73,6 +83,14 @@ public:
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
     controls_.theme(rows);
+    if (headless) {
+      const auto dimensions = extent();
+      io.DisplaySize = {static_cast<float>(dimensions.width),
+                        static_cast<float>(dimensions.height)};
+      io.DeltaTime = 1.0F / 30;
+      controls_.trace(*headless);
+      return {};
+    }
     sdl_backend_ = ImGui_ImplSDL3_InitForVulkan(window_.get());
     if (!sdl_backend_) {
       return {5, "SDL_BACKEND", SDL_GetError(), {}, {}};
@@ -80,11 +98,25 @@ public:
     return {};
   }
 
+  [[nodiscard]] std::span<std::uint32_t> offscreen_pixels() noexcept override {
+    return window_ ? std::span<std::uint32_t>{} : std::span(pixels_);
+  }
+
+  [[nodiscard]] const wind::capture::Layout& layout() const noexcept override {
+    return controls_.layout();
+  }
+
   [[nodiscard]] wind::render::WindowTarget& target() noexcept override {
     return *this;
   }
 
   [[nodiscard]] std::span<const char* const> extensions() const noexcept override {
+    if (!window_) {
+      // The pinned ImGui loader also resolves its unused presentation helpers.
+      // No platform extension, VkSurfaceKHR or swapchain is created here.
+      static constexpr std::array extensions{VK_KHR_SURFACE_EXTENSION_NAME};
+      return extensions;
+    }
     std::uint32_t count = 0;
     const auto* values = SDL_Vulkan_GetInstanceExtensions(&count);
     return {values, count};
@@ -99,6 +131,9 @@ public:
   }
 
   [[nodiscard]] VkExtent2D extent() const noexcept override {
+    if (!window_) {
+      return {rows_ * 16 / 9, rows_};
+    }
     int w = 0;
     int h = 0;
     if (!SDL_GetWindowSizeInPixels(window_.get(), &w, &h) || w < 1 || h < 1) {
@@ -151,8 +186,8 @@ public:
     controls_.set_state(state);
   }
 
-  [[nodiscard]] wind::capture::Input poll() override {
-    return controls_.poll();
+  [[nodiscard]] wind::capture::Input poll(const wind::capture::Event* sample) override {
+    return controls_.poll(sample);
   }
 
   [[nodiscard]] wind::render::Footprint footprint() const noexcept override {
@@ -163,7 +198,7 @@ public:
     try {
       set_software_backend(true);
       frame();
-      return wind::editor::software_frame(window_.get(), pixels);
+      return wind::editor::software_frame(window_.get(), rows_, pixels, pixels_);
     } catch (const std::bad_alloc&) {
       return {4, "OUT_OF_MEMORY", {}, {}, {}};
     } catch (...) {
@@ -172,7 +207,9 @@ public:
   }
 
   void resume() noexcept override {
-    SDL_DestroyWindowSurface(window_.get());
+    if (window_) {
+      SDL_DestroyWindowSurface(window_.get());
+    }
     set_software_backend(false);
   }
 
@@ -203,8 +240,11 @@ public:
     if (ImGui::GetCurrentContext()) {
       ImGui::DestroyContext();
     }
-    window_.reset();
-    SDL_Quit();
+    if (sdl_initialized_) {
+      window_.reset();
+      SDL_Quit();
+      sdl_initialized_ = false;
+    }
   }
 
 private:
@@ -218,7 +258,9 @@ private:
   }
 
   void frame() {
-    ImGui_ImplSDL3_NewFrame();
+    if (sdl_backend_) {
+      ImGui_ImplSDL3_NewFrame();
+    }
     ImGui::NewFrame();
     controls_.draw();
     ImGui::Render();
@@ -226,8 +268,10 @@ private:
 
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window_{nullptr, SDL_DestroyWindow};
   wind::editor::Controls controls_;
+  std::vector<std::uint32_t> pixels_;
+  std::uint32_t rows_{};
   VkFormat format_{};
-  bool sdl_backend_{};
+  bool sdl_initialized_{}, sdl_backend_{};
 };
 } // namespace
 

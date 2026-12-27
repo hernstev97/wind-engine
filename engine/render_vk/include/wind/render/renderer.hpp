@@ -145,7 +145,8 @@ public:
   // Keep the lock, metrics and optional window alive until shutdown completes.
   [[nodiscard]] world::Status start(const platform::GpuLock& lock, const Options& options,
                                     Metrics& metrics, WindowTarget* window = nullptr) noexcept;
-  [[nodiscard]] world::Status draw(const Frame& frame, Readback* capture = nullptr) noexcept;
+  [[nodiscard]] world::Status draw(const Frame& frame, Readback* capture = nullptr,
+                                   bool verify_presentation = true) noexcept;
   [[nodiscard]] world::Status reload_shaders(std::span<const ShaderModule> modules) noexcept;
   [[nodiscard]] world::Status shutdown() noexcept;
 

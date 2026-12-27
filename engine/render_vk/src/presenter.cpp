@@ -9,6 +9,9 @@
 
 namespace wind::render::detail {
 namespace {
+constexpr VkImageUsageFlags use = VkImageUsageFlags{VK_IMAGE_USAGE_TRANSFER_DST_BIT} |
+                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
 VkSurfaceFormatKHR choose_format(const Device& gpu) {
   std::uint32_t count = 0;
@@ -72,9 +75,6 @@ void Presenter::create() {
   const auto selected = choose_format(gpu_);
   format_ = selected.format;
   dimensions_ = swap_size(caps, target_.extent());
-  constexpr VkImageUsageFlags use = VkImageUsageFlags{VK_IMAGE_USAGE_TRANSFER_DST_BIT} |
-                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
   if ((caps.supportedUsageFlags & use) != use || dimensions_.width == 0 ||
       dimensions_.height == 0) {
     fail(5, "INVALID_SURFACE", "Surface does not support presentation readback");
@@ -124,17 +124,37 @@ void Presenter::create() {
     // Semaphore reuse follows the acquired swapchain image, not the CPU frame number.
     check(vkCreateSemaphore(gpu_.handle, &semaphore, nullptr, &slot.finished), "Present semaphore");
   }
+  attach(count);
+  rebuild_ = false;
+}
+
+void Presenter::attach(std::uint32_t images) {
   attached_ = true;
   if (auto result = target_.attach(gpu_.instance, gpu_.physical, gpu_.handle, gpu_.family,
-                                   gpu_.queue, format_, count);
+                                   gpu_.queue, format_, images);
       !result) {
     gpu_.budget.check_result(VK_SUCCESS, "Initialize overlay");
     throw Failure{result};
   }
-  rebuild_ = false;
 }
 
 void Presenter::acquire(bool capture) {
+  if (!gpu_.surface) {
+    if (!attached_) {
+      dimensions_ = target_.extent();
+      format_ = VK_FORMAT_R8G8B8A8_UNORM;
+      const auto bytes = VkDeviceSize{dimensions_.width} * dimensions_.height * 4;
+      if (target_.offscreen_pixels().size_bytes() != bytes) {
+        fail(3, "OFFSCREEN_SIZE", "Unexpected overlay readback dimensions");
+      }
+      canvas_.create(format_, use, dimensions_);
+      readback_.create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+      // ImGui requires two frame buffers. The scene and overlay share one
+      // submission and we wait for its fence before reusing the canvas.
+      attach(2);
+    }
+    return;
+  }
   for (int attempt = 0; attempt < 2; ++attempt) {
     if (rebuild_) {
       check(vkDeviceWaitIdle(gpu_.handle), "Drain old swapchain");
@@ -173,9 +193,10 @@ void Presenter::acquire(bool capture) {
 }
 
 void Presenter::compose(const Image& color, bool capture) {
-  const auto& slot = slots_[index_];
+  const auto slot = chain_ ? slots_[index_] : Slot{canvas_.handle, canvas_.view, {}};
   const auto cmd = gpu_.cmd;
-  transition(cmd, slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+  transition(cmd, slot.image, VK_IMAGE_ASPECT_COLOR_BIT,
+             chain_ ? VK_IMAGE_LAYOUT_UNDEFINED : canvas_.layout,
              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   VkImageBlit blit{};
   blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -187,7 +208,7 @@ void Presenter::compose(const Image& color, bool capture) {
   vkCmdBlitImage(cmd, color.handle, color.layout, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                  1, &blit, VK_FILTER_NEAREST);
   auto current = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-  if (capture) {
+  if (capture && chain_) {
     // Read the acquired presentation image itself before compositing editor-only UI.
     transition(cmd, slot.image, VK_IMAGE_ASPECT_COLOR_BIT, current,
                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -218,11 +239,22 @@ void Presenter::compose(const Image& color, bool capture) {
     gpu_.budget.check_result(VK_SUCCESS, "Draw overlay");
     throw Failure{result};
   }
-  transition(cmd, slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-             VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+  if (chain_) {
+    transition(cmd, slot.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+               VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+  } else {
+    canvas_.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    canvas_.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    canvas_.copy_to(readback_, 0);
+    buffer_barrier(cmd, readback_, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+  }
 }
 
 void Presenter::present() {
+  if (!chain_) {
+    return;
+  }
   auto present = info<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
   present.waitSemaphoreCount = 1;
   present.pWaitSemaphores = &slots_[index_].finished;
@@ -242,9 +274,18 @@ void Presenter::present() {
   ++gpu_.metrics.presented_frames;
 }
 
-void Presenter::read(Readback& capture) const {
+void Presenter::read(Readback* capture) const {
+  if (!chain_) {
+    readback_.invalidate();
+    std::memcpy(target_.offscreen_pixels().data(), readback_.mapped, readback_.size_bytes);
+    ++gpu_.metrics.presented_frames;
+    return;
+  }
+  if (!capture) {
+    return;
+  }
   readback_.invalidate();
-  auto& rgba = capture.presented_rgba;
+  auto& rgba = capture->presented_rgba;
   rgba.resize(readback_.size_bytes / 4);
   std::memcpy(rgba.data(), readback_.mapped, readback_.size_bytes);
   if (format_ == VK_FORMAT_B8G8R8A8_UNORM) {
@@ -252,7 +293,7 @@ void Presenter::read(Readback& capture) const {
       pixel = (pixel & 0xff00ff00U) | ((pixel & 0x00ff0000U) >> 16U) | ((pixel & 0xffU) << 16U);
     }
   }
-  if (rgba != capture.rgba) {
+  if (rgba != capture->rgba) {
     fail(3, "PRESENTATION_MISMATCH", "Presentation RGB does not match the scene attachment");
   }
 }

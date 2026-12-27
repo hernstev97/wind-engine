@@ -15,6 +15,23 @@ Derived from empirical agent-workflow audits across real 3D production runs. Eve
 11. **Clean-directory reproducibility.** A fresh checkout plus asset manifest must build, load, save, and restart with identical heights, colliders, IDs, and world hashes.
 12. **Free-sight & live-collision camera checks.** Automated camera paths must run with active gameplay colliders and a `20 cm` camera clearance check so foliage or geometry never hides the subject.
 
+## Windowless agent tests
+
+**Never open a test window on the user’s desktop.** All automated editor runs
+use `wind_editor --headless`. Only a test of the actual SDL3 swapchain may use
+`scripts/headless_window.py`, which starts `gamescope --backend headless`
+on a private display. If isolation is unavailable, stop the test. Avoid host
+desktop capture, focus changes, visible fallback or a temporary visible launch.
+`--visible` on the interactive verification scripts is for explicit human
+debugging only. The rule applies to preflights, clips, benchmarks, bundles,
+resumed runs and work in progress.
+
+Follow the [headless editor contract](rendercheck.md#windowless-agent-tests).
+Preserve the host window audit, input receipts, layout and direct PNG or MP4.
+For a native run the historical `e2e_change_to_window_ms` field ends at the
+first changed post-ImGui offscreen pixels. Measure the independently decoded
+PNG separately. For a swapchain run it ends at the changed private X11 client.
+
 ## CPU iteration
 
 Use the [module map](module-map.md#add-a-cpu-module) to register new modules

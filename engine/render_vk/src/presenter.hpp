@@ -9,7 +9,7 @@ namespace wind::render::detail {
 class Presenter final {
 public:
   Presenter(Device& device, WindowTarget& target)
-      : gpu_(device), target_(target), readback_(device) {}
+      : gpu_(device), target_(target), canvas_(device), readback_(device) {}
   ~Presenter();
   Presenter(const Presenter&) = delete;
   Presenter& operator=(const Presenter&) = delete;
@@ -19,12 +19,12 @@ public:
   void acquire(bool capture);
   void compose(const Image& color, bool capture);
   void present();
-  void read(Readback& capture) const;
+  void read(Readback* capture) const;
   [[nodiscard]] VkSemaphore available() const {
     return available_;
   }
   [[nodiscard]] VkSemaphore finished() const {
-    return slots_[index_].finished;
+    return chain_ ? slots_[index_].finished : VK_NULL_HANDLE;
   }
 
 private:
@@ -35,6 +35,7 @@ private:
   };
   Device& gpu_;
   WindowTarget& target_;
+  Image canvas_;
   Buffer readback_;
   VkSwapchainKHR chain_{};
   VkExtent2D dimensions_{};
@@ -45,6 +46,7 @@ private:
   bool rebuild_{}, attached_{};
 
   void create();
+  void attach(std::uint32_t images);
   void reset() noexcept;
 };
 

@@ -28,6 +28,9 @@ struct Motion {
 
 [[nodiscard]] Motion compare(const render::Readback& first, const render::Readback& second,
                              std::uint64_t ticks, float displacement, std::uint32_t ball_id);
+[[nodiscard]] Json write_editor_frame(const std::filesystem::path& folder, std::uint32_t rows,
+                                      std::span<const std::uint32_t> rgba,
+                                      const render::Readback* scene);
 [[nodiscard]] std::string binary_hash();
 [[nodiscard]] Json pose(const render::Camera& camera);
 [[nodiscard]] Json write_capture(const std::filesystem::path& output, std::span<const Shot> views,

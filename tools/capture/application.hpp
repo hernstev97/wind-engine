@@ -1,5 +1,7 @@
 #pragma once
 
+#include "interaction.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -65,9 +67,11 @@ struct Cursor {
 class Editor {
 public:
   virtual ~Editor() = default;
-  [[nodiscard]] virtual world::Status open(std::uint32_t rows) noexcept = 0;
+  [[nodiscard]] virtual world::Status open(std::uint32_t rows, const PanelSize* headless) = 0;
   [[nodiscard]] virtual render::WindowTarget& target() noexcept = 0;
-  [[nodiscard]] virtual Input poll() = 0;
+  [[nodiscard]] virtual Input poll(const Event* sample = nullptr) = 0;
+  [[nodiscard]] virtual std::span<std::uint32_t> offscreen_pixels() noexcept = 0;
+  [[nodiscard]] virtual const Layout& layout() const noexcept = 0;
   [[nodiscard]] virtual render::Footprint footprint() const noexcept = 0;
   [[nodiscard]] virtual Cursor cursor() const noexcept = 0;
   virtual void set_state(const State& state) noexcept = 0;

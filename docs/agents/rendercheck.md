@@ -7,17 +7,119 @@ the [procedural rig](../reference/calibration.md) or the
 calibration objects. Unknown render prefabs are rejected. The integer
 command format is in [world data](world-data.md).
 
-## One viewport, two destinations
+## Windowless agent tests
+
+**Agent tests always run without a visible desktop window.** Use
+`wind_editor --headless` or, for real SDL3 swapchain checks only,
+`scripts/headless_window.py`. Never show a window on the user’s desktop,
+steal focus, grab the desktop or fall back to a visible launch. The
+`--visible` switch on `verify_editor.py` and `verify_bridge.py` is reserved for
+human debugging. It cannot record a clip. Start each run with fresh paths.
 
 ```sh
 export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
 tool=build/release/bin
-"$tool/wind_editor" examples/calibration/scene.json --validate --watch
+"$tool/wind_editor" --headless --validate --script examples/headless/events.json \
+  --out runs/first-editor --video runs/first-editor/window.mp4
+python3 scripts/preflight_visual.py --layout runs/first-editor/layout.json
 "$tool/rendercheck" capture examples/calibration/scene.json --views examples/calibration/views.json \
   --tick 0 --validate --verify-motion --out runs/first
 ```
 
-Close the editor before the second command. `/tmp/wind-engine-gpu.lock` is a
+The native editor creates no SDL window, platform surface or swapchain.
+The hardware Vulkan 1.3 renderer blits the scene to an RGBA8 image and
+draws the same Dear ImGui overlay into it. A transfer-to-host barrier, fence
+and mapped-memory invalidation precede the readback. The editor keeps the
+same resolution as its interactive counterpart. Use `--height 540` (default),
+`720` or `1080`. Place an optional scene before the flags. The default scene
+is `examples/editor/scene.json`. Use a working copy for save commands.
+
+### Input and evidence
+
+[The short example](../../examples/headless/events.json) uses schema 1 with
+an `events` array. The first frame initializes the UI. Each subsequent frame
+represents 1/30 s and advances a playing world two 60 Hz ticks. `--tick`
+freezes playback. The same controls handle SDL and scripted inputs. The
+script delivers physical client coordinates with the origin at top left.
+Each input transition has an idle frame for deferred ImGui actions.
+
+| Event | Fields and behavior |
+| --- | --- |
+| `move`, `down`, `up` | `x`, `y` in pixels. Press and release take `button` 1 (left), 2 (middle) or 3 (right). |
+| `click` | Give `x`, `y` or an exact enabled `widget` label. The latter resolves its current center. Missing, ambiguous, disabled or missed targets fail. |
+| `drag` | `points` contains 2–256 pixel pairs. Optionally select a `button`. |
+| `wheel` | Use `x`, `y`, signed nonzero `delta` in −32…32 and optional `ctrl` or `shift`. |
+| `key` | `key` is `ctrl+z`, `ctrl+y`, `ctrl+shift+z`, `ctrl+s`, `space`, `w`, `e`, `p`, `b`, `c`, `g`, `escape` or `f9`. |
+| `focus` | `focused` simulates focus loss or return inside this ImGui context. |
+| `capture`, `wait` | Hold for one frame or for the requested `frames` count. |
+| `await_ipc` | Requires `--ipc SOCKET`. Wait up to 15 seconds for `changes` accepted live transactions without advancing simulation time. |
+
+A regular file may contain at most 1 MiB, 4096 steps and 18000 scripted
+frames. On any step add `"capture":"name"` for a subdirectory or
+`"expect":{"revision":7,"action":"commit"}` for exact receipt checks.
+A rejected placement records `rejected_placement` and leaves the draft
+unchanged. A missed click or failed assertion exits 3 with evidence.
+Use [the bridge script](../../examples/headless/bridge.json) through
+`verify_headless.py` so live commands reach both IPC barriers.
+
+- `events.jsonl` records input, actual widget and ID, action, action frame,
+  completed frame, revision, world hash, motion tick and diagnostics. For
+  editor commands `action_code` and `op_id` identify the actual transaction
+  result. `code` reports the script assertion result. Frame
+  indices start at zero. IPC receipts include accepted edits and rejections.
+  Draft and visible hashes can differ during Play, a preview or a paused edit.
+- `layout.json` contains every frame, panel ID, label, rectangle and clip
+  rectangle, with widget IDs, labels, rectangles, full text bounds and
+  interaction flags. Coordinates are `[left, top, right, bottom]` in pixels.
+  Static text has ImGui ID zero. A slider has a separate text label and a
+  null value rectangle. The editor fails on clipped controls or text.
+  The offline `--layout` gate recomputes containment and checks all counts.
+  The optional top-level `panel_width` and `panel_height` override tool-panel
+  dimensions in 540p design units for right and bottom edge negative tests.
+- `rgb.png` includes the controls. Top-level `"planes":true` adds matching
+  scene `id.u32.bin` and `depth.f32.bin` before UI composition. Each named
+  capture and the last frame have a report. `--video FILE.mp4` pipes all
+  completed RGBA frames directly to CPU FFmpeg (`-hwaccel none`, libx264,
+  30 fps). Choose a fresh file directly in the output folder or outside it.
+- `--script -` accepts one JSON event per line on stdin in real time. End with
+  EOF or `{"event":"end"}`. The driver reads the atomically replaced
+  `frame.rgba` (native uint64 frame number then RGBA bytes) and waits for
+  receipts. Each real-time clip sample records its `editor_frame` index for
+  lookup in the layout dump. Direct `--video`
+  requires a regular fixed-clock script.
+
+### Real swapchain and host audit
+
+```sh
+python3 -B scripts/verify_headless.py --out runs/headless
+python3 -B scripts/verify_editor.py --out runs/editor --clip --bench
+python3 -B scripts/verify_bridge.py --out runs/bridge --clip --bench
+python3 -B scripts/headless_window.py --report runs/swapchain/desktop.json -- \
+  python3 -B scripts/swapchain_smoke.py --out runs/swapchain
+```
+
+The default verification scripts isolate their child and save `desktop.json`
+when a desktop is present. For a standalone native command, prepend
+`python3 scripts/headless_window.py --native --report runs/audit.json --`.
+The observer counts only Wind Engine clients on the host X11 root and KDE
+Wayland task list before, during and after the test. A new client fails the
+run. No host display is a valid CI environment and yields an empty source
+list. It does not constitute a measurement on a live desktop.
+
+The swapchain wrapper creates a private runtime directory, removes host
+display variables, starts gamescope with `--backend headless` and checks
+the X socket peer and compositor arguments before starting the child.
+The compositor uses Mesa lavapipe when installed. The child restores the
+hardware driver selection and uses only the nested X11 display. A child
+receipt preserves the actual test exit code. The smoke checks exclusive
+ownership, software presentation, resizing and resuming twice. It compares all
+pixels against a second native run and uses the private display as a positive
+control for the window observer (one mapped client). The GPU,
+terrain, PBR and calibration benchmark scripts enter this wrapper automatically.
+
+## One viewport, two destinations
+
+`/tmp/wind-engine-gpu.lock` is a
 persistent machine-wide inode on the host. Both tools attempt a nonblocking
 exclusive flock before SDL or Vulkan starts. The descriptor stays alive through
 renderer and window teardown, including on exceptions. Contention returns
@@ -41,14 +143,14 @@ attachments. The editor blits the result, adds the ImGui overlay and presents.
 The offscreen tool reads the scene attachments without a window or SDL.
 The GPU needs Vulkan 1.3, dynamic rendering, synchronization2, maintenance4,
 multi-draw indirect, six color attachments and a graphics/compute queue with
-timestamps. The editor also needs presentation support. CPU devices are excluded.
+timestamps. Only the swapchain path needs presentation support. CPU devices are excluded.
 
 ## Interactive editor
 
 The [editor quick start](../human/overview.md#try-the-editor) uses a private
 copy of `examples/editor/scene.json`. With no arguments the editor opens that
 example directly at 1280 × 720. Save writes to the open file. Use `--height`
-540, 720 or 1080 for interaction. File captures require 960 × 540.
+540, 720 or 1080 for interaction. Legacy swapchain file captures require 960 × 540.
 
 The interactive window watches the scene and Slang sources. A shader
 directory passed to `--watch-shader` reloads all nine entries from one
@@ -67,21 +169,19 @@ still image and retry after the current owner exits.
 ## Terrain at the four-chunk junction
 
 The [terrain reference](../reference/terrain.md) fixes the overview, rock
-and bank cameras. Start the watched copy in one terminal and apply the edit
-in another from the same directory.
+and bank cameras. Run the isolated live proof or apply the command to a copy.
 
 ```sh
 mkdir -p runs/terrain
 cp examples/terrain/hill_and_lake.json runs/terrain/scene.json
-build/release/bin/wind_editor runs/terrain/scene.json --views examples/terrain/views.json --watch --tick 0 --validate
+python3 -B scripts/verify_terrain.py --out runs/terrain-proof
 ```
 
 ```sh
 build/release/bin/worldctl apply runs/terrain/scene.json examples/terrain/raise_island.json --if-revision 8
 ```
 
-The new island spans all four chunks. Close the window before launching
-`rendercheck`. The two programs select the landscape cameras for initially
+The new island spans all four chunks. The two programs select the landscape cameras for initially
 nonflat or flooded geometry. An explicit `--views` file fixes the poses for
 the whole session. Only the calibration file requests `"metric_grid": true`.
 
@@ -187,10 +287,11 @@ measure rock placement edits. These tests make no 1080p gameplay claim.
 Run the [30-second visual preflight](anti-friction-rules.md#30-second-visual-preflight)
 on the saved pilot before any long benchmark or review package.
 
-A desktop X11 session or XWayland with a mapped, unobscured 960 × 540 client
-is required for the window proof. Install NumPy, Pillow and python-xlib for
-the chosen Python. The optional clip needs FFmpeg with libx264. The offscreen
-binary itself needs no display. Use distinct output directories for each run.
+Install NumPy, Pillow, python-xlib and FFmpeg with libx264 for the proof.
+Real swapchain tests need gamescope with a headless backend and Xwayland.
+Auditing a KDE Wayland desktop requires PySide6 and the Plasma task manager
+QML module. Other Wayland desktops fail closed if the observer is unavailable.
+The native binary itself needs no display. Use distinct output directories.
 Supply three integer-millimeter eye and target pairs in a regular JSON file
 of at most 64 KiB, with integer vertical fields of view from 5° to 140°.
 A vertical look direction would be collinear with the camera's Z-up reference.
@@ -235,7 +336,7 @@ consumption and is ineligible for benchmark evidence.
   separate `--test-sync-hazard` records overlapping fills with an omitted
   barrier. The layer must report a write-after-write hazard. The invalid
   command buffer is never submitted. A missing layer fails closed.
-- The script holds the lock with the visible editor during the second-process
+- The script holds the lock with the nested SDL editor during the second-process
   test. It checks allocation rejection with `--max-vram-mb 1`, stale output
   rejection, stopped and occluded rotor failures, and the pixel response to
   `--no-shadows`. `--verify-motion` compares the moving ID and color planes

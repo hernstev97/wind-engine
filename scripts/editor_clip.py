@@ -1,7 +1,5 @@
-"""Record real SDL window pixels at wall-clock speed, with input and state receipts."""
+"""Sample completed, post-ImGui offscreen frames at wall-clock speed with input receipts."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-import ctypes as c
 import hashlib
 import json
 import shutil
@@ -9,10 +7,9 @@ import subprocess as sp
 import time
 
 import numpy as np
-from Xlib import X
 
 from editor_asset import marker, publish, replace
-from editor_window import CLOCK, EXAMPLE, Client, Editor, check, ms, save, sha
+from editor_window import CLOCK, EXAMPLE, Editor, check, ms, save, sha
 
 RATE, WIDTH, HEIGHT = 30, 1280, 720
 
@@ -23,65 +20,23 @@ def until(start, seconds):
         time.sleep(remaining)
 
 
-@contextmanager
-def recorder():
-    """Read each large ZPixmap in one native reply, avoiding Python socket buffer copies."""
-    class Cookie(c.Structure):
-        _fields_ = [("sequence", c.c_uint)]
-
-    xcb = c.CDLL("libxcb.so.1")
-    free = c.CDLL(None).free
-    free.argtypes, free.restype = [c.c_void_p], None
-    xcb.xcb_connect.argtypes, xcb.xcb_connect.restype = [c.c_char_p, c.c_void_p], c.c_void_p
-    xcb.xcb_disconnect.argtypes, xcb.xcb_disconnect.restype = [c.c_void_p], None
-    xcb.xcb_get_image.argtypes = [c.c_void_p, c.c_uint8, c.c_uint32, c.c_int16, c.c_int16,
-                                  c.c_uint16, c.c_uint16, c.c_uint32]
-    xcb.xcb_get_image.restype = Cookie
-    xcb.xcb_get_image_reply.argtypes = [c.c_void_p, Cookie, c.c_void_p]
-    xcb.xcb_get_image_reply.restype = c.c_void_p
-    xcb.xcb_get_image_data_length.argtypes, xcb.xcb_get_image_data_length.restype = [c.c_void_p], c.c_int
-    xcb.xcb_get_image_data.argtypes, xcb.xcb_get_image_data.restype = [c.c_void_p], c.c_void_p
-    connection = xcb.xcb_connect(None, None)
-    check(connection, "Cannot open the recording display")
-
-    def read(window):
-        request = xcb.xcb_get_image(connection, X.ZPixmap, window, 0, 0, WIDTH, HEIGHT, 0xffffffff)
-        reply = xcb.xcb_get_image_reply(connection, request, None)
-        check(reply, "Cannot read the editor window")
-        try:
-            length = xcb.xcb_get_image_data_length(reply)
-            check(length == 4*WIDTH*HEIGHT, "Unexpected recording dimensions")
-            return c.string_at(xcb.xcb_get_image_data(reply), length)
-        finally:
-            free(reply)
-
-    try:
-        yield read
-    finally:
-        xcb.xcb_disconnect(connection)
-
-
-def observe(process, count, start):
-    observer = Client(process, HEIGHT)
+def observe(client, count, start):
     samples, frames = [], []
-    try:
-        observer.find()
-        with recorder() as read:
-            for index in range(count):
-                until(start, index/RATE)
-                before = CLOCK()
-                frame = observer.raw(read)
-                after = CLOCK()
-                check(frame is not None, "Window hidden during recording")
-                frames.append(frame)
-                samples.append({"read_ns": [before, after], "time_ms": ((before + after)/2-start)/1e6})
-    finally:
-        observer.display.close()
+    for index in range(count):
+        until(start, index/RATE)
+        before = CLOCK()
+        snapshot = client.frame()
+        after = CLOCK()
+        check(snapshot is not None, "No completed editor frame during recording")
+        number, frame = snapshot
+        frames.append(frame)
+        samples.append({"editor_frame": number, "read_ns": [before, after],
+                        "time_ms": ((before + after)/2-start)/1e6})
     return samples, frames
 
 
 def encode(path, frames):
-    command = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "bgra",
+    command = ["ffmpeg", "-v", "error", "-hwaccel", "none", "-f", "rawvideo", "-pixel_format", "rgba",
                "-video_size", f"{WIDTH}x{HEIGHT}", "-framerate", str(RATE), "-i", "-",
                "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p",
                "-movflags", "+faststart", str(path)]
@@ -109,7 +64,7 @@ def record(proof, name, seconds, prepare, actions):
         app.stable("opening")
         with ThreadPoolExecutor(max_workers=1) as pool:
             start = CLOCK()+150000000
-            future = pool.submit(observe, app.process, seconds*RATE, start)
+            future = pool.submit(observe, app.window, seconds*RATE, start)
 
             def at(instant, label, action, predicate):
                 until(start, instant)
@@ -137,7 +92,7 @@ def record(proof, name, seconds, prepare, actions):
         # The red cap must visibly roll across the slope. Ignore the HUD and beacon.
         path = []
         for frame in frames[2*RATE:round(6.7*RATE)]:
-            rgb = np.frombuffer(frame, np.uint8).reshape(HEIGHT, WIDTH, 4)[150:630, 300:1000, 2::-1]
+            rgb = np.frombuffer(frame, np.uint8).reshape(HEIGHT, WIDTH, 4)[150:630, 300:1000, :3]
             red = (rgb[:, :, 0] > 155) & (rgb[:, :, 0] > rgb[:, :, 1]*1.4)
             y, x = np.where(red)
             check(len(x) > 40, "Ball disappeared in motion")

@@ -14,6 +14,8 @@ namespace wind::render {
 class WindowTarget {
 public:
   virtual ~WindowTarget() = default;
+  // A nonempty span requests a post-overlay host copy and no WSI at all.
+  [[nodiscard]] virtual std::span<std::uint32_t> offscreen_pixels() noexcept = 0;
   [[nodiscard]] virtual std::span<const char* const> extensions() const noexcept = 0;
   [[nodiscard]] virtual VkSurfaceKHR surface(VkInstance instance) noexcept = 0;
   [[nodiscard]] virtual VkExtent2D extent() const noexcept = 0;

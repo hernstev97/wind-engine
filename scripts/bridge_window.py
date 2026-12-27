@@ -1,4 +1,4 @@
-"""Drive one owned SDL client. All input is sent to its X11 window only."""
+"""Exercise construction gestures on the regular editor input path."""
 import json
 from pathlib import Path
 import shutil
@@ -141,13 +141,13 @@ def clip_actions(app, folder, at):
        lambda d: d["world_hash"] == route["world_hash"] and d["revision"] == 8 and not d["bridges"])
 
 
-def decode_clip(path, receipt):
+def track_clip(path, count):
     # Re-open the encoded H.264. Follow the orange wood across many columns
     # so the rolling red sphere alone can never satisfy the fall check.
-    command = ["ffmpeg", "-v", "error", "-i", str(path), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+    command = ["ffmpeg", "-v", "error", "-hwaccel", "none", "-i", str(path), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
     rows = []
     with sp.Popen(command, stdout=sp.PIPE) as decoder:
-        for index in range(len(receipt["samples"])):
+        for index in range(count):
             data = decoder.stdout.read(WIDTH * HEIGHT * 3)
             check(len(data) == WIDTH * HEIGHT * 3, "Truncated clip")
             frame = np.frombuffer(data, np.uint8).reshape(HEIGHT, WIDTH, 3)
@@ -162,6 +162,12 @@ def decode_clip(path, receipt):
             x = float(np.median(np.where(ball)[1]) + 325) if ball.sum() > 135 else None
             rows.append({"frame": index, "plank_columns": columns, "plank_y": center, "ball_x": x})
         check(not decoder.stdout.read(1) and decoder.wait(timeout=10) == 0, "Unexpected frame count")
+    return {"decoder": command, "sha256": sha(path), "rows": rows}
+
+
+def decode_clip(path, receipt):
+    tracking = track_clip(path, len(receipt["samples"]))
+    rows = tracking["rows"]
     clock = {event["label"]: event["observed_ms"]/1000 for event in receipt["events"]}
     check(all(event["state"]["cursor"]["clipped"] == 0 for event in receipt["events"]),
           "Clipped clip controls")
@@ -182,7 +188,6 @@ def decode_clip(path, receipt):
     check(len(fall) >= 14 and max(fall)-np.median(before) > 24 and len(set(fall)) >= 8,
           "No contiguous, independently visible falling plank")
     check(len(travel) >= 70 and np.ptp(travel) > 300 and not undone, "Missing roll or undo")
-    tracking = {"decoder": command, "sha256": sha(path), "rows": rows}
     return tracking, {"fall_px": float(max(fall)-np.median(before)), "ball_travel_px": float(np.ptp(travel)),
                       "decoded_frames": len(rows), "fall_frames": len(fall), "mp4_sha256": tracking["sha256"]}
 

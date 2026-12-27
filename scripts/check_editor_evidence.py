@@ -10,6 +10,7 @@ import sys
 import numpy as np
 
 from bench_editor import verify_gameplay, visible
+from editor_layout import verify_traces
 from editor_window import POND, changed, check, decoded, exact, revision, safe_gpu, sha
 from terrain_pixels import planes
 
@@ -187,6 +188,7 @@ def verify(root, binaries=None):
         if path.parent != root:
             data = load(path)
             safe_gpu(data, path.parent not in timed)
+    verify_traces(root, commands["commands"])
     if info["clips"]:
         clips(root)
     if info["benchmark"]:
@@ -203,7 +205,7 @@ def verify(root, binaries=None):
             times.append(record["wall_ms"])
         check(len(times) == 30 and sorted(times)[28] == cold["nearest_rank_p95_ms"] < 2000,
               "Incomplete process timings")
-    print("Verified native window, contact trajectories, IPC, lock handoff, reloads and timings")
+    print("Verified editor frames, contact trajectories, IPC, lock handoff, reloads and timings")
 
 
 def main():

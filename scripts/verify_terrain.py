@@ -15,6 +15,8 @@ import time
 import numpy as np
 from PIL import Image, ImageDraw
 
+from headless_window import isolate_window_tests, require_nested
+
 from bench_capture import cold_starts, p95
 from pbr_readback import matches_scene
 from terrain_pixels import (CONTROLS, EDIT, JOINS, SCENE, VIEWS, compare_effect, compare_projection,
@@ -27,7 +29,7 @@ def editor_run(proof, source, tag, observe, *args):
     command = [proof.bin / "wind_editor", source, "--views", VIEWS, "--watch", "--out", proof.out / tag, *args]
     for attempt in range(21):
         started = time.perf_counter_ns()
-        with subprocess.Popen(command, env=proof.env, text=True, stdout=subprocess.PIPE,
+        with subprocess.Popen(command, env=require_nested(proof.env), text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as editor:
             window = Window(editor)
             try:
@@ -268,7 +270,7 @@ def clip(proof):
     check(report["revision"] == result["revision"] == 9 and report["world_hash"] == result["world_hash"]
           and report["scene_reloads"] == 1 and len(set(frames)) >= 44 and changed > 4000,
           "Clip missing live edit or motion")
-    command = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size",
+    command = ["ffmpeg", "-v", "error", "-hwaccel", "none", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size",
                "960x540", "-framerate", "24", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                "-crf", "16", proof.out / "window.mp4"]
     subprocess.run(command, input=b"".join(frames), check=True)
@@ -285,6 +287,7 @@ def main():
     parser.add_argument("--clip", action="store_true", help="record 60 frames from the mapped client")
     args = parser.parse_args()
     os.chdir(ROOT)
+    isolate_window_tests(args.out)
     proof = Proof(args.bin, args.out, VIEWS)
     try:
         if args.clip:

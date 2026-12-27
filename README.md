@@ -41,10 +41,12 @@ cmake --build --preset release -j 12
 export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
 python3 scripts/wind_doctor.py
 build/release/bin/rendercheck capture examples/calibration/scene.json --tick 0 --validate --verify-motion
-build/release/bin/wind_editor examples/calibration/scene.json --watch --validate
+build/release/bin/wind_editor --headless --script examples/headless/events.json --out runs/editor --validate
 ```
 
-Close the editor before running another GPU command. See the
+Agent tests must stay [windowless](docs/agents/rendercheck.md#windowless-agent-tests).
+For manual interaction see the [human quick start](docs/human/overview.md#try-the-editor).
+See the
 [capture guide](docs/agents/rendercheck.md) for the buffer formats, proof
 scripts and benchmark procedure. The [world guide](docs/agents/world-data.md)
 shows apply, undo, redo, save and replay. See the
@@ -66,18 +68,19 @@ cmake --preset release
 ctest --preset release
 build/release/bin/rendercheck capture examples/pbr/scene.json --views examples/pbr/views.json \
   --tick 0 --validate --verify-motion --out runs/outdoor
-build/release/bin/wind_editor examples/pbr/scene.json --views examples/pbr/views.json \
-  --tick 0 --validate --watch --watch-shader engine/render_vk/shaders/composite.slang
+python3 -B scripts/headless_window.py -- build/release/bin/wind_editor examples/pbr/scene.json \
+  --views examples/pbr/views.json --tick 0 --validate --frames 12
 ```
 
-Press G to toggle GTAO and C to switch views. Only explicit setup downloads
+In the interactive editor, press G to toggle GTAO and C to switch views.
+Only explicit setup downloads
 the [Poly Haven](https://polyhaven.com/) CC0 inputs. The second configure
 registers the full scan readback test. The original rig and CPU presets
 work without the scan cache.
 
 To reproduce the front and rear Cycles views and the extended review bundle, use the
 [reference dependencies](docs/agents/dependencies.md) and a fresh label.
-Close the editor first. The proof opens and inspects a real desktop window.
+The proof inspects an SDL client on a private headless gamescope display.
 
 ```sh
 python3 -B scripts/render_reference.py --out runs/reference --samples 512
@@ -122,7 +125,7 @@ Show a recognizable edit with a new scene revision, measured pixel or geometry
 change and a matching negative test. Record `e2e_change_to_window_ms` and
 `e2e_change_to_png_ms` from the same edit separately from rebuild and capture.
 
-Stage or commit all source changes first. Use the [X11 capture prerequisites](docs/agents/rendercheck.md#verification).
+Stage or commit all source changes first. Use the [headless capture prerequisites](docs/agents/rendercheck.md#verification).
 Creation builds release, exports the staged Git tree, copies the release
 executables and runs the capture and rebuild benchmarks. The default proof
 moves the calibration marker. Use `--terrain` to lift an island, capture the

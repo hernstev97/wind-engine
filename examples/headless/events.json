@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"capture","capture":"opening"},
+    {"event":"drag","points":[[465,308],[475,302],[480,300],[490,297],[501,294]],"capture":"stroke","expect":{"action":"commit","revision":7}},
+    {"event":"key","key":"ctrl+z","expect":{"revision":8}},
+    {"event":"key","key":"ctrl+y","expect":{"revision":9}},
+    {"event":"click","widget":"Kamera 1","capture":"camera"},
+    {"event":"wheel","x":611,"y":310,"delta":1,"expect":{"action":"camera"}},
+    {"event":"click","widget":"GPU pausieren","capture":"paused","expect":{"gpu_paused":true}},
+    {"event":"click","widget":"GPU fortsetzen","capture":"resumed","expect":{"gpu_paused":false}},
+    {"event":"click","widget":"Play","expect":{"playing":true}},
+    {"event":"wait","frames":15},
+    {"event":"key","key":"space","expect":{"playing":false}}
+  ]
+}

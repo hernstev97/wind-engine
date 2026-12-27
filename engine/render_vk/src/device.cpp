@@ -137,7 +137,7 @@ void Device::create_instance(bool validation, WindowTarget* window) {
     check(vkCreateDebugUtilsMessengerEXT(instance, &debug, nullptr, &messenger), "Debug messenger");
     metrics.validate_sync = true;
   }
-  if (window) {
+  if (window && window->offscreen_pixels().empty()) {
     surface = window->surface(instance);
     if (!surface) {
       fail(5, "NO_SURFACE", "SDL Vulkan presentation surface unavailable");

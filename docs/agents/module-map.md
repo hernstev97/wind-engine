@@ -59,7 +59,7 @@ integer millimeters in JSON, simulate in meters, use Z up and the XY ground plan
 | [`wind_live_assets`](../../tools/capture/asset.cpp) | `tools/capture/asset.hpp` | Public `world_core`, private `wind_assets`, LodePNG, `wind_json` and fastgltf. Loads one static glTF generation on a worker without creating device objects. |
 | [`wind_capture`](../../tools/capture) | `application.hpp` for clients, `session.hpp` for implementation | Public `render_vk`, private `sim_core`, `wind_assets`, `wind_live_assets`, LodePNG and nlohmann/json. Shares scene loading, playback, reload and capture between clients. |
 | [`rendercheck`](../../tools/rendercheck/main.cpp) | CLI | `wind_capture`. Three offscreen views of one tick. Requires a GPU even without a window. |
-| [`wind_editor`](../../apps/wind_editor/main.cpp) | Desktop entry point | `wind_capture`, volk, Dear ImGui with SDL3 and nlohmann/json. Interactive terrain, lake, camera, lighting and playback controls. |
+| [`wind_editor`](../../apps/wind_editor/main.cpp) | Interactive and headless entry point | `wind_capture`, volk, Dear ImGui with SDL3 and nlohmann/json. Interactive terrain, lake, camera, lighting and playback controls. |
 
 [`engine/common/failure.hpp`](../../engine/common/failure.hpp) is a private helper
 using `world::Status`. It has no target of its own. The [dependency guide](dependencies.md)
@@ -69,14 +69,16 @@ covers the vendor targets and offline setup.
 
 | Location | Responsibility |
 | --- | --- |
-| [`apps/wind_editor`](../../apps/wind_editor) | `controls.hpp` and `controls.cpp` translate mouse and keyboard events. `viewport.cpp` handles surface picking and brush samples. `software.cpp` draws the UI and frozen frame during GPU pause. |
+| [`apps/wind_editor`](../../apps/wind_editor) | `input.cpp` feeds SDL or scripted samples to the same controls. `layout.cpp` records panel, item and text bounds. `viewport.cpp` handles surface picking and brush samples. `software.cpp` draws the UI and frozen frame during GPU pause. |
 | [`engine/platform_pc/src`](../../engine/platform_pc/src) | `channel.cpp` polls local clients at frame boundaries. `watcher.cpp` watches directories so atomic file replacements still trigger reload. |
 | [`tools/capture`](../../tools/capture) | `session.hpp` shares state. `document.cpp` handles drafts, IPC and saves. `window.cpp` handles the event loop and GPU pause. `playback.hpp` and `playback.cpp` advance the ball. `repro.cpp` records F9 inputs and poses. `benchmark.hpp` and `benchmark.cpp` collect frame timings. `output.cpp` writes synchronized attachments. |
+| [`tools/capture/script.cpp`](../../tools/capture/script.cpp) | `script_input.cpp` validates and advances the event stream. `script.cpp` records the resulting actions, visible revisions, layouts and images. `video.cpp` streams the composited pixels to FFmpeg. |
 | [`tools/capture/reload.cpp`](../../tools/capture/reload.cpp) | Validates new scenes and swaps shader and asset generations. `scripts/editor_shaders.py` checks all nine shader entries in directory mode. `scripts/editor_asset.py` generates the static marker. [`tests/render`](../../tests/render) uses `asset_probe.cpp` and `assets.py` for loader tests. |
 | [`engine/render_vk/shaders/landscape.slang`](../../engine/render_vk/shaders/landscape.slang) | Triplanar terrain, wetness, depth tint and reflections. A later pass will add transmission from the bed, absorption and refraction. `tests/render/cone.json` and `cone_views.json` isolate steep projections. |
 | [`examples/terrain`](../../examples/terrain) | `hill_and_lake.json`, `raise_island.json`, `views.json` and `joins.json` exercise the four-chunk junction. [Terrain reference](../reference/terrain.md), [diagram](../reference/terrain.svg) and [WIND-3 window pair](../../reports/wind-3/README.md). |
 | [`examples/editor`](../../examples/editor) | `scene.json`, `bank.json`, `basin.json`, `island.json`, `model.json` and `play.json` supply commands and inputs. `views.json` and `finish-views.json` fix the cameras. [WIND-4 controls and window pair](../../reports/wind-4/README.md). |
-| [`scripts/verify_editor.py`](../../scripts/verify_editor.py) | `editor_window.py` drives the owned X11 client. `editor_design.py`, `editor_ipc.py` and `editor_reload.py` exercise edits, live history and recovery. `editor_clip.py` records both routes and reload. `bench_editor.py` measures live edits, cold starts and 1080p gameplay. `check_editor_evidence.py` reads back saved results. |
+| [`scripts/verify_editor.py`](../../scripts/verify_editor.py) | `editor_window.py` drives the native offscreen editor by default. `editor_design.py`, `editor_ipc.py` and `editor_reload.py` exercise edits, live history and recovery. `editor_clip.py` records both routes and reload. `bench_editor.py` measures live edits, cold starts and 1080p gameplay. `check_editor_evidence.py` reads back saved results. |
+| [`scripts/verify_headless.py`](../../scripts/verify_headless.py) | Replays [scripted edits](../../examples/headless), measures motion and checks negative cases. `editor_layout.py` rechecks clipping and live event receipts. [`headless_window.py`](../../scripts/headless_window.py) audits the host and isolates real SDL tests such as `swapchain_smoke.py`. |
 
 The WIND-3 and WIND-4 report directories each contain `window-before.png`
 and `window-after.png`. Use the original capture folders for ID and depth checks.

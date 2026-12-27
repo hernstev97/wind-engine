@@ -15,6 +15,7 @@ from editor_clip import clips
 from editor_design import design
 from editor_ipc import live, rewrite, unsaved
 from editor_reload import reloads
+from headless_window import audit_native_tests
 from editor_window import (AREA, EXAMPLE, Proof, changed, check, decoded, revision, save, sha)
 from terrain_pixels import planes
 
@@ -114,13 +115,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="new directory under runs/")
     parser.add_argument("--bin", type=Path, default=Path("build/release/bin"))
-    parser.add_argument("--clip", action="store_true", help="record both native 720p MP4 clips")
+    parser.add_argument("--clip", action="store_true", help="record three offscreen 720p MP4 clips")
     parser.add_argument("--bench", action="store_true", help="30 changes, 30 starts, 3 A/B laps")
+    parser.add_argument("--visible", action="store_true", help="manual debugging only: show the editor on X11")
     args = parser.parse_args()
+    if args.visible and args.clip:
+        parser.error("Recording requires the default offscreen mode")
     root = args.out.resolve()
     if not root.is_relative_to(Path("runs").resolve()) or root.exists():
         parser.error("Choose a new directory under runs/")
-    proof = Proof(root.relative_to(Path.cwd()), args.bin)
+    if not args.visible:
+        audit_native_tests(root)
+    proof = Proof(root.relative_to(Path.cwd()), args.bin, visible=args.visible)
     info = {"clips": args.clip, "benchmark": args.bench, "example_sha256":
             {f.name: sha(f) for f in EXAMPLE.iterdir() if f.is_file()}}
     try:

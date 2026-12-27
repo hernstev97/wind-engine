@@ -4,6 +4,7 @@
 #include "playback.hpp"
 #include "reload.hpp"
 #include "scan.hpp"
+#include "script.hpp"
 #include "session.hpp"
 
 #include <algorithm>
@@ -129,6 +130,12 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
       config.freeze = true;
+    } else if (key == "--headless" && editor) {
+      config.headless = true;
+    } else if (key == "--script" && editor) {
+      config.script = value();
+    } else if (key == "--video" && editor) {
+      config.video = value();
     } else if (key == "--ipc" && editor) {
       config.ipc = value();
     } else if (key == "--height" && editor) {
@@ -150,7 +157,25 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       invalid("Unknown argument");
     }
   }
-  if (!config.output.empty() && config.gpu.image_height != render::height) {
+  if (config.headless) {
+    if (config.script.empty() || config.output.empty() || config.frames || !config.inputs.empty()) {
+      invalid("Use --headless --script FILE --out DIR without --frames or --inputs");
+    }
+    if (!explicit_scene) {
+      config.scene = "examples/editor/scene.json";
+    }
+    if (!config.video.empty()) {
+      const auto root = fs::absolute(config.output).lexically_normal();
+      const auto video = fs::absolute(config.video).lexically_normal();
+      const auto relative = video.lexically_relative(root);
+      if (video.extension() != ".mp4" || fs::exists(video) || video == root ||
+          (relative.has_parent_path() && *relative.begin() != "..")) {
+        invalid("Use a fresh .mp4 directly in the output directory or outside it");
+      }
+    }
+  } else if (!config.script.empty() || !config.video.empty()) {
+    invalid("--script and --video require --headless");
+  } else if (!config.output.empty() && config.gpu.image_height != render::height) {
     invalid("Capture files require the standard 960x540 preset");
   }
   if (editor && config.frames == 0 && config.output.empty() && config.inputs.empty()) {
@@ -169,7 +194,7 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   if (!config.inputs.empty() && (!config.tick || config.watch)) {
     invalid("Replay requires --tick and a fixed scene");
   }
-  if (editor && !config.watch && !config.output.empty() && config.frames == 0) {
+  if (editor && !config.headless && !config.watch && !config.output.empty() && config.frames == 0) {
     config.frames = 1;
   }
   if (config.bench && (!config.output.empty() || config.freeze || config.verify_motion ||
@@ -269,8 +294,9 @@ Cameras load_cameras(const fs::path& path) {
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = brush ? brush : world->snapshot();
-  const auto tool =
-      editor && !save && !snapshot->playing ? editor->footprint() : render::Footprint{};
+  const auto tool = editor && (!save || config.headless) && !snapshot->playing
+                        ? editor->footprint()
+                        : render::Footprint{};
   const auto& active = brush ? brush_preview : preview;
   const render::Frame frame{*snapshot,      cameras[view],       motion_tick,        config.shadows,
                             config.effects, config.terrain,      active.transform(), model,
@@ -282,7 +308,9 @@ void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   }
   auto& shot = shots.emplace_back();
   shot.camera = frame.camera;
-  require(renderer.draw(frame, &shot.image));
+  // A paused editor needs the original scene, even after resizing. Only an
+  // explicit window capture requires an exact, unscaled swapchain comparison.
+  require(renderer.draw(frame, &shot.image, !config.output.empty()));
   shot.frame_ms = metrics.frame_ms;
   shot.gpu_ms = metrics.gpu_ms;
   shot.visible_draws = metrics.visible_draws;
@@ -447,6 +475,9 @@ Json Session::report(const Status& status) const {
       {"validate_sync", metrics.validate_sync},
       {"validation_message_id", metrics.validation_message},
       {"presented_frames", metrics.presented_frames},
+      {"render_target", !editor           ? "scene"
+                        : config.headless ? "offscreen"
+                                          : "swapchain"},
       {"scene_reloads", reload_count},
       {"reload_vram_bytes", std::move(usage)},
       {"rejected_reloads", rejected_reloads},
@@ -495,6 +526,10 @@ struct WindowLifetime {
 
 Json Session::execute(std::span<char*> args) {
   parse(config, args, editor != nullptr);
+  std::optional<Script> script;
+  if (config.headless) {
+    script.emplace(config);
+  }
   {
     std::optional<platform::GpuLock> lock(std::in_place);
     if (!lock->held()) {
@@ -539,12 +574,15 @@ Json Session::execute(std::span<char*> args) {
         throw Failure{
             {5, "IPC_BIND", "Use an unused local socket in an existing directory", {}, {}}};
       }
-      require(editor->open(config.gpu.image_height));
+      require(editor->open(config.gpu.image_height, script ? &script->panel_size() : nullptr));
     }
     render::Renderer renderer;
     require(renderer.start(*lock, config.gpu, metrics, editor ? &editor->target() : nullptr));
     if (editor) {
-      window_loop(renderer, lock);
+      if (script) {
+        script->start();
+      }
+      window_loop(renderer, lock, script ? &*script : nullptr);
     } else if (config.bench) {
       performance = benchmark(renderer, metrics,
                               {*world->snapshot(),
@@ -561,6 +599,14 @@ Json Session::execute(std::span<char*> args) {
     }
     require(renderer.shutdown());
   }
+  if (script) {
+    auto data = report(script->status());
+    script->publish(data);
+    if (!script->status()) {
+      std::cerr << script->status().code << ' ' << script->status().message << '\n';
+    }
+    return data;
+  }
   if (shots.empty()) {
     return report({});
   }
@@ -573,7 +619,7 @@ int run(std::span<char*> args, Editor* editor) noexcept try {
   try {
     const auto data = session.execute(args);
     std::cout << data.dump() << '\n';
-    return 0;
+    return data.at("exit_code").get<int>();
   } catch (Failure& error) {
     result = std::move(error.status);
   } catch (const Json::exception&) {
