@@ -6,7 +6,7 @@
 * **Linux Dev Stack:** Clang, CMake Presets, Ninja, `sccache`, `mold`. No LTO and no Unity builds in local dev presets.
 * **Mandatory warning flags on project targets:**
   `-Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion -Wshadow -Wnon-virtual-dtor`
-* **Deterministic simulation flags (`world_core`, `sim_core`):**
+* **Deterministic flags for [all CPU targets](module-map.md#add-a-cpu-module), including tests, benchmarks and `worldctl`:**
   `-fno-fast-math -ffp-contract=off -fno-associative-math`
 * **Third-party code** lives in isolated CMake targets; never suppress warnings globally.
 

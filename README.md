@@ -1,22 +1,18 @@
 # Wind Engine
 
-An **agent-first 3D game engine** written in **C++20** and **Vulkan 1.3**, built for high PC performance, clean visual fidelity, and fast iteration by both humans and coding agents.
-
-## Why Wind Engine exists
-
-Traditional general-purpose 3D engines optimize for large studio teams working inside heavy visual editors and opaque binary asset formats. Wind Engine flips the priorities:
-
-* **Text as source of truth:** Worlds, materials, terrain operations, prefabs, and tests live in versioned UTF-8 JSON. Binary caches are strictly derived.
-* **Fast, deterministic loops:** Incremental C++20 builds target `< 3 s`. Offscreen Vulkan verification captures target `< 2 s` for three synchronized cameras, depth, and object IDs.
-* **Strict CPU/GPU split:** Simulation, terrain generation, and physics build and run without any graphics SDK so automated tests execute in parallel with zero GPU usage.
-* **Simple human editor:** One fast viewport with five focused tools (Terrain, Lake, Path, Place, Play/Stop) built on the exact same command log and undo stack as the CLI.
-* **Zero human-mocap dependency:** Ships with a rigid-part procedural default robot character (working designation: Unit 07, final name TBD) designed for clean mechanical joints and procedural IK.
+Wind Engine is a C++20 and Vulkan 1.3 engine for editing and testing small
+3D worlds on Linux. Humans and coding agents can [edit a scene](docs/human/overview.md)
+through versioned JSON commands and compare the resulting world revisions.
 
 ## Status
 
-Currently in **Phase 0 (14-Day Vertical Spike)** — proving the core architecture, fidelity pipeline (AgX, physical sky, GTAO, 4K PBR), 100k compute grass with persistent trails, Jolt physics destruction, and the 5-tool editor against hard measurable gates.
+**Phase 0 is in progress.** Terrain, Jolt physics, wind, placement and replay
+run on the CPU without a graphics SDK. The calibration window and three-view
+capture tool share a Vulkan renderer. Phase 0 still needs an interactive
+five-tool editor, compute grass, a default robot and a playable scene that
+brings them together with terrain and physics.
 
-See [docs/human/roadmap.md](docs/human/roadmap.md) for the phase plan and exit criteria.
+See [what works today](docs/human/status.md) and the [phase gates](docs/human/roadmap.md).
 
 ## Run the foundation on Linux
 
@@ -153,12 +149,14 @@ additionally runs the real doctor and damages only a temporary bundle copy.
 Wind Engine maintains two dedicated documentation tracks:
 
 ### For Humans (`docs/human/`)
-* [Overview & Design Philosophy](docs/human/overview.md) — Plain-language explanation of how the engine works
+* [Overview](docs/human/overview.md) — Try a lake edit and inspect the saved world
+* [Status](docs/human/status.md) — Working components, examples and current limits
 * [Roadmap & Phase Gates](docs/human/roadmap.md) — Phase 0 through Phase 3 milestones and what stays out of scope
 * [Default Robot Character](docs/human/default-robot.md) — Visual design, rigid parts, and motion concepts
 
 ### For Coding Agents (`docs/agents/` & `AGENTS.md`)
 * [AGENTS.md](AGENTS.md) — Entry point and hard rules for all coding agents
+* [Module Map](docs/agents/module-map.md) — Public headers, dependencies, CPU registration and checks
 * [Architecture Laws](docs/agents/architecture-laws.md) — The 8 non-negotiable engine laws and module boundaries
 * [C++20 & Vulkan Coding Standard](docs/agents/coding-standard-cpp20.md) — Compiler flags, sanitizers, header hygiene, and dependency lock rules
 * [Command & CLI Protocol](docs/agents/command-protocol.md) — JSON command schema, `worldctl`, `rendercheck`, and exit codes

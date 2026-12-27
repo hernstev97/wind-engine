@@ -13,6 +13,9 @@
 
 ## Module Graph
 
+This is the target architecture. See the [module map](module-map.md) for
+the targets, public headers and dependencies currently in the build.
+
 ```text
 editor_app (SDL3, ImGui) ──┐
 worldctl (CPU only) ───────┴─> commands ─> world_core <── events ── sim_core

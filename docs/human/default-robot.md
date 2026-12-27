@@ -2,7 +2,7 @@
 
 *Final character name TBD.*
 
-Wind Engine ships with its own built-in default character — similar in role to Unreal's mannequin, but designed specifically for **rigid mechanical animation and procedural IK** with zero human motion-capture dependencies.
+The [Phase 0 plan](roadmap.md) calls for a rigid mechanical character with procedural joints. These sheets and pivot coordinates describe the design. The runtime character is still pending.
 
 ## Design Highlights
 
