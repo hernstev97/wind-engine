@@ -53,9 +53,16 @@ float sphere_roughness(std::string_view name) {
 
 world::Status validate_placements(const world::Snapshot& snapshot) noexcept try {
   std::set<std::uint32_t> ids;
+  bool ball = false;
   for (const auto& item : snapshot.placements) {
     if (!ids.emplace(object_id(item)).second) {
       return {2, "ID_CONFLICT", "Duplicate render ID", {}, item.id};
+    }
+    if (item.prefab == "jolt-ball") {
+      if (std::exchange(ball, true)) {
+        return {2, "MULTIPLE_BALLS", "Only one rolling preview per scene", {}, item.id};
+      }
+      continue;
     }
     if (item.prefab != "rotor" && item.prefab != "beacon" && item.prefab != "marker" &&
         item.prefab != "gray-card" && item.prefab != "boulder_01" &&
@@ -229,10 +236,10 @@ struct Builder {
     end_draw(scan.low + half, std::sqrt(dot(half, half)));
   }
 
-  void material_sphere(float roughness, bool metal, bool rolling) {
-    constexpr float radius = .094F;
+  void material_sphere(float roughness, bool metal, bool rolling, bool dynamic = false) {
+    const float radius = dynamic ? 1.0F : .094F;
     const Surface material{metal ? Vec3{.955F, .638F, .538F} : Vec3{.62F, .62F, .62F}, roughness};
-    if (rolling) {
+    if (rolling || dynamic) {
       id |= moving_bit;
     }
     const auto emit = [&](unsigned i, unsigned j) {
@@ -240,12 +247,14 @@ struct Builder {
       const float theta = tau * static_cast<float>(j) / 64;
       const Vec3 n{std::cos(phi) * std::sin(theta), std::sin(phi) * std::sin(theta),
                    std::cos(theta)};
-      scene.vertices.push_back({origin + n * radius,
+      // A contrasting double band makes the rotation of the rigid body legible.
+      const auto stripe = j == 13 || j == 19 ? frame : (j >= 14 && j <= 18 ? enamel : signal);
+      scene.vertices.push_back({dynamic ? n : origin + n * radius,
                                 n,
-                                material,
+                                dynamic ? stripe : material,
                                 id,
                                 {},
-                                rolling ? -1.0F : 0.0F,
+                                dynamic ? -2.0F : (rolling ? -1.0F : 0.0F),
                                 {},
                                 {},
                                 metal ? 1.0F : 0.0F});
@@ -265,6 +274,9 @@ struct Builder {
       }
     }
     end_draw({}, radius + (rolling ? .27F : 0.0F));
+    if (dynamic) {
+      scene.draws.back().pad0 = 1U;
+    }
   }
 
   void gray_card() {
@@ -336,6 +348,8 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, boo
         fail(2, "MISSING_PACK", "boulder_01 requires a verified package");
       }
       builder.rock(*scan);
+    } else if (placement.prefab == "jolt-ball") {
+      builder.material_sphere(.32F, false, false, true);
     } else if (placement.prefab == "gray-card") {
       builder.gray_card();
     } else if (const auto roughness = sphere_roughness(placement.prefab); roughness > 0) {

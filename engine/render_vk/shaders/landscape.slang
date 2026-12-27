@@ -135,10 +135,10 @@ float3 lakeEnvironment(Varying input, Material mat, float3 v, out float reflecte
     // specular lobe already integrates the attenuated beam and PCF shadow.
     float3 environment = enabled(4) ? horizon(reflect(-v, n)) : 0;
     if (terrainEnabled(8)) {
-        float2 uv = input.position.xy / float2(dimensions);
+        float2 uv = input.position.xy / float2(imageSize());
         float2 tilt = float2(dot(n.xy, camera.right.xy), dot(n.xy, camera.forward.xy));
         uv += tilt * float2(.18, .35) * saturate(input.wetnessOrDepth * 6);
-        float2 edge = 1.0 / float2(dimensions);
+        float2 edge = 1.0 / float2(imageSize());
         float4 hit = mirror.SampleLevel(linearSampler, clamp(uv, edge, 1-edge), 0);
         reflected = hit.a;
         environment = environment * (1-hit.a) + hit.rgb;

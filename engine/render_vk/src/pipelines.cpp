@@ -57,7 +57,7 @@ constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled, sampled, sampled,
                            sampled, sampler_type, storage, sampled,      buffer,  buffer,  sampled,
                            sampled, storage,      sampled, sampled,      sampled, storage, storage,
-                           storage, sampled,      sampled, sampled};
+                           storage, sampled,      sampled, sampled,      buffer};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -69,6 +69,9 @@ void ScenePass::create_descriptors() {
     }
     if (i == 8 || i == 10 || i == 12) {
       access |= VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    if (i == 25) {
+      access |= VK_SHADER_STAGE_VERTEX_BIT;
     }
     spec[i] = {i, types[i], 1, access, nullptr};
   }
@@ -129,6 +132,7 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
     }
   }
   buffers[0] = {mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[25] = {mesh.ball.handle ? mesh.ball.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[1] = {mesh.commands.handle, 0, VK_WHOLE_SIZE};
   buffers[11] = buffers[12] = {coefficients.handle, 0, VK_WHOLE_SIZE};
   images[3].sampler = sampler_;

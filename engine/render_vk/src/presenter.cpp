@@ -145,11 +145,12 @@ void Presenter::acquire(bool capture) {
       create();
     }
     if (capture) {
-      if (dimensions_.width != width || dimensions_.height != height) {
-        fail(5, "WINDOW_SIZE", "Use a 960x540 drawable for pixel-exact window verification");
+      const auto bytes = VkDeviceSize{dimensions_.width} * dimensions_.height * 4;
+      if (readback_.handle && bytes != readback_.size_bytes) {
+        fail(5, "WINDOW_SIZE", "Drawable size changed during pixel-exact verification");
       }
       if (!readback_.handle) {
-        readback_.create(pixels * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+        readback_.create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
       }
     }
     const auto result =
@@ -179,7 +180,8 @@ void Presenter::compose(const Image& color, bool capture) {
   VkImageBlit blit{};
   blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   blit.dstSubresource = blit.srcSubresource;
-  blit.srcOffsets[1] = {width, height, 1};
+  blit.srcOffsets[1] = {static_cast<int>(color.dimensions.width),
+                        static_cast<int>(color.dimensions.height), 1};
   blit.dstOffsets[1] = {static_cast<int>(dimensions_.width), static_cast<int>(dimensions_.height),
                         1};
   vkCmdBlitImage(cmd, color.handle, color.layout, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
@@ -192,7 +194,7 @@ void Presenter::compose(const Image& color, bool capture) {
     current = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     VkBufferImageCopy copy{};
     copy.imageSubresource = blit.dstSubresource;
-    copy.imageExtent = {width, height, 1};
+    copy.imageExtent = {dimensions_.width, dimensions_.height, 1};
     vkCmdCopyImageToBuffer(cmd, slot.image, current, readback_.handle, 1, &copy);
     buffer_barrier(cmd, readback_, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -243,8 +245,8 @@ void Presenter::present() {
 void Presenter::read(Readback& capture) const {
   readback_.invalidate();
   auto& rgba = capture.presented_rgba;
-  rgba.resize(pixels);
-  std::memcpy(rgba.data(), readback_.mapped, pixels * 4);
+  rgba.resize(readback_.size_bytes / 4);
+  std::memcpy(rgba.data(), readback_.mapped, readback_.size_bytes);
   if (format_ == VK_FORMAT_B8G8R8A8_UNORM) {
     for (auto& pixel : rgba) {
       pixel = (pixel & 0xff00ff00U) | ((pixel & 0x00ff0000U) >> 16U) | ((pixel & 0xffU) << 16U);

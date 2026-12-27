@@ -12,8 +12,6 @@
 
 namespace wind::render::detail {
 namespace {
-constexpr VkDeviceSize plane_bytes = pixels * sizeof(std::uint32_t);
-constexpr VkDeviceSize staging_bytes = 9 * plane_bytes;
 
 VkRenderingAttachmentInfo attachment(const Image& image) {
   auto config = info<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -77,9 +75,9 @@ void upload_buffer(Buffer& buffer, const std::vector<T>& data, VkBufferUsageFlag
 template <class T>
 void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result) {
   static_assert(sizeof(T) == sizeof(std::uint32_t));
-  result.resize(pixels);
-  std::memcpy(result.data(), static_cast<const std::byte*>(buffer.mapped) + index * plane_bytes,
-              plane_bytes);
+  const auto bytes = buffer.size_bytes / 9;
+  result.resize(bytes / sizeof(T));
+  std::memcpy(result.data(), static_cast<const std::byte*>(buffer.mapped) + index * bytes, bytes);
 }
 } // namespace
 
@@ -115,6 +113,13 @@ ScenePass::~ScenePass() {
 }
 
 void ScenePass::init(const Options& options) {
+  if (options.image_height != height && options.image_height != 720 &&
+      options.image_height != 1080) {
+    fail(2, "IMAGE_SIZE", "Expected 540, 720 or 1080 rows");
+  }
+  extent = {options.image_height * 16U / 9U, options.image_height};
+  mirror_extent = {extent.width / 2U, extent.height / 2U};
+  plane_bytes = VkDeviceSize{extent.width} * extent.height * sizeof(std::uint32_t);
   asset_root_ = options.asset_root;
   constexpr VkImageUsageFlags sampled_storage =
       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -153,7 +158,7 @@ void ScenePass::init(const Options& options) {
 
 void ScenePass::prepare(const Frame& frame, bool capture) {
   if (capture && !staging.handle) {
-    staging.create(staging_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+    staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   if (mesh_ && mesh_->hash == frame.snapshot.world_hash && mesh_->water == frame.terrain.water &&
       mesh_->reflections == frame.terrain.reflections) {
@@ -179,7 +184,20 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     next->mirror_level = scene.mirror_level;
   }
   next->caster_vertices = scene.caster_vertices;
-  upload_buffer(next->vertices, scene.vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+  const auto ball = std::ranges::find(scene.draws, 1U, &Draw::pad0);
+  if (ball != scene.draws.end()) {
+    next->ball_draw = static_cast<std::uint32_t>(ball - scene.draws.begin());
+    next->ball.create(sizeof(SphereTransform), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                      Buffer::Memory::upload);
+  }
+  // Geometry is immutable across simulation ticks. Fetching the entire
+  // expanded terrain over PCIe for depth, reflection and color each frame
+  // costs far more than one device-local copy when the revision changes.
+  next->transfer = std::make_unique<Buffer>(gpu);
+  upload_buffer(*next->transfer, scene.vertices, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+  next->vertices.create(next->transfer->size_bytes,
+                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        Buffer::Memory::local);
   upload_buffer(next->bounds, scene.draws, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
   next->commands.create(scene.draws.size() * sizeof(VkDrawIndirectCommand),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
@@ -287,20 +305,35 @@ void ScenePass::post_process() {
     colors[index].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
-  dispatch(ao_, (width + 7) / 8, (height + 7) / 8);
+  dispatch(ao_, (extent.width + 7) / 8, (extent.height + 7) / 8);
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 5);
   visibility.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
   lighting.transition(VK_IMAGE_LAYOUT_GENERAL);
   radiance.transition(VK_IMAGE_LAYOUT_GENERAL);
-  dispatch(composite_, (width + 7) / 8, (height + 7) / 8);
+  dispatch(composite_, (extent.width + 7) / 8, (extent.height + 7) / 8);
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {
   auto view = view_constants(frame, mesh_->draw_count, mesh_->relief);
+  view.image_height = extent.height;
+  if (mesh_->ball.handle) {
+    if (!(frame.ball.radius > 0)) {
+      fail(3, "MISSING_POSE", "A rolling ball requires a sampled rigid transform");
+    }
+    mesh_->ball.upload(std::as_bytes(std::span(&frame.ball, 1)));
+  }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
-  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, 2);
+  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, 7);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, gpu.times, 0);
   vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
+  if (mesh_->transfer) {
+    const VkBufferCopy copy{0, 0, mesh_->vertices.size_bytes};
+    vkCmdCopyBuffer(gpu.cmd, mesh_->transfer->handle, mesh_->vertices.handle, 1, &copy);
+    buffer_barrier(gpu.cmd, mesh_->vertices, VK_PIPELINE_STAGE_2_COPY_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
+                   VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+  }
   upload_materials();
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
                           nullptr);
@@ -311,6 +344,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
                  VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
 
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 1);
   constexpr VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(gpu.cmd, 0, 1, &mesh_->vertices.handle, &offset);
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0,
@@ -320,12 +354,14 @@ void ScenePass::record(const Frame& frame, bool capture) {
     render_depth();
   }
   shadow.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 2);
   if (mesh_->mirror_level) {
     view.mirror_level = *mesh_->mirror_level;
     view.terrain_flags |= 8U;
     render_reflection(view);
     vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
   }
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 3);
   for (auto& color : colors) {
     color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   }
@@ -337,8 +373,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
   render_scene();
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
   post_process();
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 1);
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 6);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
     final_color.copy_to(staging, 0);
@@ -355,17 +392,20 @@ void ScenePass::record(const Frame& frame, bool capture) {
 }
 
 void ScenePass::finish(Readback* output) {
+  mesh_->transfer.reset();
   if (materials_) {
     materials_->transfer.reset();
   }
   mesh_->commands.invalidate();
   gpu.metrics.visible_draws = 0;
+  gpu.metrics.ball_visible = false;
   const auto* bytes = static_cast<const std::byte*>(mesh_->commands.mapped);
   for (std::uint32_t i = 0; i < mesh_->draw_count; ++i) {
     VkDrawIndirectCommand command{};
     std::memcpy(&command, bytes + i * sizeof(command), sizeof(command));
     if (command.instanceCount != 0 && command.vertexCount != 0) {
       ++gpu.metrics.visible_draws;
+      gpu.metrics.ball_visible |= mesh_->ball.handle && mesh_->ball_draw == i;
     }
   }
   if (!output) {
@@ -378,8 +418,8 @@ void ScenePass::finish(Readback* output) {
   // room for sample-matched diagnostics without a seventh MSAA attachment.
   output->terrain.clear();
   if (capture_landscape_) {
-    output->terrain.resize(pixels);
-    for (std::size_t i = 0; i < pixels; ++i) {
+    output->terrain.resize(output->ids.size());
+    for (std::size_t i = 0; i < output->ids.size(); ++i) {
       auto& id = output->ids[i];
       if ((id & 0x40000000U) == 0) {
         const auto mask = static_cast<std::uint8_t>(id >> 8U);
@@ -398,7 +438,7 @@ void ScenePass::finish(Readback* output) {
   read_plane(staging, 4, output->lighting);
   read_plane(staging, 5, output->depth_m);
   read_plane(staging, 6, output->geometry);
-  output->linear_rgba.resize(pixels * 4);
+  output->linear_rgba.resize(output->ids.size() * 4);
   std::memcpy(output->linear_rgba.data(),
               static_cast<const std::byte*>(staging.mapped) + 7 * plane_bytes, 2 * plane_bytes);
   // Invert the camera projection on the *actual* D32 samples. Zero is reserved for sky.

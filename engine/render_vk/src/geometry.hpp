@@ -80,7 +80,7 @@ struct View {
   float travel;
   std::uint32_t terrain_flags{};
   float mirror_level{};
-  float pad{};
+  std::uint32_t image_height{height};
 };
 static_assert(sizeof(View) == 112);
 

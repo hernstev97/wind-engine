@@ -98,6 +98,7 @@ Image::~Image() {
 
 void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
                    VkSampleCountFlagBits samples, std::uint32_t mip_levels) {
+  dimensions = extent;
   const VkImageCreateInfo config{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                  .pNext = nullptr,
                                  .flags = 0,
@@ -139,7 +140,7 @@ void Image::copy_to(const Buffer& output, VkDeviceSize offset) const {
   VkBufferImageCopy copy{};
   copy.bufferOffset = offset;
   copy.imageSubresource = {aspect, 0, 0, 1};
-  copy.imageExtent = {width, height, 1};
+  copy.imageExtent = {dimensions.width, dimensions.height, 1};
   vkCmdCopyImageToBuffer(gpu.cmd, handle, layout, output.handle, 1, &copy);
 }
 

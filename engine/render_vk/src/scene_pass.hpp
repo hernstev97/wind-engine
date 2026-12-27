@@ -9,8 +9,6 @@
 
 namespace wind::render::detail {
 
-inline constexpr VkExtent2D extent{width, height};
-inline constexpr VkExtent2D mirror_extent{width / 2, height / 2};
 inline constexpr VkExtent2D shadow_extent{2048, 2048};
 inline constexpr VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
@@ -44,13 +42,17 @@ struct ScenePass final {
   Buffer staging;
 
 private:
+  VkExtent2D extent{}, mirror_extent{};
+  VkDeviceSize plane_bytes{};
   VkSampleCountFlagBits samples_{VK_SAMPLE_COUNT_1_BIT};
   std::array<Image, formats.size()> msaa_colors_;
   Image msaa_depth_;
   struct Mesh {
-    explicit Mesh(Device& device) : vertices(device), bounds(device), commands(device) {}
-    Buffer vertices, bounds, commands;
-    std::uint32_t draw_count{}, caster_vertices{};
+    explicit Mesh(Device& device)
+        : vertices(device), bounds(device), commands(device), ball(device) {}
+    Buffer vertices, bounds, commands, ball;
+    std::unique_ptr<Buffer> transfer;
+    std::uint32_t draw_count{}, caster_vertices{}, ball_draw{};
     bool water{}, reflections{}, relief{};
     std::optional<float> mirror_level;
     std::string hash;

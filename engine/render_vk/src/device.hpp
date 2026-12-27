@@ -84,6 +84,7 @@ struct Image final {
   void copy_to(const Buffer& output, VkDeviceSize offset) const;
 
   Device& gpu;
+  VkExtent2D dimensions{};
   VkImage handle{};
   VmaAllocation allocation{};
   VkImageView view{};

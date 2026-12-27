@@ -270,7 +270,7 @@ void Device::init(const Options& options, WindowTarget* window) {
   const auto fence_info = info<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
   check(vkCreateFence(handle, &fence_info, nullptr, &fence), "Create fence");
   auto queries = info<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
-  queries.queryCount = 2;
+  queries.queryCount = 7;
   queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
   check(vkCreateQueryPool(handle, &queries, nullptr, &times), "Create timestamp queries");
   validate();
@@ -337,13 +337,16 @@ void Device::submit(VkSemaphore acquired, VkSemaphore finished) const {
 void Device::wait() const {
   check(vkWaitForFences(handle, 1, &fence, VK_TRUE, std::numeric_limits<std::uint64_t>::max()),
         "Wait for frame");
-  std::array<std::uint64_t, 2> stamps{};
-  check(vkGetQueryPoolResults(handle, times, 0, 2, sizeof(stamps), stamps.data(),
+  std::array<std::uint64_t, 7> stamps{};
+  check(vkGetQueryPoolResults(handle, times, 0, stamps.size(), sizeof(stamps), stamps.data(),
                               sizeof(std::uint64_t),
                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
         "Read timestamps");
   const auto mask = std::numeric_limits<std::uint64_t>::max() >> (64U - timestamp_bits);
-  metrics.gpu_ms = static_cast<double>((stamps[1] - stamps[0]) & mask) *
-                   static_cast<double>(properties.limits.timestampPeriod) * 1.0e-6;
+  const double period_ms = static_cast<double>(properties.limits.timestampPeriod) * 1.0e-6;
+  metrics.gpu_ms = static_cast<double>((stamps.back() - stamps.front()) & mask) * period_ms;
+  for (std::size_t i = 0; i < metrics.pass_ms.size(); ++i) {
+    metrics.pass_ms[i] = static_cast<double>((stamps[i + 1] - stamps[i]) & mask) * period_ms;
+  }
 }
 } // namespace wind::render::detail
