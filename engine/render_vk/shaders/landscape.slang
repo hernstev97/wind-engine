@@ -54,8 +54,13 @@ float3 strata(float2 uv, float pixelWidth, float rock, out float2 gradient) {
     float3 broad = field(0.85 * q);
     float3 medium = field(3.43 * uv + 1.7 * broad.x);
     float3 grain = field(9.71 * q + 1.3 * medium.x);
-    float3 fines = lerp(field(33.7 * uv), float3(0.5, 0, 0), smoothstep(0.012, 0.047, pixelWidth));
-    float3 grit = lerp(field(97 * q), float3(0.5, 0, 0), smoothstep(0.003, 0.017, pixelWidth));
+    // Outside their filter footprints these octaves are exactly their mean.
+    // Avoid three projections of hashes and derivatives that cannot contribute.
+    float3 fines = float3(0.5, 0, 0), grit = fines;
+    if (pixelWidth < 0.047)
+        fines = lerp(field(33.7 * uv), fines, smoothstep(0.012, 0.047, pixelWidth));
+    if (pixelWidth < 0.017)
+        grit = lerp(field(97 * q), grit, smoothstep(0.003, 0.017, pixelWidth));
     float detail = 0.34 * medium.x + 0.28 * grain.x + 0.21 * fines.x + 0.17 * grit.x;
     float joint = 0;
     if (rock > 0) {
@@ -80,7 +85,7 @@ float3 landscape(float3 p, inout float3 n, float3 soil, float wet, inout float r
     float2 g;
     float3 texel = strata(p.xy, pixelWidth, rock, g);
     float3 gradient = float3(g, 0);
-    if (terrainEnabled(2)) {
+    if (terrainEnabled(2) && (weights.x > 0 || weights.y > 0)) {
         float2 a, b;
         float3 yz = strata(p.yz, pixelWidth, rock, a);
         float3 zx = strata(p.zx, pixelWidth, rock, b);
