@@ -243,11 +243,12 @@ def compare_reference(folder, reference):
     """Measure full-frame AgX residual and stratify Cycles error by object."""
     import PyOpenColorIO as ocio
     cycles = json.loads((reference / "cycles.json").read_text())
+    views = json.loads(VIEWS.read_text())["views"]
     check(cycles["engine"] == "CYCLES" and cycles["device"] == "CPU" and cycles["samples"] >= 128
           and cycles["view_transform"] == "AgX" and cycles["look"] == "None"
-          and cycles["camera"] == json.loads(VIEWS.read_text())["views"][0]
+          and cycles["camera"] == views[0] and cycles.get("rear_camera") == views[2]
           and cycles["sun_elevation_deg"] == 25 and cycles["gpu_device_nodes"] == [],
-          "Wrong reference")
+          "Expected front and rear CPU Cycles views from render_reference.py")
     hashes = json.loads((reference / "inputs.json").read_text())
     check(all(sha(Path(path)) == pin for path, pin in hashes.items()), "Stale reference input")
     version = ".".join(cycles["blender"].split(".")[:2])

@@ -78,7 +78,10 @@ float length2(world::Vec3 v) {
 
 void inspect(Scan& scan) {
   scan.low = scan.high = scan.corners.front().position;
-  for (const auto& c : scan.corners) {
+  for (std::size_t i = 0; i < scan.corners.size(); ++i) {
+    const auto& c = scan.corners[i];
+    expect(c.tangent[3] == scan.corners[i - i % 3].tangent[3], "INVALID_BASIS",
+           "mixed tangent handedness within a triangle");
     const auto p = c.position;
     const auto n = c.normal;
     const world::Vec3 t{c.tangent[0], c.tangent[1], c.tangent[2]};

@@ -13,6 +13,9 @@ float3 lightPoint(float3 p) {
 float sunVisibility(float3 p, float3 geometric) {
     if (camera.shadows == 0) return 1;
     float3 l = camera.towardLight;
+    // A receiver cannot see the sun below its own geometric horizon.
+    // PCF depth bias alone can leak light through a zero-thickness sheet.
+    if (dot(geometric, l) <= 0) return 0;
     float texel = 2 * camera.shadowRadius / 2048;
     float cosine = saturate(dot(geometric, l));
     float sine = sqrt(saturate(1 - cosine * cosine));

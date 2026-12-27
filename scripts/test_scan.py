@@ -74,6 +74,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # A few extreme normal seams need not share the face's geometric orientation.
     a, b = mesh[1::3] - mesh[::3], mesh[2::3] - mesh[::3]
     det = a[:, 7]*b[:, 6] - a[:, 6]*b[:, 7]
+    require(np.array_equal(mesh[:, 11], np.repeat(np.sign(det), 3)),
+            "mixed or incorrect tangent handedness in the V-up baking frame")
     orientation = np.sum(np.repeat(np.cross(a[:, :3], b[:, :3]), 3, axis=0)*n, axis=1)
     sign = np.sign(orientation * np.repeat(det, 3))
     du = np.repeat((b[:, :3]*a[:, 7:8] - a[:, :3]*b[:, 7:8])*np.sign(det[:, None]), 3, axis=0)

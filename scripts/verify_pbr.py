@@ -18,6 +18,7 @@ from PIL import Image
 
 from bench_capture import cold_starts, p95
 from pbr_checks import SCENE, VIEWS, compare_reference, controls, motion, verify_views
+from pbr_readback import dimmed_scene, gray_card, matches_scene
 from verify_gpu import (AREA, ROOT, Proof, centroid, check, decode, live_metrics, read_plane,
                         response, save, sha)
 from wind_doctor import gpu_lock
@@ -110,14 +111,14 @@ class PBRProof(Proof):
         old_footprint = prior_ids == identity
         prior_files = verify_views(before, reference)
         with self.watch(source, "editor") as window:
-            old = window.wait(lambda img: np.array_equal(img[AREA], original[AREA])
+            old = window.wait(lambda img: matches_scene(img, original)
                               and np.max(img[500:520, 20:220]) > 180)
             busy, busy_ms = self.invoke("rendercheck", "--out", self.out / "busy",
                                         expected=5, code="GPU_BUSY", timeout=2)
             check(busy_ms < 2000 and not busy["device"] and not (self.out / "busy").exists(),
                   "Second process did not fail fast")
             replace(source, b'{"schema":999}')
-            rejected = window.wait(lambda img: np.array_equal(img[AREA], old[AREA]) and
+            rejected = window.wait(lambda img: matches_scene(img, old) and
                                    np.count_nonzero(img[BADGE] != old[BADGE]) > 200)
             # One monotonic interval starts before mutation, serialization and atomic publication.
             start = time.perf_counter_ns()
@@ -133,7 +134,7 @@ class PBRProof(Proof):
         after = self.out / "after"
         report, _ = self.capture(source, after, "--validate", "--tick", "0", "--verify-motion")
         rgb = decode(after / HERO)
-        check(moved(rgb) and np.array_equal(new[AREA], rgb[AREA]), "Stale decoded rock image")
+        check(moved(rgb) and matches_scene(new, rgb), "Stale decoded rock image")
         to_png = milliseconds(start)
         live_metrics(report, validated=True)
         motion(report)
@@ -243,17 +244,17 @@ class PBRProof(Proof):
         before = decode(self.out / "before" / HERO)
         off = decode(self.out / "gtao-off" / HERO)
         with self.watch(SCENE, "recovery", "--asset-root", cache, "--watch-shader", candidate) as window:
-            first = window.wait(lambda img: np.array_equal(before[AREA], img[AREA]) and
+            first = window.wait(lambda img: matches_scene(img, before) and
                                 np.max(img[500:520, 20:220]) > 180, timeout=10)
             Image.fromarray(first).save(self.out / "recovery-start.png")
 
             def recovered(img):
                 # ImGui hover state can vary in the toolbar. Compare the full scene
                 # outside both overlays and the revision/error badge separately.
-                return np.array_equal(first[AREA], img[AREA]) and np.array_equal(first[BADGE], img[BADGE])
+                return matches_scene(img, first) and np.array_equal(first[BADGE], img[BADGE])
 
             window.shortcut("g")
-            disabled = window.wait(lambda img: np.array_equal(off[AREA], img[AREA]))
+            disabled = window.wait(lambda img: matches_scene(img, off))
             Image.fromarray(disabled).save(self.out / "window-gtao-off.png")
             window.shortcut("g")
             window.wait(recovered)
@@ -263,7 +264,7 @@ class PBRProof(Proof):
                     path.unlink()
                 else:
                     replace(path, broken)
-                held = window.wait(lambda img: np.array_equal(img[AREA], first[AREA])
+                held = window.wait(lambda img: matches_scene(img, first)
                                    and np.count_nonzero(img[BADGE] != first[BADGE]) > 200)
                 Image.fromarray(held).save(self.out / f"held-{label}.png")
                 replace(path, good)
@@ -274,7 +275,8 @@ class PBRProof(Proof):
             reject("syntax", candidate, shader + b"\nfloat broken = ;\n", shader)
             reject("layout", candidate, shader.replace(b"binding(19,0)", b"binding(31,0)"), shader)
             replace(candidate, shader.replace(b"agx(hdr)", b"agx(hdr * .5)"))
-            edited = window.wait(lambda img: np.count_nonzero(img[AREA] != first[AREA]) > 250000)
+            edited = window.wait(lambda img: np.count_nonzero(img[AREA] != first[AREA]) > 250000
+                                 and dimmed_scene(img, first))
             check(edited[AREA].mean() < first[AREA].mean() - 8, "Compatible shader did not run")
             Image.fromarray(edited).save(self.out / "shader-edited.png")
             replace(candidate, shader)
@@ -300,7 +302,7 @@ class PBRProof(Proof):
         # The strip above the plane is free of shadows, spheres and editor UI.
         # Compare the skyline against the fixed sky on either side of the original scan.
         with self.watch(source, "reloads", validate=False) as window:
-            previous = window.wait(lambda img: np.array_equal(img[AREA], original[AREA]))
+            previous = window.wait(lambda img: matches_scene(img, original))
             for i in range(30):
                 left = i % 2 == 0
                 x = (-810 - 6*i) if left else (750 + 6*i)
@@ -369,12 +371,13 @@ class PBRProof(Proof):
         save(self.out / "calibration.json", comparison)
         toggles = controls(self, reference)
         save(self.out / "controls.json", toggles)
+        save(self.out / "card.json", gray_card(self.out, reference_dir))
         self.recovery()
         wait_for_lock()
         self.playback()
         draws = self.culling()
         save(self.out / "checks.json", {"binaries": self.binaries, "commands": self.events,
-                                        "corner_visible_draws": draws, "reference": "pbr"})
+                                        "corner_visible_draws": draws, "reference": "pbr", "pbr_revision": 2})
         if benchmark:
             self.reloads()
             cold_starts(self, SCENE, VIEWS, verify_views, motion)

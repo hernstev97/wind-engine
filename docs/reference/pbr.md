@@ -8,13 +8,14 @@ The second camera inspects the contact and the third looks back into the sun.
 The flat 64 m square has a 2.17 m ground texture repeat. The sun is 25 degrees
 above the horizon in the horizontal direction (-0.8, -0.6).
 
-Compare the hero to a CPU Cycles path trace of the same inputs in AgX. Inspect
+Compare the first and third views to CPU Cycles path traces of the same inputs in AgX. Inspect
 light-to-shadow detail, specular width, horizon falloff, the contact underneath
 the scan, and the absence of dark sky fringes. Move only the rock at fixed time,
 match client and capture pixels, and reject a broken asset and a broken shader.
 The 30-process P95 limit is 2 s including three 960 by 540 views and all debug
-planes. Keep all measurements, the reference render and local review material
-under ignored runs.
+planes. Keep measurements, raw PNG and EXR outputs, bundles and private
+comparison images under ignored `runs/`. The only public images from this
+scene are the three lossless [CC0-based WebPs](../../reports/wind-2/README.md).
 
 ## Asset and camera contract
 
@@ -33,7 +34,9 @@ from Y up to (x, −z, y), preserving meters and winding. MikkTSpace runs per
 corner with V up for the OpenGL normal bake. The texture sample keeps the
 original glTF coordinates. At one cusp the averaged tangent vanishes. The
 importer recovers that corner from its triangle's signed UV derivative and
-reports the count. The build corrects two undefined zero rotations in a
+reports the count. All three corners must use the same
+[tangent handedness](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes-overview).
+The build corrects two undefined zero rotations in a
 marked generated copy of MikkTSpace. The pinned source remains unchanged.
 
 The independent scan test reopens the cooked mesh and compares all 198,366
@@ -68,6 +71,9 @@ view, eye (0.62, −3.43, 0.82) m and target (−0.05, −0.06, 0.32) m.
   Broad dielectric lobes use the cosine-convolved environment.
 * Sun visibility uses a 2048² D32 map, geometric normal offset, bounded
   slope bias and 16 bilinear disk comparisons adjusted to the receiver plane.
+  For back faces, flip both the geometric and mapped normals before shading.
+  A receiver facing away from the sun has zero direct visibility even when
+  the depth bias would otherwise let light through a thin sheet.
   The [GTAO](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf)
   pass reconstructs metric positions and integrates both horizons of five
   slices, eight distances per side up to 0.48 m. A 3 × 3 bilateral pass
@@ -87,6 +93,7 @@ The reference runner constructs the scene independently in Blender from the
 original glTF, maps, placements and camera. A double-precision CPU integration
 supplies sky and sun energy. Cycles uses a fixed seed, eight bounces, no
 denoiser, AgX Base and a private device namespace. The reference keeps an EXR
-and a display PNG, plus hashes of inputs and outputs. The path trace includes
+and a display PNG for each camera, plus hashes of inputs and outputs.
+Only the camera changes for the reverse view. The path trace includes
 mutual reflections and indirect bounces that the real-time approximation
 omits. Compare these separately from the isolated tone-mapping test.

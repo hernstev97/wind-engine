@@ -10,6 +10,7 @@ import time
 import numpy as np
 from PIL import Image
 
+from pbr_readback import dimmed_scene, gray_card, matches_scene
 from setup_deps import ROOT, require, sha256
 
 PRESETS = ("cpu-only", "debug-asan", "debug-tsan", "release")
@@ -88,7 +89,8 @@ def collect(root, reference, look):
     else:
         require(reference.resolve().is_relative_to(ROOT / "runs"), "expected a local reference under runs")
         (root / "reference").mkdir()
-        for name in ("run.json", "cycles.json", "cycles.png", "linear.exr", "inputs.json", "cycles.log"):
+        for name in ("run.json", "cycles.json", "cycles.png", "linear.exr", "cycles-rear.png",
+                     "linear-rear.exr", "inputs.json", "cycles.log"):
             require(not (reference / name).is_symlink(), "unsafe reference")
             shutil.copyfile(reference / name, root / "reference" / name)
     if look:
@@ -134,7 +136,8 @@ def verify(root, files, metrics):
     require("wind_doctor PASS OK" in (qa / "doctor.log").read_text() and
             "SYNC-HAZARD-WRITE-AFTER-WRITE" in (qa / "doctor.log").read_text(), "missing doctor proof")
     require("0 failed" in (qa / "tidy.log").read_text(), "missing clang-tidy result")
-    require(read(proof / "checks.json")["binaries"]["wind_import"] == files["bin/wind_import"],
+    checks = read(proof / "checks.json")
+    require(checks["binaries"]["wind_import"] == files["bin/wind_import"],
             "stale importer")
     package, imported = read(qa / "package.json"), read(proof / "import.json")
     recovery = read(proof / "recovery.json")
@@ -167,6 +170,23 @@ def verify(root, files, metrics):
             cycles["view_transform"] == "AgX" and not cycles["gpu_device_nodes"], "wrong Cycles target")
     require(read(proof / "calibration.json")["cycles_sha256"] == files["reference/cycles.png"],
             "unmatched calibration target")
+    # Older, single-camera snapshots must remain readable for --compare.
+    revision = checks.get("pbr_revision", 1)
+    require(revision in (1, 2), "unknown PBR proof revision")
+    if revision == 2:
+        require("rear_camera" in cycles and "proof/card.json" in files and
+                all(name in trace["outputs_sha256"] for name in ("cycles-rear.png", "linear-rear.exr")),
+                "missing two-sided calibration")
+        require(read(proof / "card.json") == gray_card(proof, root / "reference"),
+                "inconsistent two-sided calibration")
+        for frame, capture in (("window-before", "before"), ("window-rejected", "before"),
+                               ("window-after", "after"), ("window-gtao-off", "gtao-off"),
+                               ("recovery-start", "before")):
+            with Image.open(proof / (frame + ".png")) as actual, \
+                    Image.open(proof / capture / "view-0/rgb.png") as expected:
+                require(matches_scene(np.asarray(actual), np.asarray(expected)), "partial client update: " + frame)
+    else:
+        require("rear_camera" not in cycles and "proof/card.json" not in files, "inconsistent PBR revision")
     require(files["proof/before/view-0/rgb.png"] == files["proof/recovery/view-0/window.png"],
             "active pipeline did not recover")
     # Compare the sky above the UI as well as the scene below it. A mapped
@@ -181,13 +201,17 @@ def verify(root, files, metrics):
     require(valid["shader_rejections"] == 2 and valid["shader_reloads"] == 5 and
             valid["asset_rejections"] == 2, "missing live failure")
     with Image.open(proof / "recovery-start.png") as original:
-        region = np.asarray(original)[70:460]
+        start = np.asarray(original)
         for name in ("held-syntax", "held-layout", "held-gltf", "held-license", "shader-restored",
                      "shader-edited"):
             with Image.open(proof / (name+".png")) as candidate:
-                changed = np.count_nonzero(region != np.asarray(candidate)[70:460])
+                frame = np.asarray(candidate)
+                changed = np.count_nonzero(start[70:460] != frame[70:460])
                 require(changed > 250000 if name == "shader-edited" else changed == 0,
                         "failed live recovery: " + name)
+                if revision == 2:
+                    check = dimmed_scene if name == "shader-edited" else matches_scene
+                    require(check(frame, start), "partial client update: " + name)
     for name in ("before", "after", "editor", "recovery", *TOGGLES):
         report = read(proof / name / "report.json")
         require(report["validate_sync"] and report["validation_errors"] == report["sync_errors"] ==

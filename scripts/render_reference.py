@@ -44,6 +44,7 @@ require(hashes == {str(path): sha256(path) for path in inputs}, "inputs changed 
 (out / "run.json").write_text(json.dumps({
     "command": list(map(str, cmd)), "exit": proc.returncode, "wall_ms": elapsed,
     "outputs_sha256": {name: sha256(out / name) for name in
-                       ("cycles.json", "cycles.png", "linear.exr", "inputs.json", "cycles.log")}
+                       ("cycles.json", "cycles.png", "linear.exr", "cycles-rear.png",
+                        "linear-rear.exr", "inputs.json", "cycles.log")}
 }, indent=2) + "\n")
 print(out / "cycles.png")
