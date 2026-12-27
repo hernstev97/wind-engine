@@ -303,7 +303,7 @@ Status Session::request(std::string_view packet) try {
       data.contains("command") == data.contains("command_json")) {
     return invalid_request();
   }
-  if (data.at("if_revision") != design()->revision || brush ||
+  if (data.at("if_revision") != design()->revision || brush || closing ||
       (guarded ? data.at("if_generation") != generation : generation != 0)) {
     ++ipc_conflicts;
     return conflict();
@@ -362,6 +362,6 @@ void Session::sync_ui() {
                      preview.pose.body.tick, world->snapshot()->playing, config.shadows,
                      config.effects.gtao, paused, draft != nullptr, !config.ipc.empty(), dirty,
                      preview.has_ball(),
-                     !preview.has_ball() && (config.frames || !config.output.empty())});
+                     !preview.has_ball() && (config.frames || !config.output.empty()), closing});
 }
 } // namespace wind::capture

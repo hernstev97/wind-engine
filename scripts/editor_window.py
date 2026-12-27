@@ -224,6 +224,15 @@ class Editor:
 
     def __exit__(self, kind, value, tb):
         try:
+            if self.process.poll() is None and self.ipc.exists() and self.window.window:
+                status = self.state()
+                if status["dirty"]:
+                    if not status["close_pending"]:
+                        self.window.shortcut("Escape")
+                        self.wait(lambda d: d["close_pending"])
+                    # The normal close prompt owns input, including in software mode.
+                    self.window.click(480, 294, delay=.056)
+                    self.process.wait(timeout=8)
             self.window.close()
             try:
                 out, _ = self.process.communicate(timeout=10)
@@ -240,4 +249,7 @@ class Editor:
             safe_gpu(report, self.validate)
             check(not self.ipc.exists(), "Leaked Unix socket")
         finally:
+            if self.process.poll() is None:
+                self.process.terminate()
+                self.process.wait(timeout=5)
             self.stderr.close()

@@ -31,7 +31,27 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
     const auto was_paused = paused;
     reloads.poll(*this, renderer);
     const auto event = editor->poll();
-    if (event.action == Action::toggle_gpu && !paused) {
+    bool quit = false;
+    if (event.action == Action::close) {
+      // Scripted captures terminate on their requested frame. A person
+      // closing a live window gets a choice before any edits are lost.
+      closing = dirty && !config.frames && config.output.empty();
+      quit = !closing;
+      brush.reset();
+    } else if (closing) {
+      if (event.action == Action::cancel_close) {
+        closing = false;
+      } else if (event.action == Action::discard_close) {
+        quit = true;
+      } else if (event.action == Action::save_close) {
+        auto status = draft ? input({Action::play_stop}) : Status{};
+        if (status) {
+          status = save();
+        }
+        feedback(status);
+        quit = static_cast<bool>(status);
+      }
+    } else if (event.action == Action::toggle_gpu && !paused) {
       brush.reset();
       sync_ui();
       capture(renderer, selected, true);
@@ -63,11 +83,13 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
         visible.reset();
         feedback({});
       }
-    } else if (event.action != Action::none && event.action != Action::close) {
+    } else if (event.action != Action::none) {
       notice.clear();
       feedback(input(event));
     }
-    poll_channel();
+    if (!quit) {
+      poll_channel();
+    }
     const auto snapshot = world->snapshot();
     const auto now = Clock::now();
     if (snapshot != before || was_paused != paused) {
@@ -83,7 +105,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
     }
     previous = now;
     sync_ui();
-    const bool last = event.action == Action::close || frame == config.frames;
+    const bool last = quit || frame == config.frames;
     if (paused) {
       require(editor->paused_frame(frozen.image.rgba));
       if (last && !config.output.empty()) {

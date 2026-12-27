@@ -63,7 +63,7 @@ struct Session {
   std::uint64_t draft_tick{}, transitions{}, ipc_changes{}, ipc_conflicts{}, pause_count{},
       resume_count{}, busy_resumes{};
   std::size_t draft_view{};
-  bool paused{}, dirty{};
+  bool paused{}, dirty{}, closing{};
   std::string file_state, last_command, diagnostic, notice;
   std::string next_id, repro_path;
   std::uint64_t sequence{};

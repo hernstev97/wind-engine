@@ -109,6 +109,8 @@ Input Controls::poll() {
   while (SDL_PollEvent(&event)) {
     ImGui_ImplSDL3_ProcessEvent(&event);
     if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+      base_.reset();
+      trail_.clear();
       return {Action::close};
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && base_) {
@@ -119,6 +121,15 @@ Input Controls::poll() {
       continue;
     }
     const auto mod = event.key.mod;
+    if (state_.closing) {
+      if (event.key.key == SDLK_ESCAPE) {
+        return {Action::cancel_close};
+      }
+      if ((mod & SDL_KMOD_CTRL) && event.key.key == SDLK_S) {
+        return {Action::save_close};
+      }
+      continue;
+    }
     if (base_) {
       if (event.key.key == SDLK_ESCAPE) {
         cancel();
@@ -386,6 +397,34 @@ void Controls::status() {
 }
 
 void Controls::draw() {
+  if (state_.closing) {
+    footprint_ = {};
+    ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, ImGui::GetIO().DisplaySize,
+                                                  IM_COL32(0, 10, 14, 116));
+    ImGui::SetNextWindowPos({480 * scale_, 270 * scale_}, ImGuiCond_Always, {.5F, .5F});
+    ImGui::SetNextWindowSize({410 * scale_, 120 * scale_});
+    ImGui::Begin("Schließen", nullptr, flags);
+    ImGui::TextColored(mint, "Änderungen vor dem Schließen speichern?");
+    if (state_.error.empty()) {
+      ImGui::TextColored(muted, "Der Entwurf enthält ungespeicherte Änderungen.");
+    } else {
+      ImGui::TextColored(amber, "%.*s", static_cast<int>(state_.error.size()), state_.error.data());
+    }
+    ImGui::SetCursorPosY(74 * scale_);
+    if (button("Speichern", 126, true)) {
+      send(Action::save_close);
+    }
+    ImGui::SameLine();
+    if (button("Verwerfen", 126)) {
+      send(Action::discard_close);
+    }
+    ImGui::SameLine();
+    if (button("Abbrechen", 126)) {
+      send(Action::cancel_close);
+    }
+    ImGui::End();
+    return;
+  }
   toolbar();
   tools();
   status();
