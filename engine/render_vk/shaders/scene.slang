@@ -116,7 +116,7 @@ struct Output {
 };
 
 [shader("fragment")]
-Output pixelMain(Varying input) {
+Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
     float3 n = normalize(input.normal);
     float3 v = normalize(camera.eye - input.world);
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
@@ -125,6 +125,12 @@ Output pixelMain(Varying input) {
         else mat.base = terrain(input.world, n, mat.base);
     } else if (abs(input.tangent.w) > .5) {
         mat = scanMaterial(input.uv, n, input.tangent);
+    }
+    // Both sides are rasterized. Orient the entire mapped normal as well as
+    // the geometric one used for horizon occlusion and receiver bias.
+    if (!frontFace) {
+        n = -n;
+        mat.normal = -mat.normal;
     }
     float shadow = sunVisibility(input.world, n);
     float3 l = camera.towardLight;

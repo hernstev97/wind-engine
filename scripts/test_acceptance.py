@@ -26,6 +26,34 @@ def expect(script, *args, exit_code=0, message="", **env):
     return data
 
 
+def test_readback(copy, data):
+    """Re-seal individual regressions in the disposable copy to isolate the pixel checks."""
+    manifest, seal = copy / "bundle.json", copy / "bundle.sha256"
+
+    def reject(name, edit, reason):
+        target = copy / name
+        original = target.read_bytes()
+        target.chmod(0o644)
+        with Image.open(target) as source:
+            image = source.copy()
+        edit(image)
+        image.save(target)
+        data["files"][name] = sha256(target)
+        manifest.write_text(json.dumps(data))
+        seal.write_text(sha256(manifest))
+        expect("acceptance_bundle.py", "--verify", manifest, exit_code=2, message=reason)
+        target.write_bytes(original)
+        data["files"][name] = sha256(target)
+
+    # Recreate the front-facing normal on the reverse side of the card.
+    reject("proof/sun-10/view-2/normal.png", lambda frame: frame.putpixel((100, 330), (127, 0, 127)),
+           "wrong gray card normal")
+    # The first 17 rows can still show the previous exposure during a client update.
+    with Image.open(copy / "proof/shader-edited.png") as edited:
+        strip = edited.crop((0, 0, edited.width, 17))
+    reject("proof/shader-restored.png", lambda frame: frame.paste(strip), "partial client update: shader-restored")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -69,6 +97,8 @@ def main():
         diff = expect(bundle, "--compare", path, manifest)
         require(diff["changed_pixels"] == {name: 1}, "did not detect exactly one changed pixel")
         expect(bundle, "--verify", manifest, "--sha256", pin, exit_code=2, message="bundle.json SHA-256")
+        if "proof/card.json" in data["files"]:
+            test_readback(copy, data)
         # Re-seal the malformed manifest to exercise semantic checks beyond the checksum.
         del data["metrics"]["e2e_change_to_png_ms"]
         manifest.write_text(json.dumps(data))

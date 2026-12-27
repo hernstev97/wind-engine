@@ -99,14 +99,17 @@ std::size_t tangents(Mesh& corners) {
     const auto dv1 = b.uv[1] - a.uv[1], dv2 = c.uv[1] - a.uv[1];
     const auto determinant = (b.uv[0] - a.uv[0]) * dv2 - (c.uv[0] - a.uv[0]) * dv1;
     require(std::abs(determinant) > 1e-12F, "degenerate UV basis");
-    const auto du = ((point(b.position) - point(a.position)) * dv2 -
-                     (point(c.position) - point(a.position)) * dv1) /
-                    determinant;
+    const auto ab = point(b.position) - point(a.position);
+    const auto ac = point(c.position) - point(a.position);
+    const auto du = (ab * dv2 - ac * dv1) / determinant;
     const auto n = point(corners[i].normal);
     const auto tangent = du - n * fg::math::dot(n, du);
     const auto length = std::sqrt(fg::math::dot(tangent, tangent));
     require(length > 1e-8F, "collapsed tangent");
-    t = {tangent[0] / length, tangent[1] / length, tangent[2] / length, t[3]};
+    // The baking frame flips V. Match Mikk's triangle-wide UV orientation
+    // even when a smoothed cusp normal points across the face plane.
+    const auto sign = determinant < 0 ? 1.0F : -1.0F;
+    t = {tangent[0] / length, tangent[1] / length, tangent[2] / length, sign};
     ++recovered;
   }
   return recovered;

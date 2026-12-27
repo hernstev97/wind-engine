@@ -32,6 +32,11 @@ The real-time environment accounts for sky and ground, omitting reflections
 of neighboring objects and their indirect bounce light. The flat, finite
 ground also makes texture repetition near the horizon easy to inspect.
 
+The third camera sees the back of the same card. With mixed edge pixels
+excluded, the front and rear differ from their matching Cycles views by
+1.95 and 7.19 levels per channel on average. All 3,170 interior pixels on
+the back receive zero direct light in the linear sky-off capture.
+
 Applying Blender's own AgX display transform to the Vulkan FP16 output gives
 a separate check. The 95th percentile absolute errors across RGB components
 were 0.64, 0.61 and 0.73 levels out of 255 in camera order. All measurements

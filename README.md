@@ -78,7 +78,7 @@ the [Poly Haven](https://polyhaven.com/) CC0 inputs. The second configure
 registers the full scan readback test. The original rig and CPU presets
 work without the scan cache.
 
-To reproduce the matched target and the extended review bundle, use the
+To reproduce the front and rear Cycles views and the extended review bundle, use the
 [reference dependencies](docs/agents/dependencies.md) and a fresh label.
 Close the editor first. The proof opens and inspects a real desktop window.
 

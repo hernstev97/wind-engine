@@ -186,32 +186,39 @@ scene.render.dither_intensity = 0
 scene.render.resolution_x = 960
 scene.render.resolution_y = 540
 scene.render.resolution_percentage = 100
-scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_mode = "RGB"
-scene.render.image_settings.color_depth = "8"
-scene.render.filepath = str(OUTPUT / "cycles.png")
-view = json.loads(Path("examples/pbr/views.json").read_text())["views"][0]
-bpy.ops.object.camera_add(location=Vector(view["eye_mm"]) * .001)
+views = json.loads(Path("examples/pbr/views.json").read_text())["views"]
+bpy.ops.object.camera_add()
 camera = bpy.context.object
-camera.rotation_euler = (Vector(view["target_mm"]) * .001 - camera.location).to_track_quat("-Z", "Y").to_euler()
 camera.data.sensor_fit = "VERTICAL"
 camera.data.sensor_height = 24
-camera.data.lens = 12 / math.tan(math.radians(view["vertical_fov_deg"]) / 2)
 scene.camera = camera
 for command in json.loads(Path("examples/pbr/scene.json").read_text())["commands"]:
     if command["op"] == "place":
         place(command)
 earth()
 energy = atmosphere()
-bpy.ops.render.render(write_still=True)
-scene.render.image_settings.file_format = "OPEN_EXR"
-scene.render.image_settings.color_depth = "32"
-bpy.data.images["Render Result"].save_render(str(OUTPUT / "linear.exr"), scene=scene)
+# The reverse pose sees the unlit side of the same thin card. Only the
+# camera changes between the two independent path traces.
+for index, suffix in ((0, ""), (2, "-rear")):
+    view = views[index]
+    camera.location = Vector(view["eye_mm"]) * .001
+    look = Vector(view["target_mm"]) * .001 - camera.location
+    camera.rotation_euler = look.to_track_quat("-Z", "Y").to_euler()
+    camera.data.lens = 12 / math.tan(math.radians(view["vertical_fov_deg"]) / 2)
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_depth = "8"
+    scene.render.filepath = str(OUTPUT / f"cycles{suffix}.png")
+    bpy.ops.render.render(write_still=True)
+    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.color_depth = "32"
+    bpy.data.images["Render Result"].save_render(str(OUTPUT / f"linear{suffix}.exr"), scene=scene)
 (OUTPUT / "cycles.json").write_text(json.dumps({
     "blender": bpy.app.version_string, "engine": scene.render.engine, "device": scene.cycles.device,
     "samples": scene.cycles.samples, "bounces": scene.cycles.max_bounces, "seed": scene.cycles.seed,
     "view_transform": scene.view_settings.view_transform, "look": scene.view_settings.look,
-    "camera": view, "sun_elevation_deg": 25, "to_sun": SUN.tolist(), "normal_irradiance": energy,
+    "camera": views[0], "rear_camera": views[2], "sun_elevation_deg": 25,
+    "to_sun": SUN.tolist(), "normal_irradiance": energy,
     "gpu_device_nodes": [], "objects": {o.name: {"location": list(o.location), "size": list(o.dimensions)}
                                         for o in scene.objects if o.type == "MESH"}
 }, indent=2) + "\n")

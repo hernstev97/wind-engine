@@ -336,6 +336,8 @@ void Session::window_loop(render::Renderer& renderer) {
     return fs::last_write_time(path, ec);
   };
   if (config.watch) {
+    // The scan is already loaded. A custom shader may differ from the
+    // embedded module, so compile its initial contents on the first frame.
     for (std::size_t i = 0; i < 3; ++i) {
       timestamps[i] = modified_at(watched[i]);
     }

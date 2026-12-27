@@ -95,7 +95,8 @@ Reports count visible pixels with GTAO, shadows, normal maps and HDR highlights.
 With `--watch`, changes to the scan manifest, glTF or binary buffer trigger
 source verification. The loaded package stays live during an invalid edit.
 Use `--watch-shader engine/render_vk/shaders/composite.slang` to replace
-`composeMain` live. Slang compiles a private candidate. SPIR-V validation
+`composeMain` live. The first frame loads the specified source, which can
+differ from the embedded shader. Slang compiles a private candidate. SPIR-V validation
 and reflection must both succeed and the interface signature must match
 the active pipeline. Syntax and layout changes are rejected with diagnostics.
 Other entries and edits to included files require a build.
@@ -105,6 +106,17 @@ rock at tick 0 from x = −30 mm to x = −810 mm. It verifies the X11 client,
 pre-overlay swapchain, PNG, stable controls, ID centroid and both world
 revisions. Separate tests cover malformed assets, rejected shader edits,
 live dimming and recovery, each effect switch and the visible sun position.
+For the edit and recovery pairs, compare scene pixels outside the toolbar
+and revision badge, including the first and last rows of the client. The
+half-exposure test requires dimming on every scanline to catch a partial update.
+
+`proof/card.json` measures both sides of the same 18% card. A 5 × 5 minimum
+filter excludes antialiased edges from its ID mask. Check world normals, albedo
+and sun visibility at 25°, 15° and 10° and after the rock move. At 25° compare
+the two views with `reference/cycles.png` and `reference/cycles-rear.png`.
+Disabling the sky must leave positive direct radiance on the front and zero
+on the rear in the linear buffer. Bundle verification recomputes these checks.
+
 The benchmark changes only ticks across fresh captures. Its 30 live reloads
 measure rock placement edits. These tests make no 1080p gameplay claim.
 
