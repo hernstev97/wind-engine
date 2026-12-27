@@ -47,7 +47,9 @@ struct Metrics {
   std::uint32_t visible_draws{}, presented_frames{}, samples{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   bool ball_visible{};
-  std::array<double, 6> pass_ms{};
+  // Cull, shadow, reflection, water surface, opaque scene, GTAO, composition.
+  static constexpr std::uint32_t pass_count = 7;
+  std::array<double, pass_count> pass_ms{};
   bool memory_budget_ext{}, validate_sync{};
 };
 

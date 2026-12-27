@@ -59,8 +59,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   const auto id = previews[0].id;
   const auto origin = previews[0].pose.body.position;
   render::Readback first, last;
-  Series gpu{}, simulation{}, host{}, prepare{}, post{};
-  std::array<Series, 6> passes{};
+  Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
+  std::array<Series, render::Metrics::pass_count> passes{};
   unsigned moved = 0, spikes = 0;
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
@@ -89,7 +89,9 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
           passes[pass][i] = metrics.pass_ms[pass];
         }
-        post[i] = metrics.pass_ms[4] + metrics.pass_ms[5];
+        water[i] = metrics.pass_ms[2] + metrics.pass_ms[3];
+        main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
+        post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
         prepare[i] = metrics.prepare_ms;
         simulation[i] = sim_ms;
         host[i] = ms(begin);
@@ -125,14 +127,19 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
               {"frames", validation ? 0U : gpu.size()}};
   if (!validation) {
     active(moved == gpu.size());
-    constexpr std::array labels{"cull", "shadows", "reflection", "scene", "gtao", "composite"};
+    constexpr std::array labels{"cull",  "shadows", "reflection", "water",
+                                "scene", "gtao",    "composite"};
+    static_assert(labels.size() == render::Metrics::pass_count);
     for (std::size_t pass = 0; pass < labels.size(); ++pass) {
       result["passes_p95_ms"][labels[pass]] = percentile(passes[pass], 95);
+      result["passes_ms"][labels[pass]] = passes[pass];
     }
     const auto fps = 1000.0 * static_cast<double>(gpu.size()) / elapsed;
     result.update({{"fps", fps},
                    {"moving_frames", moved},
                    {"gpu_p95_ms", percentile(gpu, 95)},
+                   {"water_p95_ms", percentile(water, 95)},
+                   {"main_view_p95_ms", percentile(main_view, 95)},
                    {"post_p95_ms", percentile(post, 95)},
                    {"frame_p99_ms", percentile(host, 99)},
                    {"over_33_ms", spikes},

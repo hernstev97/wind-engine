@@ -20,11 +20,12 @@ float3 diffuseVisibility(float visibility, float3 albedo) {
 }
 
 [shader("compute")]
-[numthreads(8,8,1)]
+[numthreads(16,8,1)]
 void composeMain(uint2 at : SV_DispatchThreadID) {
     if (any(at >= imageSize())) return;
     float4 direct = directBuffer[at];
-    float4 aux = geometryBuffer[at];
+    // The geometric normal is resolved for GTAO or diagnostic readback only.
+    float4 aux = (enabled(2) || enabled(64)) ? geometryBuffer[at] : float4(.5,.5,1,1);
     float coverage = direct.a;
     float ao = bilateralVisibility(int2(at), normalize(aux.xyz * 2 - 1));
     float4 surface = shadingNormals[at];

@@ -60,7 +60,7 @@ private:
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
     std::shared_ptr<Texture> texture;
-    std::uint32_t draw_count{}, caster_vertices{}, ball_draw{};
+    std::uint32_t draw_count{}, terrain_draws{}, caster_vertices{}, caster_draws{}, ball_draw{};
     bool water{}, reflections{}, relief{};
     std::optional<float> mirror_level;
     std::string hash;
@@ -90,7 +90,7 @@ private:
   void load_materials();
   void upload_materials() const;
   void lighting_tables(const View& view);
-  void post_process();
+  void post_process(bool gtao);
   void dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const;
   [[nodiscard]] VkPipeline compute_pipeline(const char* name,
                                             std::span<const std::uint32_t> code) const;
@@ -103,7 +103,7 @@ private:
                          std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);
   void render_depth() const;
-  void render_scene(bool capture) const;
+  void render_scene(bool capture, bool gtao) const;
 };
 
 } // namespace wind::render::detail

@@ -327,6 +327,11 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   test.depthTestEnable = VK_TRUE;
   test.depthWriteEnable = VK_TRUE;
   test.depthCompareOp = VK_COMPARE_OP_LESS;
+  const VkDynamicState depth_compare = VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
+  auto dynamic =
+      info<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
+  dynamic.dynamicStateCount = 1;
+  dynamic.pDynamicStates = &depth_compare;
 
   std::array<VkPipelineColorBlendAttachmentState, formats.size()> blend{};
   for (auto& color : blend) {
@@ -354,6 +359,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   pipeline.pViewportState = &view;
   pipeline.pRasterizationState = &raster;
   pipeline.pDepthStencilState = &test;
+  pipeline.pDynamicState = pass == Pass::scene ? &dynamic : nullptr;
   pipeline.pMultisampleState = &msaa;
   pipeline.pColorBlendState = &color;
   pipeline.layout = layout_;

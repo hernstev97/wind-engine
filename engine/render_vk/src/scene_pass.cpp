@@ -191,6 +191,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     }
   }
   next->draw_count = static_cast<std::uint32_t>(scene.draws.size());
+  next->terrain_draws = static_cast<std::uint32_t>(frame.snapshot.chunks.size());
   next->relief = scene.relief;
   next->water = frame.terrain.water;
   next->reflections = frame.terrain.reflections;
@@ -198,6 +199,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     next->mirror_level = scene.mirror_level;
   }
   next->caster_vertices = scene.caster_vertices;
+  next->caster_draws = scene.caster_draws;
   const auto ball = std::ranges::find(scene.draws, 1U, &Draw::pad0);
   if (ball != scene.draws.end()) {
     next->ball_draw = static_cast<std::uint32_t>(ball - scene.draws.begin());
@@ -268,16 +270,16 @@ void ScenePass::render_reflection(View view) {
   mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
-void ScenePass::render_scene(bool capture) const {
+void ScenePass::render_scene(bool capture, bool gtao) const {
   std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
   // The integer target carries the ID and terrain masks at the same sample as depth.
   for (std::size_t i = 0; i < colors.size(); ++i) {
     const auto mode = formats[i] == VK_FORMAT_R32_UINT ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT
                                                        : VK_RESOLVE_MODE_AVERAGE_BIT;
     targets[i] = resolved(colors[i], msaa_colors_[i], mode);
-    if (!capture && formats[i] == VK_FORMAT_R32_UINT) {
-      // Only a readback consumes the integer ID attachment. Preserve the
-      // identical draw and depth samples, without an unused full-screen copy.
+    if (!capture && (formats[i] == VK_FORMAT_R32_UINT || (i == 4 && !gtao))) {
+      // Only a readback consumes IDs. Geometric normals and shadow coverage
+      // feed only the horizon filter and diagnostics. Keep depth unchanged.
       targets[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
       targets[i].resolveMode = VK_RESOLVE_MODE_NONE;
       targets[i].resolveImageView = VK_NULL_HANDLE;
@@ -293,8 +295,28 @@ void ScenePass::render_scene(bool capture) const {
   rendering.pDepthAttachment = &z;
   vkCmdBeginRendering(gpu.cmd, &rendering);
   vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shade_);
-  vkCmdDrawIndirect(gpu.cmd, mesh_->commands.handle, 0, mesh_->draw_count,
-                    sizeof(VkDrawIndirectCommand));
+  const auto draw = [&](std::uint32_t first, std::uint32_t limit) {
+    if (limit > first) {
+      vkCmdDrawIndirect(gpu.cmd, mesh_->commands.handle, sizeof(VkDrawIndirectCommand) * first,
+                        limit - first, sizeof(VkDrawIndirectCommand));
+    }
+  };
+  vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS);
+  // Water is opaque. Populate its depth before shading submerged wet terrain.
+  // Keep the vertex order used by the caster and reflection passes unchanged.
+  if (mesh_->caster_draws < mesh_->draw_count) {
+    draw(mesh_->caster_draws, mesh_->draw_count);
+    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
+    // At the exact shoreline both layers can round to the same depth.
+    // Preserve the original terrain-first winner for all MSAA samples.
+    vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS_OR_EQUAL);
+    draw(0, mesh_->terrain_draws);
+    // Placed objects must still pass the original strict test against land.
+    vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS);
+    draw(mesh_->terrain_draws, mesh_->caster_draws);
+  } else {
+    draw(0, mesh_->caster_draws);
+  }
   vkCmdEndRendering(gpu.cmd);
 }
 
@@ -320,19 +342,25 @@ void ScenePass::lighting_tables(const View& view) {
   scan_ground_ = scan;
 }
 
-void ScenePass::post_process() {
+void ScenePass::post_process(bool gtao) {
+  // Both full-resolution kernels use 16 x 8 tiles. Keep the two dispatches
+  // in step even when the last tile extends past the image.
+  const auto groups_x = (extent.width + 15) / 16;
+  const auto groups_y = (extent.height + 7) / 8;
   depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   for (auto index : {0U, 2U, 3U, 4U, 5U}) {
     colors[index].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
-  visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
-  dispatch(ao_, (extent.width + 7) / 8, (extent.height + 7) / 8);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 5);
+  if (gtao) {
+    visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
+    dispatch(ao_, groups_x, groups_y);
+  }
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 6);
   visibility.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
   lighting.transition(VK_IMAGE_LAYOUT_GENERAL);
   radiance.transition(VK_IMAGE_LAYOUT_GENERAL);
-  dispatch(composite_, (extent.width + 7) / 8, (extent.height + 7) / 8);
+  dispatch(composite_, groups_x, groups_y);
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {
@@ -353,7 +381,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     mesh_->ball.upload(std::as_bytes(std::span(&frame.ball, 1)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
-  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, 7);
+  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, Metrics::pass_count + 1);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, gpu.times, 0);
   vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
   if (mesh_->transfer) {
@@ -401,6 +429,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
     vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
   }
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 3);
+  if (mesh_->caster_draws == mesh_->draw_count) {
+    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
+  }
   for (auto& color : colors) {
     color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   }
@@ -411,10 +442,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
-  render_scene(capture);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
-  post_process();
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 6);
+  render_scene(capture, frame.effects.gtao);
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 5);
+  post_process(frame.effects.gtao);
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 7);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
     final_color.copy_to(staging, 0);

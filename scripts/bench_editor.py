@@ -173,6 +173,20 @@ def verify_gameplay(report, validated, ao):
         rank = 99 if name == "frame" else 95
         check(len(times) == 1800 and min(times) > 0 and all(map(math.isfinite, times)) and
               sorted(times)[18*rank - 1] == metrics[f"{name}_p{rank}_ms"], "Timing mismatch")
+    passes = metrics["passes_ms"]
+    check(set(passes) == {"cull", "shadows", "reflection", "water", "scene", "gtao", "composite"}
+          == set(metrics["passes_p95_ms"]), "Missing GPU timestamp")
+    for name, times in passes.items():
+        check(len(times) == 1800 and min(times) >= 0 and all(map(math.isfinite, times)) and
+              p95(times) == metrics["passes_p95_ms"][name], f"Invalid {name} timings")
+    check(np.allclose(np.sum(list(passes.values()), axis=0), metrics["gpu_ms"], rtol=0, atol=1e-8),
+          "GPU timestamps do not account for the entire frame")
+    for name, first, second in (("water", "reflection", "water"), ("main_view", "water", "scene"),
+                                ("post", "gtao", "composite")):
+        times = np.add(passes[first], passes[second])
+        check(p95(times) == metrics[f"{name}_p95_ms"], f"Wrong {name} aggregate")
+        if name == "post":
+            check(np.array_equal(times, metrics["post_ms"]), "Wrong post-processing series")
     check(math.isclose(1000/statistics.mean(metrics["frame_ms"]), metrics["fps"], rel_tol=.01)
           and sum(t > 33.33 for t in metrics["frame_ms"]) == metrics["over_33_ms"] <= 1
           and metrics["fps"] >= 100 and metrics["gpu_p95_ms"] <= 8 and
@@ -198,7 +212,12 @@ def gameplay(proof):
             verify_gameplay(report, validated, ao)
             if not validated:
                 item = {key: value for key, value in report["benchmark"].items()
-                        if not isinstance(value, list) or len(value) < 10}
+                        if key != "passes_ms" and (not isinstance(value, list) or len(value) < 10)}
+                budgets = {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1., "post": .7}
+                measured = dict(item["passes_p95_ms"], water=item["water_p95_ms"],
+                                post=item["post_p95_ms"])
+                item["over_pass_budget_ms"] = {key: measured[key]-limit
+                                               for key, limit in budgets.items() if measured[key] > limit}
                 rows.append(dict(name=name, peak_bytes=report["vram_peak_bytes"], **item))
                 print(name, round(item["fps"], 1), "FPS, GPU P95", round(item["gpu_p95_ms"], 3),
                       "ms, passes", item["passes_p95_ms"], flush=True)

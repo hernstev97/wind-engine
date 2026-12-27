@@ -394,6 +394,7 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, boo
     }
   }
   builder.scene.caster_vertices = builder.first;
+  builder.scene.caster_draws = static_cast<std::uint32_t>(builder.scene.draws.size());
   if (water) {
     builder.origin = {};
     builder.id = water_id;
