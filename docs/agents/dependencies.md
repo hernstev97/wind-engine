@@ -57,8 +57,9 @@ cache. Existing packs are checked in place. Use `--verify-only` for a
 strictly read-only check. Move a stale cache aside before rebuilding it.
 Keep the raw files and derived pack outside Git.
 
-The extended acceptance run needs python-xlib, FFmpeg with libx264 and
-[headless gamescope](rendercheck.md#real-swapchain-and-host-audit) with Xwayland.
+The extended acceptance run needs python-xlib, FFmpeg with libx264,
+[headless gamescope](rendercheck.md#real-swapchain-and-host-audit) with Xwayland
+and bubblewrap with user and network namespaces for display isolation.
 Install Mesa lavapipe for the compositor and PySide6 with the Plasma task manager
 QML module for auditing a KDE Wayland host. The CPU reference uses Blender (tested with 5.3), bubblewrap
 with user namespaces, Mesa software rendering and no graphics devices.

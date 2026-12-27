@@ -20,8 +20,9 @@ Derived from empirical agent-workflow audits across real 3D production runs. Eve
 **Never open a test window on the user’s desktop.** All automated editor runs
 use `wind_editor --headless`. Only a test of the actual SDL3 swapchain may use
 `scripts/headless_window.py`, which starts `gamescope --backend headless`
-on a private display. If isolation is unavailable, stop the test. Avoid host
-desktop capture, focus changes, visible fallback or a temporary visible launch.
+with private display sockets inside bubblewrap. If isolation is unavailable,
+stop the test. Avoid host desktop capture, focus changes, visible fallback
+or a temporary visible launch.
 `--visible` on the interactive verification scripts is for explicit human
 debugging only. The rule applies to preflights, clips, benchmarks, bundles,
 resumed runs and work in progress.
