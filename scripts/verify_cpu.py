@@ -15,6 +15,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+from build_modules import HEADERS, SOURCES, cpu_modules
 from setup_deps import ROOT, require, sha256
 from wind_sim_probe import FLAGS, SOURCE, TABLES, validate
 
@@ -102,15 +103,18 @@ def preset(report, name, jobs):
     require("WIND_EXTERNAL_PHYSICS_DIR:PATH=" in cache, "external physics still configured")
     report["code"] = name + ".build"
     run(report, "cmake", "--build", build, "-j", jobs)
+    modules = cpu_modules(build)
     # This TU lives outside the engine build graph. Exercise the same archive and sanitizer.
     probe = build / "bin/nature_probe"
     flags = ["-O3", "-DNDEBUG"] if name == "release" else ["-g"]
     if sanitizer:
         flags += [f"-fsanitize={sanitizer}", "-fno-omit-frame-pointer", "-fno-sanitize-recover=all"]
     run(report, "clang++", *FLAGS, *flags, "-fuse-ld=mold", SOURCE,
-        build / "engine/nature_sim/libnature_sim.a", "-o", probe)
+        modules.binaries["nature_sim"], "-o", probe)
     report["code"] = name + ".links"
-    artifacts = sorted(build.rglob("*.a")) + sorted(p for p in (build / "bin").iterdir() if p.is_file())
+    # Also check the probe, vendor archives and any extra outputs in the CPU tree.
+    artifacts = sorted(set(modules.binaries.values()) | set(build.rglob("*.a")) |
+                       {p for p in (build / "bin").iterdir() if p.is_file()})
     run(report, "python3", "scripts/check_cpu.py", *artifacts)
     report["code"] = name + ".ctest"
     cases = build / "cases.xml"
@@ -118,14 +122,15 @@ def preset(report, name, jobs):
     run(report, "ctest", "--preset", name, "--test-dir", build, "-j", jobs, "--output-junit", cases.name)
     tests = ET.parse(cases).findall("testcase")
     passed = {t.get("name"): t.findtext("system-out") for t in tests if t.get("status") == "run"}
-    required = {"contracts.headers", "contracts.cpu_links", "contracts.toolchain", "nature.meadow",
-                "world.transactions", "sim.fixed_step"}
+    required = {"contracts.headers", "contracts.cpu_links", "contracts.toolchain", "contracts.build_tools",
+                "nature.meadow", "world.transactions", "sim.fixed_step"}
     if name == "release":
         required.add("nature.budget")
     if name == "debug-asan":
         required.add("nature.allocations")
     require(len(passed) == len(tests) and required <= passed.keys(), "missing or skipped CPU tests")
     report["presets"][name] = {"passed": sorted(passed), "graphics": False, "sanitizer": sanitizer,
+                               "cpu_targets": sorted(modules.binaries), "cpu_units": len(modules.sources),
                                "links_checked": len(artifacts),
                                "binaries_sha256": {p.name: sha256(p) for p in artifacts if p.suffix != ".a"}}
     report["code"] = name + ".probe"
@@ -141,22 +146,25 @@ def preset(report, name, jobs):
         report["decay"] = decay_gate(json.loads(run(report, probe, "--decay")))
 
 
-def hygiene(report):
+def hygiene(report, jobs):
     build = BUILD / "cpu-only"
-    database = json.loads((build / "compile_commands.json").read_text())
-    paths = [(Path(d["directory"]) / d["file"]).resolve() for d in database]
-    sources = {p.relative_to(ROOT) for p in paths if p.is_relative_to(ROOT)}
-    roots = {Path(*s.parts[:2]) for s in sources if s.parts[0] in {"engine", "tools", "apps", "tests"}}
-    files = sorted({p for root in roots for p in root.rglob("*")
-                    if p.suffix in {".cpp", ".hpp", ".h", ".cc", ".cxx", ".inl"}} | {SOURCE})
-    require(roots, "no CPU translation units")
+    modules = cpu_modules(build)
+    files = sorted({p.relative_to(ROOT) for root in modules.directories for p in root.rglob("*")
+                    if p.suffix in SOURCES | HEADERS} | {SOURCE})
     report["code"] = "FORMAT"
     run(report, "clang-format", "--style=file", "--dry-run", "--Werror", *files)
     report["code"] = "TIDY"
-    result = run(report, "python3", "scripts/tidy.py", "clang-tidy", build)
+    timings = build / "tidy.json"
+    timings.unlink(missing_ok=True)
+    result = run(report, "python3", "scripts/tidy.py", "clang-tidy", build, "--cpu-only",
+                 "-j", jobs, "--report", timings)
+    print(result.rstrip(), file=sys.stderr)
+    tidy = json.loads(timings.read_text())
+    require(tidy["count"] == len(modules.sources) and tidy["failed"] == 0,
+            "incomplete CPU clang-tidy coverage")
     run(report, "clang-tidy", "--quiet", "--config-file=.clang-tidy", SOURCE, "--", *FLAGS)
-    report["hygiene"] = {"format_files": len(files), "project_tidy": result.strip().splitlines()[-1],
-                         "probe_tidy": True}
+    report["hygiene"] = {"format_files": len(files), "project_tidy": tidy["summary"],
+                         "tidy": tidy, "probe_tidy": True}
 
 
 def main():
@@ -182,7 +190,7 @@ def main():
                 *([] if args.setup else ["--verify-only"]))
             for name in PRESETS:
                 preset(report, name, args.jobs)
-            hygiene(report)
+            hygiene(report, args.jobs)
         report.update(status="PASS", code="OK", exit_code=0)
     except (OSError, ValueError, TypeError, KeyError, OverflowError, AttributeError,
             ET.ParseError, subprocess.SubprocessError) as error:

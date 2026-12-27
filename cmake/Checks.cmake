@@ -1,5 +1,30 @@
 find_program(WIND_CLANG_FORMAT clang-format REQUIRED)
 find_program(WIND_CLANG_TIDY clang-tidy REQUIRED)
+
+# Resolve sources after target_sources() and nested test directories have run.
+# sim_tests, for example, is defined outside its source directory.
+get_property(cpu_targets GLOBAL PROPERTY WIND_CPU_TARGETS)
+set(cpu_binaries "$<TARGET_FILE:Jolt>")
+set(cpu_modules)
+foreach(target IN LISTS cpu_targets)
+  get_target_property(base "${target}" SOURCE_DIR)
+  get_target_property(sources "${target}" SOURCES)
+  set(paths)
+  foreach(source IN LISTS sources)
+    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${base}" NORMALIZE)
+    file(RELATIVE_PATH path "${PROJECT_SOURCE_DIR}" "${source}")
+    list(APPEND paths "\"${path}\"")
+  endforeach()
+  list(JOIN paths ", " paths_json)
+  set(binary "$<TARGET_FILE:${target}>")
+  list(APPEND cpu_binaries "${binary}")
+  list(APPEND cpu_modules
+    "    {\"name\":\"${target}\",\"binary\":\"$<PATH:RELATIVE_PATH,${binary},${PROJECT_BINARY_DIR}>\",\"sources\":[${paths_json}]}")
+endforeach()
+list(JOIN cpu_modules ",\n" modules_json)
+file(GENERATE OUTPUT "${PROJECT_BINARY_DIR}/wind_modules.json"
+  CONTENT "{\"schema\":1,\"targets\":[\n${modules_json}\n]}\n")
+
 file(GLOB_RECURSE wind_sources CONFIGURE_DEPENDS
   "apps/*.cpp" "apps/*.hpp" "engine/*.cpp" "engine/*.hpp"
   "tools/*.cpp" "tools/*.hpp" "tests/*.cpp" "tests/*.hpp")
@@ -19,6 +44,8 @@ if(BUILD_TESTING)
   add_test(NAME contracts.toolchain
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_build.py"
             "${PROJECT_BINARY_DIR}" "${WIND_GRAPHICS}" "${WIND_SANITIZER}")
+  add_test(NAME contracts.build_tools
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/tools/test_build_tools.py" -v)
   add_test(NAME contracts.headers
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_headers.py"
             "${CMAKE_CXX_COMPILER}")
@@ -29,8 +56,5 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/test_physics_option.py"
             "${PROJECT_BINARY_DIR}")
   add_test(NAME contracts.cpu_links
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py"
-            "$<TARGET_FILE:world_core>" "$<TARGET_FILE:sim_core>" "$<TARGET_FILE:worldctl>"
-            "$<TARGET_FILE:world_tests>" "$<TARGET_FILE:sim_tests>" "$<TARGET_FILE:Jolt>"
-            "$<TARGET_FILE:nature_sim>" "$<TARGET_FILE:nature_tests>" "$<TARGET_FILE:nature_bench>")
+    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py" ${cpu_binaries})
 endif()
