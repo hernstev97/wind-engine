@@ -12,7 +12,7 @@ from PIL import Image, PngImagePlugin
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from verify_cpu import PRESETS, decay_gate
+from verify_cpu import PRESETS, decay_gate, tool_tests
 
 
 class VerifyCpu(unittest.TestCase):
@@ -64,13 +64,22 @@ class VerifyCpu(unittest.TestCase):
             self.assertIn("contracts.headers", preset["passed"])
             self.assertIn("contracts.cpu_links", preset["passed"])
             self.assertIn("contracts.build_tools", preset["passed"])
+            self.assertIn("test_still_then_motion_only_in_the_target", preset["tool_tests"])
+            self.assertIn("test_resume_reuses_only_unchanged_successes", preset["tool_tests"])
             self.assertIn("worldctl", preset["cpu_targets"])
             self.assertEqual(preset["cpu_units"], result["hygiene"]["tidy"]["count"])
         self.assertEqual(len(result["hygiene"]["tidy"]["slowest"]), 5)
+        for row in result["hygiene"]["tidy"]["slowest"]:
+            self.assertGreater(row["cpu_ms"], 0)
+            self.assertEqual(row["ms"], row["wall_ms"])
         self.assertEqual(result["hygiene"]["tidy"]["failed"], 0)
         self.assertTrue(result["hygiene"]["probe_tidy"])
         self.assertLessEqual(result["nature_bench"]["p95_ms"], 3)
         self.assertLessEqual(result["decay"]["ratio"], 2)
+
+    def test_incomplete_offline_controls(self):
+        with self.assertRaisesRegex(ValueError, "missing or skipped offline tool checks"):
+            tool_tests("test_unrelated (Example.test_unrelated) ... ok\nRan 1 test in 0.1s\nOK\n")
 
     def test_decay_threshold_and_nonfinite_data(self):
         measurement = dict(active_cells=12288, cells=12288, quiet_ticks=3600, samples=300,

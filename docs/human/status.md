@@ -1,9 +1,27 @@
 # What works today
 
-Wind Engine is in Phase 0. The `bb0e7c8` baseline supports command-line
-editing, physics, replay and two rendering examples. The terrain update
-in `dd1a947` adds a landscape test. Integrating the simulations and the
-five editing tools in that landscape remains open.
+Wind Engine is in Phase 0. This page describes `0ad1066`. The editor,
+CPU grass pipeline and character assets are ready for integration.
+
+## Editor v1
+
+[WIND-4](../../reports/wind-4/README.md) lets you raise or lower the ground,
+dig a lake and change its level. **Play** runs a Jolt ball on the edited
+triangles at 60 Hz. **Stopp** restores the draft and camera. Try the
+[two routes](overview.md#try-the-editor) and undo the basin to recover the
+first trajectory.
+
+Local IPC commands and brush strokes share one undo history. Scenes, shaders
+and supported static models can reload while the window stays open. Invalid
+edits leave the last good frame visible. One click on **GPU pausieren**
+releases the GPU. You can still undo and redo over the frozen image.
+
+The [WIND-4 benchmark](../../scripts/bench_editor.py) averaged **457.3 FPS**
+with GTAO at native 1920 × 1080 and 4× MSAA. The three runs measured
+449.7, 457.0 and 465.1 FPS over 1,800 frames each after 300 warmup frames.
+These results cover the rolling-ball scene. The full meadow and bridge
+still need a combined gameplay measurement. The [editor report](../../reports/wind-4/README.md)
+also tracks an open Linux host-memory finding during graphics shutdown.
 
 ## Worlds and simulation
 
@@ -15,11 +33,15 @@ five editing tools in that landscape remains open.
 | `placement_core` | Fit curved path strips to terrain triangles, mark water crossings, exclude vegetation from paths and check prop slope, water and spacing. Route contacts to individual bridge planks and retire broken supports. | [Placement guide](../../engine/placement_core/README.md) and [Jolt support test](../../tests/placement/jolt.cpp) |
 | `replay_core` | Save a world with body samples, trail depths and fractures. Read version 1 saves, write version 2, replay timed inputs and export three camera poses for one tick. | [Save and replay guide](../../engine/replay_core/README.md) and [process tests](../../tests/replay/contracts.py) |
 
-Two distinctions matter when reading the tests. The default CPU meadow has
-100,000 simulated cells. Drawing 100,000 blades of grass and measuring how
-many move on screen remains a separate milestone. A saved body sample records
-position, velocity and activity. To reproduce Jolt's internal contact state,
-the host replays the original setup and inputs.
+**WIND-6 on the CPU.** The [grass packer](../../engine/placement_core/README.md#grass-upload-and-cpu-visibility)
+anchors plants to triangles and excludes paths, steep slopes and flooded soil.
+Of 112,896 candidates in the [test scene](../../tests/placement/meadow_scene.hpp),
+106,120 survive. The reference culler selects 44,036 roots for the test camera.
+These are instance counts. Rendering, occlusion and visible bending still need
+GPU checks. The default wind simulation has its own grid of 100,000 cells.
+
+A saved body sample records position, velocity and activity. To reproduce
+Jolt's internal contact state, replay the original setup and inputs.
 
 ## Graphics and assets
 
@@ -35,27 +57,31 @@ the host replays the original setup and inputs.
   occlusion (GTAO) give the rock contact with the ground. The [Cycles comparison](../../reports/wind-2/README.md)
   uses matched cameras and lighting. Reflections between nearby objects are
   among the remaining differences.
-- **`wind_editor` and `rendercheck`.** The SDL3 and Dear ImGui window supports
-  playback, undo, redo, camera changes, shadow and GTAO controls, and watched
-  scene updates. The capture tool records three 960 × 540 views at the same
+- **`wind_editor` and `rendercheck`.** The capture tool records three 960 × 540 views at the same
   tick with color, linear depth, object IDs and [diagnostic images](../agents/rendercheck.md#output).
   Both use the same scene renderer. The [calibration rig](../reference/calibration.md)
   and the outdoor scan are separate examples.
-- **Landscape test in `dd1a947`.** One stroke raises an island where four
-  terrain chunks meet. The example checks the shoreline, reflections and
-  wet soil before and after the edit. The playable scene still needs the
-  moving meadow, path, bridge, sphere and robot to work together.
+- **[Landscape and lake](../../reports/wind-3/README.md).** One stroke raises an island
+  where four chunks meet. Water already has a depth tint, reflections and a
+  wet shoreline. A planned water pass will show the actual bed through shallow
+  water, attenuate its light with depth and refract the view.
+- **[unit-07 (WIND-8)](default-robot.md).** The rigid one-meter robot has a
+  Blender source, four animated GLBs (base, combat, flight and terraforming)
+  and [five preview sheets](../../assets/characters/default-robot/previews).
+  The Khronos validator reported zero errors and zero warnings for every GLB.
+  Showing the animated rig in Vulkan remains open.
 
 ## Checks you can run offline
 
 After [CPU setup](../agents/dependencies.md), `python3 scripts/verify_cpu.py`
 builds and tests four CPU configurations, including the sanitizer builds.
 `python3 scripts/wind_sim_probe.py --out runs/meadow` writes charts and tables
-for the field, turning wind front and bridge. `scripts/inspect_diff.py` compares
-saved images or reads a timing report. None of these commands starts a graphics
+for the field, turning wind front and bridge. `scripts/preflight_visual.py`
+checks saved views for visibility, motion and clipped labels.
+`scripts/inspect_diff.py` compares saved images or reads a timing report.
+None of these commands starts a graphics
 client. See the [tool guide](../agents/module-map.md#checks-and-evidence) for
 inputs, dependencies and the separate GPU checks.
 
-The [next milestones](roadmap.md) connect the editor, grass, default robot and
-physics in one playable scene. Current calibration results do not establish
-gameplay frame rates or editor usability.
+The [next milestones](roadmap.md) connect paths, placement, grass, the robot
+and physics in one playable scene. The five-minute usability test is still open.

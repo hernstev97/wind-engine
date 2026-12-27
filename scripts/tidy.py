@@ -100,14 +100,21 @@ def main():
 
     def check(source):
         start = time.perf_counter()
-        result = subprocess.run(
+        with subprocess.Popen(
             [args.tool, "--quiet", "-p", args.build, "--config-file=.clang-tidy", source],
             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
-        ms = round(1000 * (time.perf_counter() - start), 2)
-        if result.stdout:
-            print(result.stdout, flush=True)
-        return {"source": str(source.relative_to(ROOT)), "ms": ms, "exit": result.returncode}
+        ) as process:
+            # Drain diagnostics before waiting. wait4 reaps only this worker's
+            # child, even when several other translation units finish first.
+            output = process.stdout.read()
+            _, status, usage = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+        wall = round(1000 * (time.perf_counter() - start), 2)
+        cpu = round(1000 * (usage.ru_utime + usage.ru_stime), 2)
+        if output:
+            print(output, flush=True)
+        return {"source": str(source.relative_to(ROOT)), "ms": wall, "wall_ms": wall,
+                "cpu_ms": cpu, "exit": process.returncode}
 
     start = time.perf_counter()
     try:
@@ -120,10 +127,11 @@ def main():
             results = list(pool.map(check, selected))
         elapsed = round(1000 * (time.perf_counter() - start), 2)
         failed = sum(r["exit"] != 0 for r in results)
-        slowest = sorted(results, key=lambda r: -r["ms"])[:5]
+        slowest = sorted(results, key=lambda r: -r["wall_ms"])[:5]
         print(f"Slowest translation units (top 5, {elapsed:.2f} ms total):")
         for entry in slowest:
-            print(f"  {entry['ms']:10.2f} ms  {entry['source']}")
+            print(f"  wall {entry['wall_ms']:10.2f} ms  CPU (user+sys) {entry['cpu_ms']:10.2f} ms"
+                  f"  {entry['source']}")
         summary = f"clang-tidy: {len(results)} translation units, {failed} failed"
         print(summary)
         if args.report:

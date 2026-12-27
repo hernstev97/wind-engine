@@ -18,7 +18,7 @@ Every world mutation — whether drawn with a mouse in `editor_app` or submitted
 }
 ```
 
-Supported core operations: `terrain.stroke`, `lake`, `path`, `place`, `undo`, `redo`, `play`, `stop`.
+The core supports `terrain.stroke`, `lake`, `lake.level`, `path`, `place`, `undo`, `redo`, `play` and `stop`.
 
 ## CLI Tools
 
@@ -58,9 +58,26 @@ and malformed documents (`INVALID_GLTF`) return 2. A rejected import leaves
 the last published mesh intact. See the [outdoor reference](../reference/pbr.md)
 for the supported subset.
 
-## WIND-4 outlook
+## Live editor commands
 
-Broader asset and shader reload, live IPC undo through the same transaction
-history and a one-click editor GPU pause remain future editor requirements.
-The [calibration window](rendercheck.md) already watches scene revisions,
-scan input validity and one reflected compute entry.
+Start the [editor on a working copy](../human/overview.md#try-the-editor)
+with an explicit `--ipc` endpoint. From another terminal, set `work` to that
+same directory. The initial scene has revision 6 and generation 0.
+
+```sh
+tool=build/release/bin/worldctl
+"$tool" --ipc "$work/editor.sock" status
+"$tool" --ipc "$work/editor.sock" apply examples/editor/island.json --if-revision 6 --if-generation 0
+```
+
+Only the local user can connect. Each connection carries one request of
+at most 64 KiB. Live `apply` requires `--if-revision`. Read `generation`
+from status and include `--if-generation` whenever it is nonzero. A reload
+can replace history without increasing the revision. On `REVISION_CONFLICT`,
+read status again before retrying. Finish a brush stroke, close prompt or
+play session before applying another edit.
+
+The editor validates the command and owns the undo history. Ctrl+Z undoes
+the island and Ctrl+Y restores it. Each step increments the revision.
+Ctrl+S saves the draft. [Live reload and pause](rendercheck.md#interactive-editor)
+use the same session.

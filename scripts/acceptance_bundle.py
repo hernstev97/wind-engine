@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Run the Phase 0 benchmarks once, freeze their evidence, verify or compare snapshots."""
+"""Run or resume acceptance phases, freeze their evidence, verify, compare or hand off snapshots."""
 
 import argparse
+import fcntl
+import hashlib
 import io
 import json
 import math
@@ -12,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 import numpy as np
 from PIL import Image
@@ -21,6 +24,8 @@ from setup_deps import ROOT, require, sha256
 BUNDLES = Path("runs/bundles")
 MANIFEST = "bundle.json"
 SEAL = "bundle.sha256"
+NEGATIVES = {"SYNC_HAZARD": 3, "VALIDATION_MISSING": 5, "INACTIVE_MOTION": 3,
+             "GPU_BUSY": 5, "VRAM_CAP": 4}
 
 
 def read(path):
@@ -35,16 +40,127 @@ def tree():
     return subprocess.check_output(["git", "write-tree"], text=True).strip()
 
 
-def inventory(root):
+def inventory(root, *, bundle=False):
+    require(root.is_dir() and not root.is_symlink(), f"expected regular directory: {root}")
     files = {}
     for path in sorted(root.rglob("*")):
         name = path.relative_to(root).as_posix()
         require(not path.is_symlink(), f"unexpected symlink: {name}")
-        if path.is_dir() or name in (MANIFEST, SEAL):
+        if path.is_dir() or (bundle and name in (MANIFEST, SEAL)):
             continue
         require(path.is_file(), f"not a regular file: {name}")
         files[name] = sha256(path)
     return files
+
+
+def atomic_write(path, text):
+    # Keep interrupted writes out of the artifact inventory.
+    with tempfile.NamedTemporaryFile("w", dir=BUNDLES, delete_on_close=False) as pending:
+        pending.write(text)
+        pending.close()
+        Path(pending.name).replace(path)
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def artifact_hashes(root, outputs):
+    files = {}
+    for name in outputs:
+        path = root / name
+        require(not path.is_symlink(), f"unsafe phase output: {name}")
+        if path.is_file():
+            files[name] = sha256(path)
+        else:
+            children = inventory(path)
+            require(children, f"empty phase output: {name}")
+            files.update({f"{name}/{child}": digest for child, digest in children.items()})
+    return files
+
+
+class Phases:
+    """Only the calling code declares commands and owns paths. The journal is data."""
+
+    def __init__(self, root, resume, workload):
+        self.root = root
+        self.journal = root.with_name(f".{root.name}.phases.json")
+        self.workload = workload
+        self.records = {}
+        self.completed = []
+        require(not self.journal.is_symlink() and not (root / MANIFEST).is_symlink() and
+                not (root / SEAL).is_symlink(), "unsafe resume path")
+        if resume:
+            require(not (root / SEAL).exists(), "frozen label, use a new label")
+            require(self.journal.is_file(), "no phase journal for this label")
+            state = read(self.journal)
+            require(state["schema"] == 1 and state["workload"] == workload and isinstance(state["phases"], dict),
+                    "different workload, use the original options or a new label")
+            self.records = state["phases"]
+        else:
+            self.save()
+
+    def save(self):
+        state = {"schema": 1, "workload": self.workload, "phases": self.records}
+        atomic_write(self.journal, json.dumps(state, indent=2) + "\n")
+
+    def run(self, key, inputs, binaries, outputs, action):
+        """Bind each phase to its own inputs and tools, including untracked file bytes."""
+        require(outputs and len(set(outputs)) == len(outputs) and
+                all(Path(name).name == name and name not in ("", ".", "..", MANIFEST, SEAL)
+                    for name in outputs) and
+                all(key != p["phase_key"] and not set(outputs).intersection(p["artifacts"])
+                    for p in self.completed), "invalid or overlapping phase outputs")
+        require(all(not (self.root / name).is_symlink() for name in outputs), "unsafe phase output")
+
+        def binding():
+            tools = {name: sha256(path) for name, path in binaries.items()}
+            signature = fingerprint([key, inputs(), tools, outputs])
+            return {"phase_key": key, "inputs_sha256": signature, "binaries_sha256": tools}
+
+        spec = binding()
+        previous = self.records.get(key)
+        if (previous and type(previous.get("exit_code")) is int and previous["exit_code"] == 0 and
+                all(previous.get(k) == v for k, v in spec.items())):
+            try:
+                cached = {**spec, "exit_code": 0, "artifacts": artifact_hashes(self.root, outputs)}
+            except (OSError, ValueError):
+                cached = None
+            if cached == previous:
+                print(f"reuse {key}", file=sys.stderr)
+                self.completed.append({**spec, "exit_code": 0, "artifacts": list(outputs)})
+                return
+
+        print(f"run {key}", file=sys.stderr)
+        # Invalidate first, even if a signal arrives during cleanup or the command.
+        record = self.records[key] = {**spec, "exit_code": None, "artifacts": {}}
+        self.save()
+        try:
+            for name in outputs:
+                path = self.root / name
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+            action()
+            require(binding() == spec, f"inputs changed during {key}")
+            record.update(artifacts=artifact_hashes(self.root, outputs), exit_code=0)
+        except subprocess.CalledProcessError as error:
+            record["exit_code"] = error.returncode
+            raise
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            record["exit_code"] = 2
+            raise
+        finally:
+            self.save()
+        self.completed.append({**spec, "exit_code": 0, "artifacts": list(outputs)})
+
+    def files(self):
+        files = inventory(self.root, bundle=True)
+        expected = {name: digest for entry in self.completed
+                    for name, digest in self.records[entry["phase_key"]]["artifacts"].items()}
+        require(files == expected, "changed or unexpected phase artifacts")
+        return files
 
 
 def changed_pixels(a, b):
@@ -130,8 +246,7 @@ def summary(root, files):
     require(checks["binaries"] == capture["binaries_sha256"] and
             all(binaries[name] == checks["binaries"][name]
                 for name in ("rendercheck", "wind_editor", "worldctl")), "stale capture binaries")
-    for code, expected in (("SYNC_HAZARD", 3), ("VALIDATION_MISSING", 5), ("INACTIVE_MOTION", 3),
-                           ("GPU_BUSY", 5), ("VRAM_CAP", 4)):
+    for code, expected in NEGATIVES.items():
         raw = read(proof / f"{code}.json")
         require(raw["code"] == code and raw["exit_code"] == expected and
                 f"proof/{code}.stderr.txt" in files, f"missing negative evidence: {code}")
@@ -178,77 +293,222 @@ def summary(root, files):
     return result
 
 
-def verify(path, pin=None):
+def verified_bundle(path, pin=None):
     root = path.parent
     require(path.name == MANIFEST and path.is_file() and (root / SEAL).is_file()
             and not path.is_symlink() and not (root / SEAL).is_symlink(),
             "expected regular bundle.json and bundle.sha256")
-    digest = sha256(path)
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
     require(digest == (root / SEAL).read_text().strip() and (pin is None or digest == pin),
             "bundle.json SHA-256 mismatch")
-    data = read(path)
+    data = json.loads(raw)
     require(data["schema"] == 1 and re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", data["git_tree"]),
             "invalid schema or tree")
-    files = inventory(root)
+    files = inventory(root, bundle=True)
     for name in sorted(files.keys() | data["files"].keys()):
         require(name in files and files[name] == data["files"].get(name), f"SHA-256 mismatch: {name}")
     if "evidence/git-tree" in files:
         require((root / "evidence/git-tree").read_text().strip() == data["git_tree"],
                 "stale supplemental evidence")
-    for key, value in summary(root, files).items():
+    measured = summary(root, files)
+    require(("pbr" in data) == ("pbr" in measured), "inconsistent PBR evidence")
+    for key, value in measured.items():
         require(data[key] == value, f"inconsistent {key}")
-    return data
+    if {"phases", "git_head", "git_head_tree"} & data.keys():
+        require(all(re.fullmatch("[0-9a-f]{40}", data[key]) for key in ("git_head", "git_head_tree")),
+                "invalid Git HEAD or commit tree")
+        verify_phases(data)
+    return data, digest
 
 
-def create(label, pbr=False, reference=None, look=None, *, terrain=False, evidence=None, strace=None):
+def verify(path, pin=None):
+    return verified_bundle(path, pin)[0]
+
+
+def verify_phases(data):
+    seen = set()
+    owned = set()
+    for phase in data["phases"]:
+        key = phase["phase_key"]
+        require(key not in seen and re.fullmatch("[a-zA-Z0-9_.-]+", key) and
+                type(phase["exit_code"]) is int and phase["exit_code"] == 0 and
+                re.fullmatch("[0-9a-f]{64}", phase["inputs_sha256"]) and
+                all(re.fullmatch("[0-9a-f]{64}", h) for h in phase["binaries_sha256"].values()),
+                "invalid phase record")
+        seen.add(key)
+        if key == "release" or "proof" in phase["artifacts"]:
+            require(all(phase["binaries_sha256"].get(name) == digest
+                        for name, digest in data["binaries_sha256"].items()), "stale phase binaries")
+        outputs = phase["artifacts"]
+        require(isinstance(outputs, list) and outputs and len(set(outputs)) == len(outputs)
+                and not owned.intersection(outputs),
+                "missing or overlapping phase artifacts")
+        owned.update(outputs)
+    require(owned == {name.split("/")[0] for name in data["files"]} and
+            {"release", "source", "bench_rebuild"} <= seen, "incomplete phase manifest")
+
+
+def head():
+    return subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD^{tree}"],
+                                   cwd=ROOT, text=True).splitlines()
+
+
+def run_script(root, script, *args):
+    log = root / f"{script}.log"
+    with log.open("x") as stream:
+        proc = subprocess.run([sys.executable, "-B", f"scripts/{script}.py", *args],
+                              stdout=stream, stderr=subprocess.STDOUT)
+    print(log.read_text(), file=sys.stderr, end="")
+    proc.check_returncode()
+
+
+def create(label, pbr=False, reference=None, look=None, *, terrain=False, evidence=None, strace=None,
+           resume=False):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", label), "invalid label")
-    source = tree()
-    root = BUNDLES / label
     require(BUNDLES.resolve() == ROOT / BUNDLES, "unsafe bundles directory")
-    root.mkdir(parents=True, exist_ok=False)
-    # Run the copied tools so later links in the build tree cannot swap them mid-run.
+    root = BUNDLES / label
+    source = tree()
+    commit, committed_tree = head()
+    workload = {"scene": "pbr" if pbr else "terrain" if terrain else "calibration",
+                "evidence": bool(evidence), "look": bool(look)}
+    continuing = resume and root.exists()
+    if not continuing:
+        root.mkdir(parents=True, exist_ok=False)
+    # Serialize writers for just this label. No graphics lock is involved.
+    directory = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        phases = Phases(root, continuing, workload)
+        collect(phases, source, pbr, reference, look, terrain, evidence, strace)
+        require(source == tree() and head() == [commit, committed_tree], "source changed during run")
+        files = phases.files()
+        data = {"schema": 1, "git_head": commit, "git_head_tree": committed_tree, "git_tree": source,
+                "phases": phases.completed, **summary(root, files), "files": files}
+        verify_phases(data)
+        path = root / MANIFEST
+        atomic_write(path, json.dumps(data, indent=2, allow_nan=False) + "\n")
+        atomic_write(root / SEAL, sha256(path) + "\n")
+        for item in root.rglob("*"):
+            item.chmod(item.stat().st_mode & 0o555)
+        root.chmod(root.stat().st_mode & 0o555)
+        phases.journal.unlink()
+        return path
+    finally:
+        os.close(directory)
+
+
+def collect(phases, source, pbr, reference, look, terrain, evidence, strace):
+    root = phases.root
+
+    def checked_tree():
+        require(tree() == source, "source changed during run")
+        return source
+
+    # Always refresh the incremental build before deciding which binary hashes match.
     subprocess.run(["cmake", "--build", "--preset", "release", "-j", "12"],
                    stdout=sys.stderr, check=True)
-    shutil.copytree("build/release/bin", root / "bin", symlinks=True)
-    require(all(p.is_file() and not p.is_symlink() for p in (root / "bin").iterdir()),
+    release = Path("build/release/bin")
+    binaries = {p.name: p for p in release.iterdir()}
+    require(binaries and all(p.is_file() and not p.is_symlink() for p in binaries.values()),
             "expected regular release binaries")
-    # Export the staged tree, including the review scripts themselves.
-    archive = subprocess.check_output(["git", "archive", "--format=tar", source])
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(root / "source", filter="data")
+    phases.run("release", lambda: {}, binaries, ["bin"],
+               lambda: shutil.copytree(release, root / "bin", symlinks=True))
+    require(inventory(root / "bin") == inventory(release), "stale copied binaries")
+
+    def export():
+        archive = subprocess.check_output(["git", "archive", "--format=tar", source])
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(root / "source", filter="data")
+
+    phases.run("source", checked_tree, {}, ["source"], export)
     if evidence:
         folder = evidence.resolve(strict=True)
         require(folder.is_relative_to(ROOT / "runs") and not folder.is_relative_to(BUNDLES.resolve())
                 and not root.resolve().is_relative_to(folder), "expected independent evidence under runs/")
         require((folder / "git-tree").read_text().strip() == source, "stale supplemental evidence")
-        shutil.copytree(folder, root / "evidence", symlinks=True)
-    capture = ["verify_terrain", "--bench", "--clip"] if terrain else ["bench_capture"]
-    rebuild = ["bench_rebuild", "--out", root / "rebuild.json"]
+        phases.run("evidence", lambda: inventory(folder), {}, ["evidence"],
+                   lambda: shutil.copytree(folder, root / "evidence", symlinks=True))
+
+    tools = {name: root / "bin" / name for name in binaries}
+    tools["python"] = Path(sys.executable)
+    if pbr:
+        from pbr_bundle import collect as outdoor
+        inputs = [p for p in (reference, look) if p]
+        require(all(p.resolve().is_relative_to(ROOT / "runs") and
+                    not root.resolve().is_relative_to(p.resolve()) and
+                    not p.resolve().is_relative_to(root.resolve()) for p in inputs),
+                "expected independent reference directories under runs/")
+        outputs = ["proof", "legacy", "qa", "reference"] + (["look"] if look else [])
+        phases.run("pbr", lambda: [checked_tree(), inventory(Path(".cache/pbr")),
+                                   [inventory(p) for p in inputs]], tools, outputs,
+                   lambda: outdoor(root, reference, look))
+    else:
+        script = "verify_terrain" if terrain else "bench_capture"
+        args = (["--bench", "--clip"] if terrain else []) + ["--bin", root / "bin", "--out", root / "proof"]
+        phases.run(script, lambda: [checked_tree(), list(map(str, args))], tools, ["proof", f"{script}.log"],
+                   lambda: run_script(root, script, *args))
+
+    rebuild = ["--out", root / "rebuild.json"]
+    compilers = {tool: Path(shutil.which(tool)) for tool in ("clang++", "cmake", "ninja")}
+    compilers["python"] = Path(sys.executable)
     if strace:
         rebuild.extend(["--strace", strace])
-    if pbr:
-        from pbr_bundle import collect
-        collect(root, reference, look)
-        commands = [rebuild]
+        compilers["strace"] = strace
+    phases.run("bench_rebuild", lambda: [checked_tree(), list(map(str, rebuild))], compilers,
+               ["rebuild.json", "bench_rebuild.log"], lambda: run_script(root, "bench_rebuild", *rebuild))
+
+
+def handoff(path, pin=None):
+    data, digest = verified_bundle(path, pin)
+    commit = data.get("git_head")
+    note = ""
+    if commit is None and "evidence/commit" in data["files"]:
+        commit = (path.parent / "evidence/commit").read_text().strip()
+        require(re.fullmatch("[0-9a-f]{40}", commit) and
+                subprocess.check_output(["git", "rev-parse", "--verify", commit + "^{tree}"],
+                                        cwd=ROOT, text=True).strip() == data["git_tree"],
+                "legacy evidence commit does not match the reviewed tree")
+        note = " (legacy bundle, matched evidence commit)"
+    elif commit is None:
+        # Legacy bundles have only the exported tree. Never substitute an unrelated checkout.
+        history = subprocess.check_output(["git", "log", "--all", "--format=%H %T"],
+                                          cwd=ROOT, text=True).splitlines()
+        matches = {line.split()[0] for line in history if line.endswith(" " + data["git_tree"])}
+        require(len(matches) == 1, "legacy bundle has no unique matching Git commit")
+        commit = matches.pop()
+        note = " (legacy bundle, matched by tree)"
     else:
-        commands = [capture + ["--bin", root / "bin", "--out", root / "proof"], rebuild]
-    for command in commands:
-        script, *args = command
-        with (root / f"{script}.log").open("w") as log:
-            proc = subprocess.run([sys.executable, "-B", f"scripts/{script}.py", *args],
-                                  stdout=log, stderr=subprocess.STDOUT)
-        print((root / f"{script}.log").read_text(), file=sys.stderr, end="")
-        proc.check_returncode()
-    require(source == tree(), "source changed during run")
-    files = inventory(root)
-    data = {"schema": 1, "git_tree": source, **summary(root, files), "files": files}
-    path = root / MANIFEST
-    path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
-    (root / SEAL).write_text(sha256(path) + "\n")
-    for item in root.rglob("*"):
-        item.chmod(item.stat().st_mode & 0o555)
-    root.chmod(root.stat().st_mode & 0o555)
-    return path
+        if (ROOT / ".git").exists():
+            committed = subprocess.check_output(["git", "rev-parse", "--verify", commit + "^{tree}"],
+                                                cwd=ROOT, text=True).strip()
+            require(committed == data["git_head_tree"], "commit tree does not match Git HEAD")
+        if data["git_head_tree"] != data["git_tree"]:
+            note = " (base commit, reviewed tree includes staged edits)"
+    require(re.fullmatch("[0-9a-f]{40}", commit), "expected a full SHA-1 Git commit")
+    ctests = sum(data["pbr"]["ctests"].values()) if "pbr" in data else 0
+    if "evidence/cpu.json" in data["files"]:
+        cpu = read(path.parent / "evidence/cpu.json")
+        require(cpu["status"] == "PASS" and cpu["exit_code"] == 0 and
+                all(cmd["exit"] == 0 for cmd in cpu["commands"]), "failed CPU evidence")
+        for preset in cpu["presets"].values():
+            cases = preset["passed"]
+            require(isinstance(cases, list) and all(isinstance(case, str) and case for case in cases)
+                    and len(cases) == len(set(cases)), "invalid CPU test count")
+            ctests += len(cases)
+    samples = read(path.parent / "rebuild.json")["samples"]
+    tests = sum("test_exit" in s for s in samples)
+    require(all(type(s.get("test_exit", 0)) is int and s.get("test_exit", 0) == 0 for s in samples),
+            "failed rebuild test")
+    return "\n".join([
+        "## Acceptance handoff", "",
+        f"- Git HEAD `{commit}`{note}",
+        f"- Git tree `{data['git_tree']}`",
+        f"- Bundle SHA-256 `{digest}`",
+        f"- Files verified {len(data['files'])}",
+        f"- Tests verified {len(NEGATIVES)} negative controls, {tests} rebuild tests, {ctests} CTest cases",
+        "- Verification **PASS**",
+    ])
 
 
 def compare(old, new):
@@ -276,7 +536,10 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--label", help="new directory name under runs/bundles")
     modes.add_argument("--verify", type=Path, metavar="BUNDLE.JSON")
+    modes.add_argument("--handoff", type=Path, metavar="BUNDLE.JSON",
+                       help="verify and print a Markdown handoff for a frozen bundle")
     modes.add_argument("--compare", type=Path, nargs=2, metavar=("OLD", "NEW"))
+    parser.add_argument("--resume", action="store_true", help="reuse intact phases of an unfinished --label")
     parser.add_argument("--sha256", help="require the reviewer's external manifest pin")
     scenes = parser.add_mutually_exclusive_group()
     scenes.add_argument("--pbr", action="store_true", help="measure the scanned outdoor scene")
@@ -286,21 +549,27 @@ def main():
     parser.add_argument("--evidence", type=Path, help="additional run directory with a git-tree file")
     parser.add_argument("--strace", type=Path, help="trace CPU device access during the rebuild proof")
     args = parser.parse_args()
-    if args.sha256 and not args.verify:
-        parser.error("--sha256 requires --verify")
+    if args.sha256 is not None and not (args.verify or args.handoff):
+        parser.error("--sha256 requires --verify or --handoff")
+    if args.resume and not args.label:
+        parser.error("--resume requires --label")
     if not args.label and (args.terrain or args.evidence or args.strace):
         parser.error("--terrain, --evidence and --strace require --label")
     if (args.pbr and not args.label) or ((args.reference or args.look_references) and not args.pbr):
         parser.error("use --label NAME --pbr with optional --reference and --look-references")
+    if args.handoff:
+        print(handoff(args.handoff, args.sha256))
+        return
     if args.compare:
         result = compare(*args.compare)
     else:
         if args.label is not None:
             os.chdir(ROOT)
         path = args.verify or create(args.label, args.pbr, args.reference, args.look_references,
-                                     terrain=args.terrain, evidence=args.evidence, strace=args.strace)
-        data = verify(path, args.sha256)
-        result = {"bundle": os.path.relpath(path), "sha256": sha256(path), "file_count": len(data["files"]),
+                                     terrain=args.terrain, evidence=args.evidence, strace=args.strace,
+                                     resume=args.resume)
+        data, digest = verified_bundle(path, args.sha256)
+        result = {"bundle": os.path.relpath(path), "sha256": digest, "file_count": len(data["files"]),
                   "metrics": data["metrics"], "changed_rgb_pixels": data["changed_rgb_pixels"]}
         for kind in ("pbr", "terrain"):
             if kind in data:
