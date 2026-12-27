@@ -39,20 +39,18 @@ add_library(wind_imgui STATIC "${imgui}/imgui.cpp" "${imgui}/imgui_widgets.cpp"
 target_include_directories(wind_imgui SYSTEM PUBLIC "${imgui}" "${imgui}/backends")
 target_link_libraries(wind_imgui PUBLIC SDL3::SDL3-static)
 
+find_program(WIND_SPIRV_CROSS spirv-cross REQUIRED)
 find_program(WIND_SPIRV_VAL spirv-val REQUIRED)
 set(slangc "${WIND_DEPS_DIR}/slang/bin/slangc")
 function(wind_shader source stage entry)
   set(spv "${CMAKE_CURRENT_BINARY_DIR}/shaders/${entry}.spv")
   set(header "${CMAKE_CURRENT_BINARY_DIR}/shaders/${entry}.hpp")
-  add_custom_command(OUTPUT "${header}" "${spv}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/shaders"
-    COMMAND "${slangc}" "${CMAKE_CURRENT_SOURCE_DIR}/${source}" -entry "${entry}"
-            -stage "${stage}" -target spirv -profile spirv_1_6 -emit-spirv-directly
-            -fvk-use-entrypoint-name -O3 -o "${spv}"
-    COMMAND "${WIND_SPIRV_VAL}" --target-env vulkan1.3 "${spv}"
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/embed_spirv.py"
-            "${entry}" "${spv}" "${header}"
-    DEPENDS "${source}" "${slangc}" "${PROJECT_SOURCE_DIR}/scripts/embed_spirv.py" ${ARGN}
+  add_custom_command(OUTPUT "${header}" "${spv}" "${CMAKE_CURRENT_BINARY_DIR}/shaders/${entry}.json"
+    COMMAND "${Python3_EXECUTABLE}" -B scripts/shader.py "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
+            "${stage}" "${entry}" "${spv}" "${header}" "${slangc}" "${WIND_SPIRV_VAL}" "${WIND_SPIRV_CROSS}"
+    DEPENDS "${source}" "${slangc}" "${PROJECT_SOURCE_DIR}/scripts/shader.py" ${ARGN}
+            "${WIND_SPIRV_VAL}" "${WIND_SPIRV_CROSS}"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     VERBATIM)
   set_property(DIRECTORY APPEND PROPERTY WIND_SHADER_HEADERS "${header}")
 endfunction()

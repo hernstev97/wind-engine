@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "asset_id": "boulder_01",
+  "manifest_sha256": "73bf8917bee44b2a39016d481fbcec21b864ed6ca15bd8f4c2244182049a070b",
+  "mesh_sha256": "ea244dcf4bc546d7da0c1ce7ce5aba4a94aceca04a94157d3ce91f39dcf37fc8",
+  "axes": "x,-z,y",
+  "material_slot": 0,
+  "meters_min": [
+    -0.7481597065925598,
+    -0.8818937540054321,
+    -0.07364296913146973
+  ],
+  "meters_max": [
+    0.5239759087562561,
+    0.9484404921531677,
+    0.9301872253417969
+  ],
+  "normal_map": "OpenGL",
+  "tangents": "MikkTSpace",
+  "recovered_tangents": 1,
+  "triangles": 66122,
+  "validated_corners": 198366,
+  "resolution": 4096,
+  "mips": 13,
+  "maps": {
+    "rock-color.rgba": "9602b7d8c9fa248cc4c893934769e76d67928ac24166b41c98ca154fde47d6d0",
+    "rock-normal.rgba": "834305426e77ffa4c7af6a9bcf123d5c4c822889d3631f1cd430aa00ba8335ce",
+    "ground-color.rgba": "5d29499a254a349623d142117ee94bce4d64afb2527d8f9610bf0f28ee062a2b",
+    "ground-normal.rgba": "519a054b90042c3a685dd8d6ce792c54dd64012284c5df80d6860f5dac2510f0"
+  }
+}

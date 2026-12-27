@@ -1,12 +1,7 @@
-// One set of pushes for the culling, shadow and G-buffer stages. Distances are meters.
-struct View {
-    float3 eye; float angle;
-    float3 right; float scaleX;
-    float3 up; float scaleY;
-    float3 forward; float nearClip;
-    float farClip; uint drawCount; uint shadows; uint padding;
-};
-[[vk::push_constant]] ConstantBuffer<View> camera;
+#include "view.slang"
+#include "shadow_pcf.slang"
+#include "sky_hillaire.slang"
+#include "pbr_metallic_roughness.slang"
 
 struct Bounds {
     float3 center; float radius;
@@ -40,6 +35,10 @@ struct Vertex {
     [[vk::location(3)]] uint id;
     [[vk::location(4)]] float3 pivot;
     [[vk::location(5)]] float moving;
+    [[vk::location(6)]] float2 uv;
+    [[vk::location(7)]] float4 tangent;
+    [[vk::location(8)]] float metal;
+    [[vk::location(9)]] float emission;
 };
 
 struct Varying {
@@ -48,6 +47,10 @@ struct Varying {
     [[vk::location(1)]] float3 normal;
     [[vk::location(2)]] float4 material;
     [[vk::location(3)]] nointerpolation uint id;
+    [[vk::location(4)]] float2 uv;
+    [[vk::location(5)]] float4 tangent;
+    [[vk::location(6)]] nointerpolation float metal;
+    [[vk::location(7)]] nointerpolation float emission;
 };
 
 float3 turn(float3 p, float moving) {
@@ -57,16 +60,8 @@ float3 turn(float3 p, float moving) {
 }
 
 float3 positionOf(Vertex v) {
+    if (v.moving < 0) return v.position + float3(0,camera.travel,0);
     return v.moving > 0 ? v.pivot + turn(v.position - v.pivot, v.moving) : v.position;
-}
-
-static const float3 towardLight = normalize(float3(-0.74, -0.55, 1.0));
-static const float3 lightRight = normalize(cross(-towardLight, float3(0,0,1)));
-static const float3 lightUp = cross(lightRight, -towardLight);
-
-float3 lightPoint(float3 p) {
-    return float3(dot(p, lightRight) / 8.0, -dot(p, lightUp) / 8.0,
-                  0.5 - dot(p, towardLight) / 32.0);
 }
 
 [shader("vertex")]
@@ -78,7 +73,11 @@ float4 shadowMain(Vertex v) : SV_Position {
 Varying vertexMain(Vertex v) {
     Varying result;
     result.world = positionOf(v);
-    result.normal = turn(v.normal, v.moving);
+    result.normal = turn(v.normal, max(v.moving, 0));
+    result.uv = v.uv;
+    result.tangent = v.tangent;
+    result.metal = v.metal;
+    result.emission = v.emission;
     result.material = v.material;
     result.id = v.id;
     float3 rel = result.world - camera.eye;
@@ -87,22 +86,6 @@ Varying vertexMain(Vertex v) {
     result.position = float4(dot(rel, camera.right) * camera.scaleX,
                              -dot(rel, camera.up) * camera.scaleY, depth, z);
     return result;
-}
-
-[[vk::binding(2,0)]] Texture2D<float> shadowMap;
-[[vk::binding(3,0)]] SamplerComparisonState shadowSampler;
-
-float sunVisibility(float3 p, float3 n) {
-    float3 projected = lightPoint(p + n * 0.007);
-    if (camera.shadows == 0 || any(abs(projected.xy) > 0.995)) return 1.0;
-    float2 uv = projected.xy * 0.5 + 0.5;
-    float sum = 0.0;
-    [unroll] for (int j = -1; j <= 1; ++j) {
-        [unroll] for (int i = -1; i <= 1; ++i) {
-            sum += shadowMap.SampleCmpLevelZero(shadowSampler, uv + float2(i,j) / 2048.0, projected.z - 0.00035);
-        }
-    }
-    return sum / 9.0;
 }
 
 float grid(float2 xy) {
@@ -124,39 +107,36 @@ float3 terrain(float3 p, float3 n, float3 base) {
 }
 
 struct Output {
-    float4 color : SV_Target0;
+    float4 direct : SV_Target0;
     uint id : SV_Target1;
     float4 albedoRoughness : SV_Target2;
     float4 normals : SV_Target3;
-    float4 lighting : SV_Target4;
+    float4 geometry : SV_Target4;
+    float4 indirect : SV_Target5;
 };
-
-float3 encode(float3 linearValue) {
-    float3 x = saturate(linearValue);
-    return select(x <= 0.0031308, 12.92 * x, 1.055 * pow(x, 1.0 / 2.4) - 0.055);
-}
 
 [shader("fragment")]
 Output pixelMain(Varying input) {
     float3 n = normalize(input.normal);
     float3 v = normalize(camera.eye - input.world);
-    float3 base = input.material.rgb;
-    if (input.id == 1) base = terrain(input.world, n, base);
-    float rough = input.material.a;
+    Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
+    if (input.id == 1) {
+        if (enabled(1)) mat = groundMaterial(input.world, n);
+        else mat.base = terrain(input.world, n, mat.base);
+    } else if (abs(input.tangent.w) > .5) {
+        mat = scanMaterial(input.uv, n, input.tangent);
+    }
     float shadow = sunVisibility(input.world, n);
-    float diffuse = saturate(dot(n, towardLight)) * shadow;
-    float3 hemi = lerp(float3(0.18, 0.119, 0.087), float3(0.345, 0.46, 0.54), n.z * 0.5 + 0.5);
-    float3 irradiance = hemi + diffuse * float3(0.874,0.726,0.53);
-    float highlight = pow(saturate(dot(n, normalize(towardLight + v))), 8 + 120 * (1 - rough));
-    float specular = (1 - rough) * (0.34 * highlight * shadow + 0.12 * pow(1 - saturate(dot(n, v)), 4.0));
-    float3 lit = base * irradiance + specular;
-    float fog = smoothstep(14.0, 34.0, length(camera.eye - input.world));
-    lit = lerp(lit, float3(0.01,0.029,0.05), fog);
+    float3 l = camera.towardLight;
+    float3 direct = directBrdf(mat,v,l) * shadow * sunlight[9].rgb;
+    // A tangent detail normal must not illuminate the back side of a solid.
+    direct *= smoothstep(-.02, .04, dot(n,l));
     Output o;
-    o.color = float4(encode(lit), 1);
+    o.direct = float4(direct + mat.base * input.emission, 1);
     o.id = input.id;
-    o.albedoRoughness = float4(encode(base), rough);
-    o.normals = float4(n * 0.5 + 0.5, 1);
-    o.lighting = float4(encode(irradiance * 0.65), 1);
+    o.albedoRoughness = float4(srgb(mat.base), mat.rough);
+    o.normals = float4(mat.normal * .5 + .5, mat.ao);
+    o.geometry = float4(n * .5 + .5, shadow);
+    o.indirect = float4(indirectBrdf(mat,input.world,v), mat.metal);
     return o;
 }

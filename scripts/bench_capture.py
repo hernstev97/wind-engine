@@ -81,23 +81,23 @@ def reloads(proof):
     return result
 
 
-def cold_starts(proof):
+def cold_starts(proof, scene=SCENE, poses=VIEWS, verify=verify_views, motion=motion_metrics):
     # No performance series without separately validated render, sync probe and motion checks.
     reference = json.loads((proof.out / "before/report.json").read_text())
     live_metrics(reference, validated=True)
-    motion_metrics(reference)
+    motion(reference)
     series = []
     fingerprints = set()
     for tick in range(31):
         folder = proof.out / ("warmup" if not tick else f"start-{tick:02}")
-        report, ms = proof.capture(SCENE, folder, "--tick", str(tick), "--verify-motion")
+        report, ms = proof.capture(scene, folder, "--tick", str(tick), "--verify-motion")
         live_metrics(report)
-        motion_metrics(report)
+        motion(report)
         check(report["tick"] == report["motion_tick"] == tick, "Wrong simulation time")
         check(report["hashes"]["binary"] == reference["hashes"]["binary"] and
               report["device"] == reference["device"], "Benchmark configuration changed")
         # Timed process already encoded and decoded every PNG. Recheck all files independently.
-        views = verify_views(folder, report)
+        views = verify(folder, report)
         for view in views:
             for name in ("rgb.png", "id.u32.bin", "depth.f32.bin"):
                 digest = view["files_sha256"][name]
@@ -108,6 +108,7 @@ def cold_starts(proof):
             warmup_ms = ms
             continue
         fields = ["exit_code", "tick", "world_hash", "changed_moving_pixels", "tip_displacement_m",
+                  "displacement_m", "motion_sample_ticks",
                   "vram_used_bytes", "vram_peak_bytes", "vram_budget_bytes", "budget_checks"]
         series.append({**{k: report[k] for k in fields}, "wall_ms": ms,
                        "gpu_ms": [v["gpu_ms"] for v in report["views"]],
@@ -122,7 +123,7 @@ def cold_starts(proof):
               "msaa": reference["samples"], "budget_source": reference["budget_source"],
               "warmup_ms_excluded": warmup_ms, "validation_during_series": False,
               "timing": "spawn through process exit, including write and LodePNG readback",
-              "scene_sha256": sha(SCENE), "views_sha256": sha(VIEWS),
+              "scene_sha256": sha(scene), "views_sha256": sha(poses),
               "binaries_sha256": proof.binaries, "samples": series, "nearest_rank_p95_ms": duration,
               "limit_ms_exclusive": 2000, "peak_bytes": max(s["vram_peak_bytes"] for s in series),
               "minimum_headroom_bytes": min(s["vram_budget_bytes"] - s["vram_peak_bytes"]

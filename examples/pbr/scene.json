@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "commands": [
+    {"schema": 1, "id": "rock", "op": "place", "prefab": "boulder_01", "position_mm": [-30, 155, -105]},
+    {"schema": 1, "id": "porcelain-05", "op": "place", "prefab": "dielectric-05", "position_mm": [-945, -990, 94]},
+    {"schema": 1, "id": "porcelain-25", "op": "place", "prefab": "dielectric-25", "position_mm": [-710, -990, 94]},
+    {"schema": 1, "id": "porcelain-50", "op": "place", "prefab": "dielectric-50", "position_mm": [-475, -990, 94]},
+    {"schema": 1, "id": "porcelain-85", "op": "place", "prefab": "dielectric-85", "position_mm": [-240, -990, 94]},
+    {"schema": 1, "id": "copper-05", "op": "place", "prefab": "metal-05", "position_mm": [40, -990, 94]},
+    {"schema": 1, "id": "copper-25", "op": "place", "prefab": "metal-25", "position_mm": [275, -990, 94]},
+    {"schema": 1, "id": "copper-50", "op": "place", "prefab": "metal-50", "position_mm": [510, -990, 94]},
+    {"schema": 1, "id": "copper-85", "op": "place", "prefab": "metal-85", "position_mm": [745, -990, 94]},
+    {"schema": 1, "id": "gray", "op": "place", "prefab": "gray-card", "position_mm": [1025, -990, 115]},
+    {"schema": 1, "id": "start", "op": "play"}
+  ]
+}

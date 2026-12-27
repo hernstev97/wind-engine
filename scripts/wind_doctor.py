@@ -118,6 +118,7 @@ def main():
         for name in ("clang++", "ninja", "cmake", "sccache", "mold", "clang-format", "clang-tidy",
                      "spirv-val"):
             report["tools"][name] = checked(name, "--version")
+        report["tools"]["spirv-cross"] = checked("spirv-cross", "--revision")
         report["code"] = "DEPENDENCIES"
         report["dependencies"] = checked(sys.executable, "scripts/setup_deps.py", "--check-ready")
         report["tools"]["slangc"] = checked(".cache/deps/slang/bin/slangc", "-version")

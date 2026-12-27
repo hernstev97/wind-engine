@@ -24,7 +24,7 @@ ARCHIVES = CACHE / "downloads"
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 CPU = {"jolt", "json"}
 FULL = CPU | {"sdl", "imgui", "vulkan-headers", "loader", "volk", "vma", "lodepng",
-              "fastgltf", "simdjson", "slang", "validation"}
+              "fastgltf", "simdjson", "simdutf", "mikktspace", "sha256", "slang", "validation"}
 
 
 def require(condition, message):

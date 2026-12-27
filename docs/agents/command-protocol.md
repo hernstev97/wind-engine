@@ -28,6 +28,7 @@ worldctl apply world.json --command op.json --out next.json
 worldctl inspect next.json --id lake-01
 worldctl replay next.json --inputs run.json --ticks 600 --report cpu.json
 rendercheck capture next.json --inputs run.json --tick 180 --views views-3.json --out run-001
+wind_import .cache/pbr/source runs/rock.mesh
 ```
 
 ## Contract & Determinism Rules
@@ -44,8 +45,15 @@ rendercheck capture next.json --inputs run.json --tick 180 --views views-3.json 
 * **Atomic saves:** Write to temporary file + atomic rename. Savegames store base world hash, schema/generator version, tick, sorted event state, and deltas for trails/fractures/bodies. Unknown future versions fail cleanly without touching the original file.
 * **Hot reload:** Rebuild only dirty chunks; swap shaders only after reflected descriptor-layout match; retire old GPU resources strictly after their last fence completes. Broken edits keep the last valid frame visible and flag the rejected revision.
 
+The offline scan importer also emits `asset_id`. Missing provenance
+(`LICENSE_REQUIRED`), data differing from declared hashes (`ASSET_HASH`)
+and malformed documents (`INVALID_GLTF`) return 2. A rejected import leaves
+the last published mesh intact. See the [outdoor reference](../reference/pbr.md)
+for the supported subset.
+
 ## WIND-4 outlook
 
-Plan live reload for scenes, shaders and assets, live IPC undo through the
-same transaction history, and a one-click editor GPU pause that releases
-the lock for captures. These are future editor requirements.
+Broader asset and shader reload, live IPC undo through the same transaction
+history and a one-click editor GPU pause remain future editor requirements.
+The [calibration window](rendercheck.md) already watches scene revisions,
+scan input validity and one reflected compute entry.

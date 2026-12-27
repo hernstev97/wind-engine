@@ -2,6 +2,8 @@
 
 #include "failure.hpp"
 #include "output.hpp"
+#include "reload.hpp"
+#include "scan.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <span>
@@ -33,8 +36,9 @@ using Cameras = std::array<render::Camera, 3>;
 struct Arguments {
   fs::path scene{"examples/calibration/scene.json"};
   fs::path views{"examples/calibration/views.json"};
-  fs::path output, inputs;
+  fs::path output, inputs, shader;
   render::Options gpu;
+  render::Effects effects;
   std::optional<std::uint64_t> tick;
   std::uint64_t frames{};
   bool watch{}, verify_motion{}, freeze{}, shadows{true};
@@ -99,12 +103,32 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       if (config.gpu.cap_bytes == 0) {
         invalid("VRAM cap must be in [1, 4096] MiB");
       }
+    } else if (key == "--no-gtao") {
+      config.effects.gtao = false;
+    } else if (key == "--no-sky") {
+      config.effects.atmosphere = false;
+    } else if (key == "--no-normal-maps") {
+      config.effects.normals = false;
+    } else if (key == "--no-agx") {
+      config.effects.agx = false;
+    } else if (key == "--no-specular") {
+      config.effects.specular = false;
+    } else if (key == "--sun-deg") {
+      const auto degrees = number(value(), 89);
+      if (degrees == 0) {
+        invalid("Expected solar elevation of 1..89 degrees");
+      }
+      config.effects.sun_elevation_deg = static_cast<float>(degrees);
+    } else if (key == "--asset-root") {
+      config.gpu.asset_root = value();
     } else if (key == "--no-shadows") {
       config.shadows = false;
     } else if (key == "--verify-motion" && !editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
       config.freeze = true;
+    } else if (key == "--watch-shader" && editor) {
+      config.shader = value();
     } else if (key == "--watch" && editor) {
       config.watch = true;
     } else if (key == "--frames" && editor) {
@@ -115,6 +139,9 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     } else {
       invalid("Unknown argument");
     }
+  }
+  if (!config.shader.empty() && !config.watch) {
+    invalid("Shader reload requires --watch");
   }
   if (!config.inputs.empty() && (!config.tick || config.watch)) {
     invalid("Replay requires --tick and a fixed scene");
@@ -221,6 +248,8 @@ struct Session {
   std::vector<Shot> shots;
   std::uint64_t motion_tick{}, reload_count{}, rejected_reloads{};
   std::size_t selected{};
+  std::uint64_t shader_reloads{}, shader_rejections{}, asset_rejections{};
+  bool invalid_source{};
 
   [[nodiscard]] Status update(std::string_view command = {});
   [[nodiscard]] Json report(const Status& status) const;
@@ -232,7 +261,7 @@ struct Session {
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = world->snapshot();
-  const render::Frame frame{*snapshot, cameras[view], motion_tick, config.shadows};
+  const render::Frame frame{*snapshot, cameras[view], motion_tick, config.shadows, config.effects};
   if (!save) {
     require(renderer.draw(frame));
     return;
@@ -255,8 +284,16 @@ void Session::offscreen(render::Renderer& renderer) {
     constexpr std::uint64_t interval = 3;
     const auto advanced = motion_tick + (snapshot->playing && !config.freeze ? interval : 0);
     render::Readback next;
-    require(renderer.draw({*snapshot, cameras.front(), advanced, config.shadows}, &next));
-    motion = compare(shots.front().image, next, advanced - motion_tick);
+    require(renderer.draw({*snapshot, cameras.front(), advanced, config.shadows, config.effects},
+                          &next));
+    const auto ticks = advanced - motion_tick;
+    const auto displacement =
+        render::has_scan(*snapshot)
+            ? std::abs(render::sphere_travel(advanced) - render::sphere_travel(motion_tick))
+            : 2.0F * render::blade_radius *
+                  std::abs(std::sin(std::numbers::pi_v<float> * static_cast<float>(ticks) /
+                                    static_cast<float>(render::revolution_ticks)));
+    motion = compare(shots.front().image, next, ticks, displacement);
   }
 }
 
@@ -269,6 +306,12 @@ Status Session::update(std::string_view command) {
   }
   if (status) {
     status = render::validate_placements(*candidate->snapshot());
+  }
+  // A scene edit can introduce a scan into an already running editor.
+  // Reject an invalid source before replacing the current world and its mesh.
+  if (status && config.watch && render::has_scan(*candidate->snapshot()) &&
+      (invalid_source || (world->snapshot() && !render::has_scan(*world->snapshot())))) {
+    status = assets::verify(config.gpu.asset_root);
   }
   if (status) {
     world.swap(candidate);
@@ -284,11 +327,66 @@ Status Session::update(std::string_view command) {
 void Session::window_loop(render::Renderer& renderer) {
   std::string error;
   std::uint64_t sequence = 0;
+  const std::array watched{config.gpu.asset_root / "source/manifest.json",
+                           config.gpu.asset_root / "source/boulder_01_4k.gltf",
+                           config.gpu.asset_root / "source/boulder_01.bin", config.shader};
+  std::array<fs::file_time_type, 4> timestamps{};
+  const auto modified_at = [](const fs::path& path) {
+    std::error_code ec;
+    return fs::last_write_time(path, ec);
+  };
+  if (config.watch) {
+    for (std::size_t i = 0; i < 3; ++i) {
+      timestamps[i] = modified_at(watched[i]);
+    }
+  }
   auto previous = Clock::now();
   double fraction = 0.0;
   for (std::uint64_t frame = 1;; ++frame) {
     const auto prior_count = reload_count;
     if (config.watch) {
+      bool asset_changed = false;
+      for (std::size_t i = 0; i < watched.size(); ++i) {
+        const auto& path = watched[i];
+        if (path.empty()) {
+          continue;
+        }
+        const auto stamp = modified_at(path);
+        if (timestamps[i] == stamp) {
+          continue;
+        }
+        timestamps[i] = stamp;
+        if (i < 3) {
+          asset_changed = true;
+          continue;
+        }
+        const auto result = reload_shader(renderer, path);
+        if (!result) {
+          if (result.exit_code == 4) {
+            throw Failure{result};
+          }
+          error = result.code;
+          std::cerr << result.code << " " << result.message << '\n';
+          ++shader_rejections;
+        } else {
+          ++shader_reloads;
+          error.clear();
+        }
+      }
+      if (asset_changed && render::has_scan(*world->snapshot())) {
+        const auto result = assets::verify(config.gpu.asset_root);
+        invalid_source = !result;
+        if (!result) {
+          if (result.exit_code == 4) {
+            throw Failure{result};
+          }
+          error = result.code;
+          std::cerr << result.code << " " << result.message << '\n';
+          ++asset_rejections;
+        } else {
+          error.clear();
+        }
+      }
       std::error_code ec;
       const auto changed = fs::last_write_time(config.scene, ec);
       if (!ec && changed != modified) {
@@ -310,6 +408,8 @@ void Session::window_loop(render::Renderer& renderer) {
       selected = (selected + 1) % cameras.size();
     } else if (action == Action::toggle_shadows) {
       config.shadows = !config.shadows;
+    } else if (action == Action::toggle_gtao) {
+      config.effects.gtao = !config.effects.gtao;
     } else if (action == Action::play_stop || action == Action::undo || action == Action::redo) {
       const auto* op = action == Action::play_stop ? (world->snapshot()->playing ? "stop" : "play")
                                                    : (action == Action::undo ? "undo" : "redo");
@@ -322,7 +422,8 @@ void Session::window_loop(render::Renderer& renderer) {
       error = result ? "" : result.code;
     }
     const auto snapshot = world->snapshot();
-    editor->set_state({snapshot->world_hash, error, selected, snapshot->playing, config.shadows});
+    editor->set_state({snapshot->world_hash, error, selected, snapshot->playing, config.shadows,
+                       config.effects.gtao});
     const auto now = Clock::now();
     if (!config.tick && !config.freeze && snapshot->playing) {
       fraction += std::chrono::duration<double>(now - previous).count() * 60.0;
@@ -393,11 +494,23 @@ Json Session::report(const Status& status) const {
           {"scene_reloads", reload_count},
           {"reload_vram_bytes", std::move(usage)},
           {"rejected_reloads", rejected_reloads},
+          {"shader_reloads", shader_reloads},
+          {"shader_rejections", shader_rejections},
+          {"asset_rejections", asset_rejections},
           {"shadows", config.shadows},
+          {"gtao", config.effects.gtao},
+          {"sky", config.effects.atmosphere},
+          {"agx", config.effects.agx},
+          {"normal_maps", config.effects.normals},
+          {"specular", config.effects.specular},
+          {"sun_elevation_deg", config.effects.sun_elevation_deg},
+          {"scan", snapshot && render::has_scan(*snapshot)},
+          {"displacement_m", motion.tip_displacement_m},
           {"motion_tick", motion_tick},
           {"changed_moving_pixels", motion.changed_pixels},
           {"motion_sample_ticks", motion.interval_ticks},
-          {"tip_displacement_m", motion.tip_displacement_m}};
+          {"tip_displacement_m",
+           snapshot && render::has_scan(*snapshot) ? 0.0F : motion.tip_displacement_m}};
 }
 
 struct WindowLifetime {

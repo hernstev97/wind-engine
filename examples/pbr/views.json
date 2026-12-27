@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "views": [
+    {"eye_mm": [620, -3430, 820], "target_mm": [-50, -60, 320], "vertical_fov_deg": 29},
+    {"eye_mm": [-1840, -1560, 1190], "target_mm": [-150, 0, 304], "vertical_fov_deg": 27},
+    {"eye_mm": [1810, 1570, 290], "target_mm": [-280, -60, 390], "vertical_fov_deg": 54}
+  ]
+}

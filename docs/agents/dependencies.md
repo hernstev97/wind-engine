@@ -10,7 +10,7 @@ the only step that downloads missing archives. It needs no administrator access.
 
 The CPU set is Jolt and nlohmann/json (28 MiB download). It needs no graphics
 tools, headers or loader. Full setup reuses those two archives and brings the
-total download to 97 MiB. Keep both `.cache/downloads/` and `.cache/deps/`
+total download to about 100.4 MiB. Keep both `.cache/downloads/` and `.cache/deps/`
 for offline tests. All paths are relative to the checkout.
 
 ## What the full build uses
@@ -19,7 +19,8 @@ for offline tests. All paths are relative to the checkout.
   pinned Vulkan headers, volk and VMA. LodePNG handles capture files.
 - The Slang Linux x86-64 release supplies `.cache/deps/slang/bin/slangc`
   and its private libraries. The shader build invokes this executable by path.
-  Install `spirv-val` from SPIRV-Tools on the host for SPIR-V validation.
+  Install `spirv-val` from SPIRV-Tools and the `spirv-cross` CLI on the host
+  for module validation and reflection. Keep both on PATH for live reload.
 - Runtime needs a Vulkan 1.3 driver and system loader. Volk opens the system
   loader. The separate Vulkan-Loader source pin records the reference SDK
   revision and its notices. No loader or driver is installed by setup.
@@ -31,14 +32,36 @@ for offline tests. All paths are relative to the checkout.
   explicitly, set `VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"`
   for the run. The renderer must still request the layer and synchronization
   validation. The intentional sync hazard is the runtime check.
-- fastgltf and simdjson are reserved for offline import. Setup verifies their
-  source trees without configuring their builds. An optional local static
+- The full build compiles fastgltf with the pinned simdjson and simdutf
+  sources, plus MikkTSpace, for the offline `wind_import` tool. A small
+  SHA-256 library checks both inputs and derived assets. The importer
+  never needs Vulkan or a display at runtime.
+- An optional local static
   physics extension supplied through `WIND_DEO_PHYSICS_DIR` is outside this
   lock. The default build has no dependency on that extension. To opt in,
   add `-DWIND_DEO_PHYSICS_DIR="$extension"` to the configure command.
   The directory must define a static `DeoPhysicsCore` target. The
   `contracts.physics_option` test uses a local CMake fixture to verify the
   link command and rejection of missing, unnamed and dynamically linked targets.
+
+## Optional outdoor reference
+
+`python3 scripts/setup_pbr.py` needs the built importer, NumPy and Pillow.
+It uses the [Poly Haven API](https://polyhaven.com/our-api) to fetch about
+92 MiB of [CC0 assets](https://polyhaven.com/license) into `.cache/pbr/source`.
+The [manifest](../../assets/pbr/manifest.json) pins the origin, size and
+SHA-256 of every input. An offline cook uses `--offline` with that source
+cache. Existing packs are checked in place. Use `--verify-only` for a
+strictly read-only check. Move a stale cache aside before rebuilding it.
+Keep the raw files and derived pack outside Git.
+
+The extended acceptance run needs a mapped X11 client, python-xlib and FFmpeg
+with libx264. The CPU reference uses Blender (tested with 5.3), bubblewrap
+with user namespaces, Mesa software rendering and no graphics devices.
+Install PyOpenColorIO for the independent display check. The checker reads
+the matching Blender configuration from the system Blender data directory
+under `/usr/share/blender/<major.minor>/datafiles/colormanagement/`.
+Allow several GiB for readbacks and the thirty fresh launches.
 
 ## Integrity checks and updates
 

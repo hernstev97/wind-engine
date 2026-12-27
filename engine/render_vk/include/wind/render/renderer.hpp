@@ -3,7 +3,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 #include <wind/platform/gpu_lock.hpp>
@@ -30,6 +32,7 @@ struct Options {
   std::uint64_t cap_bytes{max_local_bytes};
   bool validation{};
   bool test_sync_hazard{};
+  std::filesystem::path asset_root{".cache/pbr"};
 };
 
 struct Metrics {
@@ -43,16 +46,23 @@ struct Metrics {
   bool memory_budget_ext{}, validate_sync{};
 };
 
+struct Effects {
+  bool gtao{true}, atmosphere{true}, normals{true}, agx{true}, specular{true};
+  float sun_elevation_deg{25};
+};
+
 struct Frame {
   const world::Snapshot& snapshot;
   Camera camera;
   std::uint64_t motion_tick{};
   bool shadows{true};
+  Effects effects{};
 };
 
 // Owned host copies survive the next frame and GPU shutdown. All attachments share one draw.
 struct Readback {
-  std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting;
+  std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry;
+  std::vector<std::uint16_t> linear_rgba;
   std::vector<float> depth_m;
   std::vector<std::uint32_t> presented_rgba;
 };
@@ -61,6 +71,8 @@ struct Readback {
 [[nodiscard]] std::uint32_t object_id(const world::Placement& item);
 [[nodiscard]] world::Status validate_placements(const world::Snapshot& snapshot) noexcept;
 inline constexpr std::uint32_t moving_bit = 0x80000000U;
+[[nodiscard]] bool has_scan(const world::Snapshot& snapshot) noexcept;
+[[nodiscard]] float sphere_travel(std::uint64_t tick) noexcept;
 inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 
@@ -79,6 +91,8 @@ public:
   [[nodiscard]] world::Status start(const platform::GpuLock& lock, const Options& options,
                                     Metrics& metrics, WindowTarget* window = nullptr) noexcept;
   [[nodiscard]] world::Status draw(const Frame& frame, Readback* capture = nullptr) noexcept;
+  [[nodiscard]] world::Status reload_composite(std::span<const std::uint32_t> code,
+                                               std::string_view signature) noexcept;
   [[nodiscard]] world::Status shutdown() noexcept;
 
 private:

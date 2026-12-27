@@ -19,6 +19,9 @@ Paths below are relative to each dependency under `.cache/deps/`.
 | [simdjson](https://github.com/simdjson/simdjson/tree/f86c0e38c6b677358bff7b4dab69ee5b23d6d11e) | v5.6.0 | Apache-2.0 OR MIT | `simdjson/LICENSE` |
 | [Slang Linux x86-64](https://github.com/shader-slang/slang/tree/b657bfa7263315a1e9da6777027cfa59f603987e) | v2026.24.2 | Apache-2.0 WITH LLVM-exception | `slang/LICENSE` |
 | [Vulkan Validation Layers Linux x86-64](https://github.com/KhronosGroup/Vulkan-ValidationLayers/tree/15c64e73db67e27ff0215708fbe48684a35c6827) | 1.4.363.0-1 | Apache-2.0 AND BSD-2-Clause | `validation/share/doc/vulkan-validationlayers/copyright` |
+| [simdutf](https://github.com/simdutf/simdutf/tree/52ac5fb6cb3a32768502e6eefa6bd2fa6f5e5b53) | v9.3.3 | Apache-2.0 OR MIT | `simdutf/LICENSE-APACHE` |
+| [MikkTSpace](https://github.com/mmikk/MikkTSpace/tree/3e895b49d05ea07e4c2133156cfa94369e19e409) | 3e895b4 | Zlib | `mikktspace/mikktspace.h` |
+| [SHA-256](https://github.com/wangkui0508/sha256/tree/11442d2b341881d9a4d2fc4e6042296835409ab8) | 11442d2 | Apache-2.0 | `sha256/LICENSE` |
 
 Keep all applicable copyright and license texts with redistributions.
 Run `python3 scripts/setup_deps.py --package-notices` to collect the unmodified

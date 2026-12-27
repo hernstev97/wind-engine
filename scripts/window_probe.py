@@ -88,11 +88,11 @@ class Window:
         self.display.close()
 
 
-def record(bin_dir, folder, env):
+def record(bin_dir, folder, env, *args):
     """Early 2 s visual check. FFmpeg only encodes CPU copies of the mapped window."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
-    command = [Path(bin_dir) / "wind_editor", "--validate", "--frames", "600"]
+    command = [Path(bin_dir) / "wind_editor", *args, "--validate", "--frames", "600"]
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as editor:
         window = Window(editor)
         try:
