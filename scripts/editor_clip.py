@@ -1,5 +1,7 @@
 """Record real SDL window pixels at wall-clock speed, with input and state receipts."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import ctypes as c
 import hashlib
 import json
 import shutil
@@ -7,6 +9,7 @@ import subprocess as sp
 import time
 
 import numpy as np
+from Xlib import X
 
 from editor_asset import marker, publish, replace
 from editor_window import CLOCK, EXAMPLE, Client, Editor, check, ms, save, sha
@@ -20,19 +23,58 @@ def until(start, seconds):
         time.sleep(remaining)
 
 
+@contextmanager
+def recorder():
+    """Read each large ZPixmap in one native reply, avoiding Python socket buffer copies."""
+    class Cookie(c.Structure):
+        _fields_ = [("sequence", c.c_uint)]
+
+    xcb = c.CDLL("libxcb.so.1")
+    free = c.CDLL(None).free
+    free.argtypes, free.restype = [c.c_void_p], None
+    xcb.xcb_connect.argtypes, xcb.xcb_connect.restype = [c.c_char_p, c.c_void_p], c.c_void_p
+    xcb.xcb_disconnect.argtypes, xcb.xcb_disconnect.restype = [c.c_void_p], None
+    xcb.xcb_get_image.argtypes = [c.c_void_p, c.c_uint8, c.c_uint32, c.c_int16, c.c_int16,
+                                  c.c_uint16, c.c_uint16, c.c_uint32]
+    xcb.xcb_get_image.restype = Cookie
+    xcb.xcb_get_image_reply.argtypes = [c.c_void_p, Cookie, c.c_void_p]
+    xcb.xcb_get_image_reply.restype = c.c_void_p
+    xcb.xcb_get_image_data_length.argtypes, xcb.xcb_get_image_data_length.restype = [c.c_void_p], c.c_int
+    xcb.xcb_get_image_data.argtypes, xcb.xcb_get_image_data.restype = [c.c_void_p], c.c_void_p
+    connection = xcb.xcb_connect(None, None)
+    check(connection, "Cannot open the recording display")
+
+    def read(window):
+        request = xcb.xcb_get_image(connection, X.ZPixmap, window, 0, 0, WIDTH, HEIGHT, 0xffffffff)
+        reply = xcb.xcb_get_image_reply(connection, request, None)
+        check(reply, "Cannot read the editor window")
+        try:
+            length = xcb.xcb_get_image_data_length(reply)
+            check(length == 4*WIDTH*HEIGHT, "Unexpected recording dimensions")
+            return c.string_at(xcb.xcb_get_image_data(reply), length)
+        finally:
+            free(reply)
+
+    try:
+        yield read
+    finally:
+        xcb.xcb_disconnect(connection)
+
+
 def observe(process, count, start):
     observer = Client(process, HEIGHT)
     samples, frames = [], []
     try:
         observer.find()
-        for index in range(count):
-            until(start, index/RATE)
-            before = CLOCK()
-            frame = observer.raw()
-            after = CLOCK()
-            check(frame is not None, "Window hidden during recording")
-            frames.append(frame)
-            samples.append({"read_ns": [before, after], "time_ms": ((before + after)/2-start)/1e6})
+        with recorder() as read:
+            for index in range(count):
+                until(start, index/RATE)
+                before = CLOCK()
+                frame = observer.raw(read)
+                after = CLOCK()
+                check(frame is not None, "Window hidden during recording")
+                frames.append(frame)
+                samples.append({"read_ns": [before, after], "time_ms": ((before + after)/2-start)/1e6})
     finally:
         observer.display.close()
     return samples, frames
@@ -86,10 +128,11 @@ def record(proof, name, seconds, prepare, actions):
         check(np.ptp(pixels[102:636:6, 300:1080:6, :3]) > 50, "Blank viewport")
         sample["raw_sha256"] = hashlib.sha256(frame).hexdigest()
         errors.append(abs(sample["time_ms"] - index*1000/RATE))
-    check(max(errors) < 70 and np.percentile(errors, 95) < 1000/RATE,
-          "Capture fell behind the live window")
     evidence = {"start_ns": start, "samples": samples, "events": events,
                 "max_error_ms": max(errors), "p95_error_ms": float(np.percentile(errors, 95))}
+    save(folder/"sampling.json", evidence)
+    check(max(errors) < 70 and np.percentile(errors, 95) < 1000/RATE,
+          f"Capture fell behind at frame {errors.index(max(errors))}: {max(errors):.2f} ms")
     if name == "window":
         # The red cap must visibly roll across the slope. Ignore the HUD and beacon.
         path = []

@@ -57,7 +57,7 @@ class Client(Window):
         self.width = height * 16 // 9
         self.inputs = []
 
-    def raw(self):
+    def raw(self, read_image=None):
         check(self.process.poll() is None, "Editor exited before window verification")
         if self.window is None:
             self.find()
@@ -67,8 +67,10 @@ class Client(Window):
         if states and self.hidden in states.value:
             return None
         size = self.window.get_geometry()
-        if (size.width, size.height) != (self.width, self.height):
+        if (size.width, size.height) != (self.width, self.height) or size.depth not in (24, 32):
             return None
+        if read_image:
+            return read_image(self.window.id)
         image = self.window.get_image(0, 0, self.width, self.height, X.ZPixmap, 0xffffffff)
         check(image and image.depth in (24, 32) and len(image.data) == 4*self.width*self.height,
               "Window must be a mapped 24/32 bit drawable")
