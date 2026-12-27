@@ -334,6 +334,11 @@ bool World::has_command(const std::string& id) const noexcept {
   return state && state->ids.contains(id);
 }
 
+bool World::history_full() const noexcept {
+  const auto state = current();
+  return state && state->log.size() >= detail::max_commands;
+}
+
 Status World::inspect(std::string_view id, std::string& command_json) const noexcept {
   return transact([&]() -> Status {
     const auto state = current();

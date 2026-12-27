@@ -200,7 +200,7 @@ Status Session::apply(std::string_view command, bool temporary) {
     return result;
   }
   if (op == "play") {
-    if (snapshot->revision == world::World::history_capacity) {
+    if (candidate->history_full()) {
       return {4, "HISTORY_BUDGET", "Preview needs room for Play and Stop", {}, status.op_id};
     }
     // A runtime start never consumes a draft history entry or its redo tail.
