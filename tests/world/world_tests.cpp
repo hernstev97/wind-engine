@@ -414,6 +414,60 @@ void volumetric_queries() {
          "invalid or short ray accepted");
 }
 
+void editor_transactions() {
+  World world;
+  accept(world.load(R"({"schema":1,"generator":2,"commands":[]})"));
+  const auto initial = world.snapshot();
+  accept(world.apply(R"({"schema":1,"id":"sweep","op":"terrain.stroke","center_mm":[-9000,-5000],)"
+                     R"("trail_mm":[[9000,-5000],[-9000,-5000]],"delta_mm":1000,)"
+                     R"("radius_mm":2000,"falloff":"smooth"})"));
+  const auto raised = world.snapshot();
+  for (const float x : {-9.0F, -4.25F, 0.0F, 5.75F, 9.0F}) {
+    const auto hit = raised->surface_below({x, -5, 2}, 4);
+    expect(hit && hit->position.z == 1, "Gaps or double application during a retraced drag");
+  }
+  expect(raised->revision == 1 && raised->chunks[2] == initial->chunks[2] &&
+             raised->chunks[3] == initial->chunks[3],
+         "Unrelated chunks rebuilt for drag");
+  accept(world.apply(undo));
+  expect(world.snapshot()->world_hash == initial->world_hash, "A drag must undo in one step");
+  accept(world.apply(redo));
+  expect(world.snapshot()->world_hash == raised->world_hash, "Swept terrain lost on redo");
+  expect(world.apply(R"({"schema":1,"id":"bad","op":"terrain.stroke","center_mm":[0,0],)"
+                     R"("trail_mm":[[0,0]],"delta_mm":10,"radius_mm":2000,"falloff":"smooth"})")
+                 .code == "DEGENERATE_STROKE",
+         "Accepted a zero-length segment");
+  accept(
+      world.apply(R"({"schema":1,"id":"pool","op":"lake","center_mm":[9000,9000],)"
+                  R"("radius_mm":4000,"depth_mm":1750,"water_level_mm":-250,"falloff":"smooth"})"));
+  const auto basin = world.snapshot();
+  const auto change =
+      R"({"schema":1,"id":"adjust","op":"lake.level","lake_id":"pool","water_level_mm":-600})";
+  accept(world.apply(change));
+  const auto adjusted = world.snapshot();
+  const auto& water = adjusted->chunks[3]->water;
+  expect(adjusted->lakes.size() == 1 && adjusted->lakes.front().water_level_mm == -600 &&
+             !water.empty() && water.front()[0].position.z == -.6F &&
+             adjusted->chunks[3]->positions == basin->chunks[3]->positions &&
+             adjusted->chunks[1] == basin->chunks[1],
+         "Moving water also moved the solid bed");
+  expect(
+      world.apply(
+               R"({"schema":1,"id":"bad","op":"lake.level","lake_id":"sweep","water_level_mm":0})")
+                  .code == "LAKE_NOT_ACTIVE" &&
+          world.snapshot() == adjusted,
+      "Invalid level target mutated state");
+  std::string scene;
+  accept(world.serialize(scene));
+  World restarted;
+  accept(restarted.load(scene));
+  expect(restarted.snapshot()->chunks[3]->water == water, "Reload changed the free surface");
+  accept(restarted.apply(R"({"schema":1,"id":"back","op":"undo"})"));
+  expect(restarted.snapshot()->world_hash == basin->world_hash &&
+             restarted.snapshot()->chunks[3]->water == basin->chunks[3]->water,
+         "Undo after restart lost the old level");
+}
+
 void history_and_handles() {
   World world;
   expect(!world.snapshot() && world.apply(place).code == "NO_WORLD", "uninitialized state");
@@ -593,6 +647,7 @@ int main(int argc, char** argv) {
   terrain_profiles();
   cross_chunk_shore();
   volumetric_queries();
+  editor_transactions();
   history_and_handles();
   rejection_is_atomic();
   replay_ticks();

@@ -42,7 +42,7 @@ def run(binary, fixtures, work):
     schema = invoke("schema", "--json")["contract"]["$defs"]
     variants = schema["command"]["oneOf"]
     check({v["properties"]["op"]["const"] for v in variants}
-          == {"play", "stop", "undo", "redo", "place", "terrain.stroke", "lake", "path"}, variants)
+          == {"play", "stop", "undo", "redo", "place", "terrain.stroke", "lake", "lake.level", "path"}, variants)
     check(all(v["additionalProperties"] is False for v in variants), variants)
 
     scene = work / "scene.json"

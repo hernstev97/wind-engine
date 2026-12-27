@@ -59,7 +59,8 @@ Json make_schema() {
   stroke["delta_mm"] = integer(-16000, 16000);
   stroke["delta_mm"]["not"] = {{"const", 0}};
   stroke["profile"] = {{"type", "string"}, {"enum", {"plain", "crater", "ridge"}}};
-  auto sculpt = command("terrain.stroke", stroke, {"profile"});
+  stroke["trail_mm"] = array(point, 1, 127);
+  auto sculpt = command("terrain.stroke", stroke, {"profile", "trail_mm"});
   sculpt["if"] = {{"required", {"profile"}}, {"properties", {{"profile", {{"const", "crater"}}}}}};
   sculpt["then"] = {{"properties", {{"delta_mm", {{"maximum", -1}}}}}};
   brush["depth_mm"] = integer(1, 16000);
@@ -71,6 +72,7 @@ Json make_schema() {
       Json::array({Json{{"required", {"water_level_mm"}}}, Json{{"required", {"level_mm"}}}});
   Json commands = Json::array(
       {sculpt, basin,
+       command("lake.level", {{"lake_id", token}, {"water_level_mm", integer(-16000, 0)}}),
        command("path", {{"points_mm", array(point, 2, 128)}, {"width_mm", integer(1500, 32000)}}),
        command("place", {{"position_mm", array(axis, 3, 3)}, {"prefab", token}})});
   for (const auto op : {"play", "stop", "undo", "redo"}) {
@@ -221,17 +223,35 @@ Edit decode_edit(const Json& value, const std::string& pointer) {
   if (op == "lake" || op == "terrain.stroke") {
     const bool lake = op == "lake";
     const auto profile = value.value("profile", "plain");
-    return Brush{point_mm(value.at("center_mm")),
-                 value.at("radius_mm").get<int>(),
-                 lake ? -value.at("depth_mm").get<int>() : value.at("delta_mm").get<int>(),
-                 value.at("falloff") == "smooth",
-                 lake ? std::optional<int>{value.contains("water_level_mm")
-                                               ? value.at("water_level_mm").get<int>()
-                                               : value.at("level_mm").get<int>()}
-                      : std::nullopt,
-                 value.value("wet_band_mm", 350),
-                 profile == "crater" ? Profile::Crater
-                                     : (profile == "ridge" ? Profile::Ridge : Profile::Plain)};
+    Brush brush{point_mm(value.at("center_mm")),
+                value.at("radius_mm").get<int>(),
+                lake ? -value.at("depth_mm").get<int>() : value.at("delta_mm").get<int>(),
+                value.at("falloff") == "smooth",
+                lake ? std::optional<int>{value.contains("water_level_mm")
+                                              ? value.at("water_level_mm").get<int>()
+                                              : value.at("level_mm").get<int>()}
+                     : std::nullopt,
+                value.value("wet_band_mm", 350),
+                profile == "crater" ? Profile::Crater
+                                    : (profile == "ridge" ? Profile::Ridge : Profile::Plain),
+                {}};
+    if (value.contains("trail_mm")) {
+      auto previous = brush.center;
+      for (const auto& pair : value.at("trail_mm")) {
+        const auto point = point_mm(pair);
+        if (previous == point) {
+          reject("DEGENERATE_STROKE", pointer + "/trail_mm/" + std::to_string(brush.trail.size()),
+                 "Consecutive samples must differ");
+        }
+        brush.trail.push_back(point);
+        previous = point;
+      }
+    }
+    return brush;
+  }
+  if (op == "lake.level") {
+    return WaterLevel{value.at("lake_id").get<std::string>(),
+                      value.at("water_level_mm").get<int>()};
   }
   if (op == "path") {
     Route route;

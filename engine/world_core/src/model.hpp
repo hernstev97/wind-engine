@@ -33,6 +33,15 @@ struct Brush {
   std::optional<int> water_level;
   int wet_band{};
   Profile profile{};
+  std::vector<Point> trail;
+};
+
+struct WaterLevel {
+  std::string lake;
+  int level{};
+  // Resolved against the active lake before the immutable command is stored.
+  Point center{};
+  int radius{};
 };
 
 struct Route {
@@ -41,7 +50,7 @@ struct Route {
 };
 
 enum class Control : std::uint8_t { Undo, Redo, Play, Stop };
-using Edit = std::variant<Brush, Route, Placement, Control>;
+using Edit = std::variant<Brush, WaterLevel, Route, Placement, Control>;
 using Dirty = std::bitset<4>;
 
 struct Command {
