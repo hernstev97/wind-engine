@@ -51,12 +51,24 @@ float sphere_roughness(std::string_view name) {
 }
 } // namespace
 
-world::Status validate_placements(const world::Snapshot& snapshot) noexcept try {
+world::Status validate_placements(const world::Snapshot& snapshot, const LiveAsset* model) noexcept
+    try {
   std::set<std::uint32_t> ids;
   bool ball = false;
+  std::size_t model_vertices = 0;
   for (const auto& item : snapshot.placements) {
     if (!ids.emplace(object_id(item)).second) {
       return {2, "ID_CONFLICT", "Duplicate render ID", {}, item.id};
+    }
+    if (item.prefab == "live-model") {
+      if (!model) {
+        return {2, "MISSING_ASSET", "live-model requires --live-asset", {}, item.id};
+      }
+      model_vertices += model->vertices.size();
+      if (model_vertices > 1000000) {
+        return {2, "MODEL_BUDGET", "Too many model instances", {}, item.id};
+      }
+      continue;
     }
     if (item.prefab == "jolt-ball") {
       if (std::exchange(ball, true)) {
@@ -227,6 +239,24 @@ struct Builder {
     moving = false;
   }
 
+  void model(const LiveAsset& asset) {
+    // The scan's handedness is always +/-1. A distinct sentinel selects the
+    // editable model's base-color slot without changing existing draw IDs.
+    for (const auto& v : asset.vertices) {
+      scene.vertices.push_back({origin + v.position,
+                                v.normal,
+                                {asset.color, asset.roughness},
+                                id,
+                                {},
+                                0,
+                                v.uv,
+                                {0, 0, 0, 2},
+                                asset.metallic});
+    }
+    const auto half = (asset.high - asset.low) * .5F;
+    end_draw(asset.low + half, std::sqrt(dot(half, half)));
+  }
+
   void rock(const assets::Scan& scan) {
     for (const auto& v : scan.corners) {
       scene.vertices.push_back(
@@ -299,8 +329,9 @@ struct Builder {
 
 } // namespace
 
-Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, bool water) {
-  if (auto status = validate_placements(snapshot); !status) {
+Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, bool water,
+                  const LiveAsset* model) {
+  if (auto status = validate_placements(snapshot, model); !status) {
     throw Failure{std::move(status)};
   }
   Builder builder;
@@ -343,6 +374,8 @@ Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan, boo
     builder.origin = placement.position;
     if (placement.prefab == "rotor") {
       builder.tower();
+    } else if (placement.prefab == "live-model") {
+      builder.model(*model);
     } else if (placement.prefab == "boulder_01") {
       if (!scan) {
         fail(2, "MISSING_PACK", "boulder_01 requires a verified package");

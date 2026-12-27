@@ -57,14 +57,14 @@ constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled, sampled, sampled,
                            sampled, sampler_type, storage, sampled,      buffer,  buffer,  sampled,
                            sampled, storage,      sampled, sampled,      sampled, storage, storage,
-                           storage, sampled,      sampled, sampled,      buffer};
+                           storage, sampled,      sampled, sampled,      buffer,  sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if ((i >= 2 && i <= 7) || i == 24) {
+    if ((i >= 2 && i <= 7) || i == 24 || i == 26) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 8 || i == 10 || i == 12) {
@@ -162,6 +162,7 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
   image(21, radiance);
   image(22, colors[3]);
   image(23, colors[2]);
+  image(26, mesh.texture ? mesh.texture->image : sky);
   image(24, mirror_ ? *mirror_ : sky);
   vkUpdateDescriptorSets(gpu.handle, writes.size(), writes.data(), 0, nullptr);
 }

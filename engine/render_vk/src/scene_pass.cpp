@@ -160,8 +160,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (capture && !staging.handle) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
-  if (mesh_ && mesh_->hash == frame.snapshot.world_hash && mesh_->water == frame.terrain.water &&
-      mesh_->reflections == frame.terrain.reflections) {
+  if (mesh_ && mesh_->model == frame.model && mesh_->hash == frame.snapshot.world_hash &&
+      mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections) {
     return;
   }
   // The old resources stay valid until all allocations and uploads succeed.
@@ -169,13 +169,27 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     load_materials();
   }
   const auto scene = geometry(frame.snapshot, materials_ ? &materials_->package.rock : nullptr,
-                              frame.terrain.water);
+                              frame.terrain.water, frame.model.get());
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
       scene.vertices.empty()) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
   next->hash = frame.snapshot.world_hash;
+  next->model = frame.model;
+  if (frame.model) {
+    if (mesh_ && mesh_->model && mesh_->model->texture_hash == frame.model->texture_hash) {
+      next->texture = mesh_->texture;
+    } else {
+      auto texture = std::make_shared<Texture>(gpu);
+      texture->transfer = std::make_unique<Buffer>(gpu);
+      upload_buffer(*texture->transfer, frame.model->rgba, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+      texture->image.create(VK_FORMAT_R8G8B8A8_SRGB,
+                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            {frame.model->width, frame.model->height});
+      next->texture = std::move(texture);
+    }
+  }
   next->draw_count = static_cast<std::uint32_t>(scene.draws.size());
   next->relief = scene.relief;
   next->water = frame.terrain.water;
@@ -334,6 +348,16 @@ void ScenePass::record(const Frame& frame, bool capture) {
                    VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
                    VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
   }
+  if (mesh_->texture && mesh_->texture->transfer) {
+    auto& texture = *mesh_->texture;
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {mesh_->model->width, mesh_->model->height, 1};
+    texture.image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdCopyBufferToImage(gpu.cmd, texture.transfer->handle, texture.image.handle,
+                           texture.image.layout, 1, &copy);
+    texture.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
   upload_materials();
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
                           nullptr);
@@ -393,6 +417,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
 
 void ScenePass::finish(Readback* output) {
   mesh_->transfer.reset();
+  if (mesh_->texture) {
+    mesh_->texture->transfer.reset();
+  }
   if (materials_) {
     materials_->transfer.reset();
   }

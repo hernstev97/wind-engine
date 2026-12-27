@@ -47,11 +47,19 @@ private:
   VkSampleCountFlagBits samples_{VK_SAMPLE_COUNT_1_BIT};
   std::array<Image, formats.size()> msaa_colors_;
   Image msaa_depth_;
+  struct Texture {
+    explicit Texture(Device& device) : image(device) {}
+    Image image;
+    std::unique_ptr<Buffer> transfer;
+  };
+
   struct Mesh {
     explicit Mesh(Device& device)
         : vertices(device), bounds(device), commands(device), ball(device) {}
     Buffer vertices, bounds, commands, ball;
     std::unique_ptr<Buffer> transfer;
+    std::shared_ptr<const LiveAsset> model;
+    std::shared_ptr<Texture> texture;
     std::uint32_t draw_count{}, caster_vertices{}, ball_draw{};
     bool water{}, reflections{}, relief{};
     std::optional<float> mirror_level;

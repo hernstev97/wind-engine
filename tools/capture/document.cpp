@@ -80,7 +80,7 @@ Status Session::load_scene() {
     }
   }
   const auto scene = candidate->snapshot();
-  if (auto result = render::validate_placements(*scene); !result) {
+  if (auto result = render::validate_placements(*scene, model.get()); !result) {
     return result;
   }
   if (config.watch && render::has_scan(*scene) &&
@@ -172,7 +172,7 @@ Status Session::apply(std::string_view command, bool temporary) {
     return status;
   }
   const auto snapshot = candidate->snapshot();
-  if (auto result = render::validate_placements(*snapshot); !result) {
+  if (auto result = render::validate_placements(*snapshot, model.get()); !result) {
     return result;
   }
   if (temporary) {

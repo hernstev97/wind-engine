@@ -28,7 +28,7 @@ struct ResultFile {
     }
   }
 };
-constexpr std::uint32_t shader_changed = 2U, scan_changed = 4U;
+constexpr std::uint32_t shader_changed = 2U, scan_changed = 4U, model_changed = 8U;
 
 ShaderResult compile(const fs::path& source) {
   // A private anonymous file transports the complete validated module together
@@ -123,6 +123,11 @@ void Reloads::start(Session& session) {
   if (!config.shader.empty()) {
     initial_ = std::async(std::launch::async, compile, source_);
   }
+  if (!config.asset.empty()) {
+    for (const auto* name : {"manifest.json", "model.gltf", "model.bin", "color.png"}) {
+      watch(session, config.asset / name, model_changed);
+    }
+  }
   const auto root = config.gpu.asset_root / "source";
   if (fs::is_directory(root)) {
     for (const auto* name : {"manifest.json", "boulder_01.bin", "boulder_01_4k.gltf"}) {
@@ -160,11 +165,37 @@ void Reloads::poll(Session& session, render::Renderer& renderer) {
       ++session.rejected_reloads;
     }
   }
+  if (changes & model_changed) {
+    model_.invalidate();
+  }
   if (changes & shader_changed) {
     shader_.invalidate();
   }
   if ((changes & scan_changed) && render::has_scan(*session.design())) {
     scan_.invalidate();
+  }
+  if (!session.config.asset.empty()) {
+    model_.pump([directory = session.config.asset] { return load_asset(directory); },
+                [&](ModelResult result) {
+                  if (result.status.exit_code == 4) {
+                    throw Failure{result.status};
+                  }
+                  if (result.status) {
+                    result.status =
+                        render::validate_placements(*session.design(), result.model.get());
+                  }
+                  session.feedback(result.status, Issue::asset);
+                  if (result.status) {
+                    if (result.model->manifest_hash != session.model->manifest_hash) {
+                      session.model = std::move(result.model);
+                      ++session.asset_reloads;
+                    }
+                    session.notice = "Modell geladen";
+                  } else {
+                    ++session.asset_rejections;
+                  }
+                },
+                session.paused);
   }
   const auto publish = [&](ShaderResult result) {
     auto& status = result.status;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "asset.hpp"
+
 #include <chrono>
 #include <filesystem>
 #include <future>
@@ -53,6 +55,7 @@ private:
   std::future<ShaderResult> initial_;
   Job<ShaderResult> shader_;
   Job<world::Status> scan_;
+  Job<ModelResult> model_;
   std::vector<render::ShaderModule> active_;
 };
 } // namespace wind::capture

@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <wind/platform/gpu_lock.hpp>
+#include <wind/render/asset.hpp>
 #include <wind/world/world.hpp>
 
 namespace wind::render {
@@ -75,6 +76,7 @@ struct Frame {
   Effects effects{};
   TerrainEffects terrain{};
   SphereTransform ball{};
+  std::shared_ptr<const LiveAsset> model{};
 };
 
 struct TerrainSample {
@@ -92,7 +94,8 @@ struct Readback {
 
 // Stable per-placement IDs, with a separate high bit for independently moving parts.
 [[nodiscard]] std::uint32_t object_id(const world::Placement& item);
-[[nodiscard]] world::Status validate_placements(const world::Snapshot& snapshot) noexcept;
+[[nodiscard]] world::Status validate_placements(const world::Snapshot& snapshot,
+                                                const LiveAsset* model = nullptr) noexcept;
 inline constexpr std::uint32_t moving_bit = 0x80000000U;
 [[nodiscard]] bool has_scan(const world::Snapshot& snapshot) noexcept;
 [[nodiscard]] float sphere_travel(std::uint64_t tick) noexcept;
