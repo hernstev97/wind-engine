@@ -49,8 +49,12 @@ Each invocation emits one JSON object. See [exit codes](command-protocol.md).
 `--out` must be a fresh directory. Without it, rendercheck writes to a new
 directory under `runs/`. Files are staged beside the destination. The tool
 reopens each PNG with LodePNG, decodes to RGB8, and checks every byte against
-the readback-derived pixels before publishing the directory. All three views
-use one tick. Input replay accepts `--inputs events.json --tick N`.
+the readback-derived pixels. It closes and reopens the serialized report,
+checks its full length and bytes, and then renames the entire private directory
+into place. This provides atomic visibility for derived captures. They have
+no power-loss durability guarantee. World saves and imported meshes retain
+their separate file sync and atomic rename. All three views use one tick.
+Input replay accepts `--inputs events.json --tick N`.
 
 Every `view-0`, `view-1` and `view-2` contains the following files, each
 960 × 540 and top row first. The binary planes have no header or padding.
