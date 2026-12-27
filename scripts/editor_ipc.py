@@ -206,3 +206,41 @@ def rewrite(proof):
         app.window.shortcut("Control_L", "z")
         undone = app.wait(lambda d: d["world_hash"] == new["world_hash"])
         save(root/"states.json", [old, new, stale, ok, own_save, undone])
+
+
+def unsaved(proof):
+    root = proof.out/"close"
+    root.mkdir()
+    scene = root/"draft.json"
+    shutil.copyfile(EXAMPLE/"scene.json", scene)
+    with Editor(proof, root, scene) as app:
+        w = app.window
+        initial = app.state()
+        edit = app.command(EXAMPLE/"bank.json", initial["revision"])
+        w.shortcut("Escape")
+        app.wait(lambda d: d["close_pending"])
+        app.stable("unsaved")
+        app.command(EXAMPLE/"basin.json", edit["revision"], 2, "REVISION_CONFLICT")
+        w.shortcut("Escape")
+        restored = app.wait(lambda d: not d["close_pending"])
+        check(restored["dirty"] and revision(restored) == revision(edit) and
+              scene.read_bytes() == (EXAMPLE/"scene.json").read_bytes(), "Close cancelled data loss")
+        w.shortcut("space")
+        app.wait(lambda d: d["playing"] and d["ball_tick"] > 4)
+        w.shortcut("Escape")
+        app.wait(lambda d: d["close_pending"])
+        w.click(351, 295, delay=.06)
+        app.process.wait(timeout=8)
+    saved = proof.run("worldctl", "validate", scene)
+    check(revision(saved) == revision(edit) and not saved["playing"], "Saved the runtime copy")
+    with Editor(proof, root/"discard", scene) as app:
+        w = app.window
+        app.command(EXAMPLE/"basin.json", saved["revision"])
+        w.click(850, 37)
+        app.wait(lambda d: d["gpu_paused"])
+        w.shortcut("Escape")
+        app.wait(lambda d: d["close_pending"])
+        app.stable("unsaved-paused")
+        # The context manager discards through the visible button.
+    check(revision(proof.run("worldctl", "validate", scene)) == revision(edit),
+          "Discard overwrote the last saved scene")

@@ -13,7 +13,7 @@ from bench_editor import compare_native, edit_rounds, gameplay, launches, motion
 from check_editor_evidence import verify
 from editor_clip import clips
 from editor_design import design
-from editor_ipc import live, rewrite
+from editor_ipc import live, rewrite, unsaved
 from editor_reload import reloads
 from editor_window import (AREA, EXAMPLE, Proof, changed, check, decoded, revision, save, sha)
 from terrain_pixels import planes
@@ -127,6 +127,7 @@ def main():
         info["controls"] = controls(proof)
         info["ipc"] = live(proof)
         rewrite(proof)
+        unsaved(proof)
         info["design"] = design(proof)
         info["reload"] = reloads(proof)
         compare(proof)

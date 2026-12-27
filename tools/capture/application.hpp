@@ -14,6 +14,9 @@ namespace wind::capture {
 enum class Action : std::uint8_t {
   none,
   close,
+  cancel_close,
+  save_close,
+  discard_close,
   play_stop,
   undo,
   redo,
@@ -46,6 +49,7 @@ struct State {
   std::size_t view{};
   std::uint64_t ball_tick{};
   bool playing{}, shadows{}, gtao{}, paused{}, preview{}, connected{}, dirty{}, ball{}, compact{};
+  bool closing{};
 };
 
 class Editor {

@@ -150,6 +150,9 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     // Keep the documented calibration default for script-driven frame captures.
     if (!explicit_scene) {
       config.scene = "examples/editor/scene.json";
+      if (!seen.contains("--height")) {
+        config.gpu.image_height = 720;
+      }
     }
   }
   if (!config.shader.empty() && !config.watch) {
@@ -348,6 +351,7 @@ Json Session::report(const Status& status) const {
       {"ball_at_300_m", waypoint},
       {"diagnostic", diagnostic},
       {"dirty", dirty},
+      {"close_pending", closing},
       {"elapsed_ms", elapsed.count()},
       {"camera_pose", pose(cameras[selected])},
       {"hashes", Json::object()},
