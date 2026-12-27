@@ -63,6 +63,12 @@ class VerifyCpu(unittest.TestCase):
             self.assertEqual(preset["sanitizer"], sanitizer)
             self.assertIn("contracts.headers", preset["passed"])
             self.assertIn("contracts.cpu_links", preset["passed"])
+            self.assertIn("contracts.build_tools", preset["passed"])
+            self.assertIn("worldctl", preset["cpu_targets"])
+            self.assertEqual(preset["cpu_units"], result["hygiene"]["tidy"]["count"])
+        self.assertEqual(len(result["hygiene"]["tidy"]["slowest"]), 5)
+        self.assertEqual(result["hygiene"]["tidy"]["failed"], 0)
+        self.assertTrue(result["hygiene"]["probe_tidy"])
         self.assertLessEqual(result["nature_bench"]["p95_ms"], 3)
         self.assertLessEqual(result["decay"]["ratio"], 2)
 
