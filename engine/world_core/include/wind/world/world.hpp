@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -70,7 +69,6 @@ struct Snapshot {
 // Concurrent transactions based on a superseded revision are rejected, never merged silently.
 class World {
 public:
-  static constexpr std::size_t history_capacity = 1024;
   World() = default;
   // Stage a candidate against one immutable revision, with an independent publication lock.
   explicit World(const World& base) noexcept : state_(base.current()) {}
@@ -87,6 +85,7 @@ public:
   [[nodiscard]] std::shared_ptr<const Snapshot> snapshot() const noexcept;
   // IDs remain reserved even for commands that were undone or superseded.
   [[nodiscard]] bool has_command(const std::string& id) const noexcept;
+  [[nodiscard]] bool history_full() const noexcept;
   [[nodiscard]] Status inspect(std::string_view id, std::string& command_json) const noexcept;
   [[nodiscard]] Status serialize(std::string& scene_json) const noexcept;
   [[nodiscard]] Status save_file(const std::filesystem::path& file) const noexcept;
