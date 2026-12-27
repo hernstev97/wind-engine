@@ -39,6 +39,37 @@ Check `max(vma_and_direct_bytes, vk_heap_usage)` before every local GPU block al
 
 ## Review evidence
 
+### Offline diagnostics
+
+Run these at the repository root. They never start a graphics process.
+
+```sh
+python3 scripts/verify_cpu.py --setup
+python3 scripts/wind_sim_probe.py --out runs/meadow
+python3 scripts/wind_sim_probe.py --check runs/meadow
+python3 scripts/inspect_diff.py a.png b.png --montage --timings report.json --out runs/diff
+python3 -m unittest discover -s tests/tools -v
+```
+
+* Omit `--setup` after installing the [CPU dependencies](dependencies.md). The four presets use
+  `build/verify-cpu/` with graphics off. See `runs/verify_cpu.json` for tests, tool exits, links,
+  text privacy and active P95. After 3,600 calm ticks the excited grid must settle without
+  nonfinite values, residuals or subnormals. Its P95 over 300 steps must stay within 2× an
+  identical never-excited control. `--privacy-only` scans tracked and unignored text.
+* The simulation probe builds its helper once using Clang, then samples and checks the field,
+  front and six planks in under 2 s. `--check` rereads the three CSV/SVG pairs without rewriting.
+* The diff needs NumPy and Pillow. Use PNG/WebP or linear Rec.709 EXR (OpenEXR Python bindings)
+  and little-endian `.rgba16f.bin` (`--size 960x540`). RGB8 statistics cover all channels,
+  using a fixed `(x/(1+x))^(1/2.2)` preview for HDR. The heatmap uses the largest channel error.
+  HDR adds absolute linear error and signed EV (B minus A, blue darker, orange brighter,
+  luminance floor 1e-6). Defaults reject MAE > 2, peak > 64, more than three 8-connected
+  pixels at ≥ 16, linear peak > 0.25 or |EV| > 1. See `--help` for overrides. Exit 3 preserves
+  the maps and `report.json`. Boxes use top-left coordinates with exclusive right/bottom edges.
+  `--timings` also works alone on saved capture/build reports. Missing phases stay unmeasured.
+  Readback or file I/O warns at ≥ 100 ms, > 3× median above 10 ms or ≥ 40% of wall time above 25 ms.
+
+### Visible changes
+
 Run `scripts/wind_doctor.py` after the release build to check the real device,
 heap budget and sync hazard. Use `scripts/acceptance_bundle.py` to freeze the
 [measured end-to-end change](anti-friction-rules.md#end-to-end-proof-for-every-visible-thread)
