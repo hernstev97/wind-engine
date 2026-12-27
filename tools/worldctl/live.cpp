@@ -1,6 +1,5 @@
 #include "live.hpp"
 
-#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +11,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include <wind/platform/channel.hpp>
+#include <wind/platform/socket_path.hpp>
 
 namespace wind::cli {
 namespace {
@@ -29,10 +29,10 @@ world::Status live(std::string_view endpoint, std::span<const std::string_view> 
                    std::optional<std::uint32_t> revision, std::optional<std::uint32_t> generation,
                    nlohmann::json& reply) {
   using Json = nlohmann::json;
-  sockaddr_un address{};
-  address.sun_family = AF_UNIX;
-  if (endpoint.empty() || endpoint.size() >= sizeof(address.sun_path)) {
-    return {2, "INVALID_SOCKET", "Expected a local socket pathname", {}, {}};
+  const platform::SocketPath path{endpoint};
+  const auto& address = path.address();
+  if (address.sun_family != AF_UNIX) {
+    return {2, "INVALID_SOCKET", "Expected a local directory and short socket filename", {}, {}};
   }
   std::string packet;
   if (args.size() == 1 && args[0] == "status" && !revision && !generation) {
@@ -84,7 +84,6 @@ world::Status live(std::string_view endpoint, std::span<const std::string_view> 
             {}};
   }
 
-  std::ranges::copy(endpoint, address.sun_path);
   struct stat info{};
   const Connection connection;
   const int fd = connection.fd;

@@ -182,8 +182,14 @@ def rewrite(proof):
     for target, command in ((a, "bank"), (b, "basin")):
         proof.run("worldctl", "apply", initial, EXAMPLE/(command+".json"), "--out", target)
     shutil.copyfile(a, scene)
-    with Editor(proof, root, scene, "--tick", "0") as app:
+    # A full worktree path can exceed Linux sun_path even with a short basename.
+    directory = root/("parallel-worktree-"*6)
+    directory.mkdir()
+    endpoint = directory/"live.sock"
+    check(len(str(endpoint)) > 108, "Short socket test path")
+    with Editor(proof, root, scene, "--tick", "0", endpoint=endpoint) as app:
         old = app.state()
+        proof.run("worldctl", "--ipc", directory/("s"*120), "status", expected=2, code="INVALID_SOCKET")
         update = root/"update.json"
         shutil.copyfile(b, update)
         update.replace(scene)
