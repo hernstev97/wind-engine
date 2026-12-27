@@ -85,6 +85,9 @@ class OfflineVisual(unittest.TestCase):
         self.cli(0, self.after, *self.gate)
         path = self.after / "report.json"
         report = json.loads(path.read_text())
+        for code in (False, 0.0, 3):
+            path.write_text(json.dumps({**report, "exit_code": code}))
+            self.assertIn("failed report", self.cli(2, self.after, *self.gate)["error"])
         path.write_text(json.dumps({**report, "visible_pixels": {str(TARGET): 100}}))
         self.assertIn("stale", self.cli(2, self.after, *self.gate)["error"])
         path.write_text(json.dumps(report))

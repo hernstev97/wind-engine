@@ -58,7 +58,8 @@ def views(root, requested):
     path = root / "report.json"
     report = json.loads(path.read_text()) if path.exists() else {}
     require(isinstance(report, dict) and report.get("status", "ok") in ("ok", "PASS") and
-            report.get("exit_code", 0) == 0, f"invalid or failed report: {root}")
+            type(report.get("exit_code", 0)) is int and report.get("exit_code", 0) == 0,
+            f"invalid or failed report: {root}")
     folders = {int(p.name[5:]): p for p in root.glob("view-*") if re.fullmatch("view-(0|[1-9][0-9]*)", p.name)}
     entries = report.get("views")
     if "views" in report:
