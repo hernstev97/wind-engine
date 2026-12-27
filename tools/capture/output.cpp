@@ -349,8 +349,15 @@ Json write_capture(const fs::path& output, std::span<const Shot> views, Json rep
       std::chrono::steady_clock::now() - start;
   report["elapsed_ms"] = elapsed.count();
   const auto serialized = report.dump(2) + "\n";
-  if (auto result = world::save_atomic(directory.path() / "report.json", serialized); !result) {
-    throw Failure{std::move(result)};
+  // The pending directory is already private. Check the report like the other
+  // derived planes and publish them together with a single directory rename.
+  const auto path = directory.path() / "report.json";
+  write_bytes(path, std::as_bytes(std::span(serialized)));
+  std::ifstream input(path, std::ios::binary);
+  std::string readback(serialized.size(), '\0');
+  if (!input.read(readback.data(), static_cast<std::streamsize>(readback.size())) ||
+      input.peek() != std::char_traits<char>::eof() || input.bad() || readback != serialized) {
+    reject(5, "READ_FAILED", "Staged capture report failed readback");
   }
   directory.publish(output);
   return report;
