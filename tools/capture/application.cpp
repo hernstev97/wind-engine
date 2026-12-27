@@ -268,6 +268,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
                             preview.transform(), model,          tool};
   if (!save) {
     require(renderer.draw(frame));
+    brush_visible = tool.tool != render::BrushTool::off;
     return;
   }
   auto& shot = shots.emplace_back();
@@ -348,6 +349,7 @@ Json Session::report(const Status& status) const {
       {"last_command", last_command},
       {"repro", repro_path},
       {"brush_preview", brush != nullptr},
+      {"brush_visible", brush_visible},
       {"ball_at_300_m", waypoint},
       {"diagnostic", diagnostic},
       {"dirty", dirty},
