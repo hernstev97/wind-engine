@@ -1,38 +1,62 @@
-# Wind Engine — Roadmap & Phase Gates
+# Roadmap and phase gates
 
-Wind Engine grows in strict, measurable phases. A phase only ends when every exit criterion is verified on real hardware.
+## Phase 0 — Build one editable scene
 
-## Phase 0 — 14-Day Vertical Spike (Current)
+The [current components](status.md) have separate tests and calibration scenes.
+The next test is a person building and playing a small mountain-and-lake world
+in one viewport. The planning limit is 14 days and 24 hours of hands-on work,
+with a go/no-go review at 12 hours.
 
-**Goal:** Prove that the agent-first workflow, visual fidelity baseline, physics destruction, and 5-tool editor feel great and hit hard performance targets — within a strict cap of 14 days / 24 human hours (with a hard Go/No-Go checkpoint at 12 hours).
+| Work left | How to tell it works |
+| --- | --- |
+| Interactive editor v1 | Sculpt terrain, draw a lake and a path, place objects and switch between play and stop. Each completed edit goes through the same command history as `worldctl`. |
+| Compute grass | Place at least 100,000 valid blades. Draw at least 25,000 in the close view. At least 90% of visible, untouched blades must bend by 1 cm or more. Check moving gusts and persistent tracks against a wind-off capture. |
+| Default robot | Build the [one-meter rigid character](default-robot.md) and verify the mechanical pivots and gripper motion against the [specification](../agents/default-robot-spec.json). |
+| Integrated scene | Join four 32 m chunks into a 64 × 64 m landscape. Include a sculpted mountain, lake and wet shore, a path, the scanned rock, moving grass, a rolling sphere and a six-plank footbridge that can lose a support. |
 
-* **Scene:** 64×64 m (four 32 m chunks), sculpted hill, lake basin with wet shoreline, path spline, 4K PBR rock, 100,000+ compute-culled grass blades with wind waves and persistent trails, rolling physics sphere, and a 6-plank wooden footbridge with a destructible joint.
-* **Fidelity baseline:** AgX tonemapping, physical Hillaire/Bruneton sky, GTAO contact shadows, shadow map, triplanar terrain shading, and `< 2 s` 3-camera offscreen reference captures.
-* **Hard gates (1080p native on RTX 4070 Ti, Linux/Vulkan):**
-  * Incremental build P95 `< 3.0 s`
-  * Warm scene edit P95 `<= 250 ms`
-  * Offscreen 3-view capture P95 `< 2.0 s`
-  * Frame rate `>= 100 FPS` mean, GPU P95 `<= 8.0 ms`, Frame P99 `<= 16.67 ms`
-  * Local VRAM `<= 4.0 GiB` with `>= 1.0 GiB` free headroom, zero Vulkan sync validation errors
-  * 5-minute human usability test: sculpt hill + lake + path, undo/redo, place bridge + sphere, trigger break, save, reload — zero code touched.
+**Five-minute usability test.** A person must be able to sculpt the hill, add
+the lake and path, undo and redo an edit, place the bridge and sphere, trigger
+a break, save and reload without changing code.
 
-## Phase 1 — 5-Minute Playable Vertical Slice (Weeks 3–6)
+### Performance and evidence
 
-* Expand destruction to a 12-part bridge/structure with clean graph splitting and instant `< 2 s` reset, OR bring the procedural default robot online as a playable explorer on the exact same terrain/physics core.
-* Independent playtest by two outside testers completing the slice in 3–7 minutes without instructions.
+These are exit criteria for Linux on an RTX 4070 Ti. P95 means 95% of the
+samples must finish within the stated time. Measure gameplay at native 1080p.
 
-## Phase 2 — Reactive Nature, Chemistry & 3D Terraforming (Months 2–4)
+| Measurement | Required result |
+| --- | --- |
+| Private C++ edit through relink | P95 under 3 s across 30 edits |
+| Warm scene edit to a visible revision | P95 at most 250 ms across 30 edits |
+| Three-view capture with depth, IDs and report | P95 under 2 s across 30 fresh processes with warm caches |
+| CPU simulation and render preparation | Each P95 at most 3 ms |
+| Gameplay | Mean at least 100 FPS, GPU P95 at most 8 ms, frame P99 at most 16.67 ms, no repeated spikes above 33.33 ms |
+| Local video memory | At most 4 GiB used, at least 1 GiB free, no allocation failure, drift at most 64 MiB over 30 reloads |
+| Synchronization validation | Zero errors or open warnings, and the layer must catch an intentionally missing barrier in a separate test |
 
-* Real rain shielding, wet/dry material response, and coupled fire/material chemistry (single source of truth between visuals and physics).
-* Multi-LOD reactive trees (contact branches near camera, branch hierarchy mid-range, unified wind field far).
-* Optional hardware ray-traced shadows and NVIDIA DLSS Ray Reconstruction (with mandatory non-RT raster fallback).
-* **Optional 3D Voxel / SDF Terraforming backend** (tunnels, caves, destructible cliffs like *Enshrouded* / *Donkey Kong Bananza*) plugged cleanly behind the `TerrainChunkMesh` boundary built in Phase 0.
+For each visible effect, hold the camera and time fixed, switch the effect
+off and on, count active objects and measure the image difference. Check
+[the full benchmark contract](../agents/fidelity-and-benchmarks.md) before
+claiming a pass.
 
-## Phase 3 — First Small Release Cycle (Month 5+)
+## Phase 1 — A short playable route
 
-* Windows x64 Vulkan package alongside Linux reference build, tested on both NVIDIA and AMD hardware.
-* SDL3 audio mix, crash-safe savegame migration, optional lightweight text quest/dialogue editor, and platform abstraction prep for future console ports.
+Expand the breakable structure to 12 parts with a reset under two seconds, or
+make the robot a playable explorer. Two outside testers should each finish
+the route in three to seven minutes without instructions.
 
-## Strictly Out of Scope in Phase 0 & 1
+## Phase 2 — More ways for the world to react
 
-* Open-world streaming, active 3D voxel meshing (interface only in P0/P1), full fluid simulation, full RT-GI, DLSS-RR, console SDK code, second graphics backend, human/animal mocap pipelines, visual node-scripting, or multi-user editing.
+Test rain shielding, wet and dry materials, fire and wind-driven trees.
+An optional volumetric terrain backend could add caves and overhangs behind
+the existing triangle interface. Optional ray-traced shadows and reconstruction
+must retain a raster path.
+
+## Phase 3 — First small release
+
+Package for Windows x64 alongside Linux, test on AMD and NVIDIA, and add audio,
+save migration and crash recovery. A small text-based dialogue editor is optional.
+
+Open-world streaming, active voxel meshing, full fluid simulation, ray-traced
+global illumination, DLSS Ray Reconstruction, console SDKs, a second graphics
+backend, motion capture, visual scripting and multi-user editing remain outside
+Phases 0 and 1.
