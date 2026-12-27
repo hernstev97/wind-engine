@@ -1,0 +1,99 @@
+#pragma once
+
+#include "application.hpp"
+#include "failure.hpp"
+#include "output.hpp"
+#include "playback.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#include <wind/platform/channel.hpp>
+#include <wind/platform/watcher.hpp>
+
+namespace wind::capture {
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+using world::Status;
+using Cameras = std::array<render::Camera, 3>;
+
+inline constexpr std::uint32_t scene_changed = 1U;
+
+struct Arguments {
+  fs::path scene{"examples/calibration/scene.json"};
+  fs::path views, ipc, presets, asset;
+  fs::path output, inputs, shader;
+  render::Options gpu;
+  render::Effects effects;
+  render::TerrainEffects terrain;
+  std::optional<std::uint64_t> tick;
+  std::uint64_t frames{};
+  bool bench{}, watch{}, verify_motion{}, freeze{}, shadows{true};
+};
+
+inline void require(Status status) {
+  if (!status) {
+    throw Failure{std::move(status)};
+  }
+}
+
+struct Session {
+  explicit Session(Editor* ui) : editor(ui) {}
+  const Clock::time_point start{Clock::now()};
+  Editor* editor;
+  Arguments config;
+  Cameras cameras{};
+  std::unique_ptr<world::World> world{std::make_unique<world::World>()};
+  Cameras presets{}, draft_cameras{};
+  std::unique_ptr<world::World> draft;
+  Playback draft_preview;
+  std::shared_ptr<const world::Snapshot> brush;
+  std::uint64_t draft_tick{}, transitions{}, ipc_changes{}, ipc_conflicts{}, pause_count{},
+      resume_count{}, busy_resumes{};
+  std::size_t draft_view{};
+  bool paused{}, dirty{};
+  std::string file_state, last_command, diagnostic, notice;
+  std::string next_id;
+  std::uint64_t sequence{};
+  platform::Channel channel;
+  platform::Watcher watcher;
+  [[nodiscard]] std::shared_ptr<const world::Snapshot> design() const;
+  [[nodiscard]] Status save();
+  [[nodiscard]] Status save_view(std::size_t index);
+  [[nodiscard]] Status apply(std::string_view command, bool temporary = false);
+  [[nodiscard]] Status input(const Input& event);
+  [[nodiscard]] Status request(std::string_view packet);
+  void poll_channel();
+  void feedback(const Status& status);
+  void reserve_id();
+  void sync_ui();
+
+  std::array<std::uint64_t, 30> reload_usage{};
+  render::Metrics metrics;
+  Motion motion;
+  Playback preview;
+  Json performance;
+  std::vector<Shot> shots;
+  std::uint64_t motion_tick{}, reload_count{}, rejected_reloads{};
+  std::size_t selected{};
+  std::uint64_t shader_reloads{}, shader_rejections{}, asset_rejections{};
+  bool invalid_source{};
+
+  [[nodiscard]] Status load_scene();
+  [[nodiscard]] Json report(const Status& status) const;
+  [[nodiscard]] Json execute(std::span<char*> args);
+  void capture(render::Renderer& renderer, std::size_t view, bool save);
+  void window_loop(render::Renderer& renderer, std::optional<platform::GpuLock>& lock);
+  void offscreen(render::Renderer& renderer);
+};
+
+} // namespace wind::capture

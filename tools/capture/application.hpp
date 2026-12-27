@@ -1,8 +1,11 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <wind/render/renderer.hpp>
 
@@ -15,24 +18,46 @@ enum class Action : std::uint8_t {
   undo,
   redo,
   next_view,
+  set_view,
+  save_view,
+  camera,
   toggle_shadows,
-  toggle_gtao
+  toggle_gtao,
+  toggle_gpu,
+  preview,
+  commit,
+  cancel,
+  save,
+  repro
+};
+
+struct Input {
+  Action action{};
+  std::size_t view{};
+  render::Camera camera{};
+  std::string command{}, base_hash{};
+  std::uint32_t revision{};
 };
 
 struct State {
-  std::string_view revision;
-  std::string_view error;
+  std::shared_ptr<const world::Snapshot> scene;
+  render::Camera camera{};
+  std::string_view error, notice, next_id;
   std::size_t view{};
-  bool playing{}, shadows{}, gtao{};
+  std::uint64_t ball_tick{};
+  bool playing{}, shadows{}, gtao{}, paused{}, preview{}, connected{}, dirty{}, ball{}, compact{};
 };
 
 class Editor {
 public:
   virtual ~Editor() = default;
-  [[nodiscard]] virtual world::Status open() noexcept = 0;
+  [[nodiscard]] virtual world::Status open(std::uint32_t rows) noexcept = 0;
   [[nodiscard]] virtual render::WindowTarget& target() noexcept = 0;
-  [[nodiscard]] virtual Action poll() noexcept = 0;
+  [[nodiscard]] virtual Input poll() = 0;
   virtual void set_state(const State& state) noexcept = 0;
+  [[nodiscard]] virtual world::Status
+  paused_frame(std::span<const std::uint32_t> pixels) noexcept = 0;
+  virtual void resume() noexcept = 0;
   virtual void close() noexcept = 0;
 };
 

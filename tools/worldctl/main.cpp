@@ -1,4 +1,5 @@
 #include "fingerprint.hpp"
+#include "live.hpp"
 
 #include <bit>
 #include <cerrno>
@@ -186,6 +187,9 @@ struct Invocation {
       }
       expected_revision = revision;
       args = args.first(args.size() - 2);
+    }
+    if (args[0] == "--ipc") {
+      return wind::cli::live(file, args.subspan(2), expected_revision, details);
     }
     if (args[0] == "validate" && args.size() == 2) {
       return load();

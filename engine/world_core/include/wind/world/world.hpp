@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -69,6 +70,7 @@ struct Snapshot {
 // Concurrent transactions based on a superseded revision are rejected, never merged silently.
 class World {
 public:
+  static constexpr std::size_t history_capacity = 1024;
   World() = default;
   // Stage a candidate against one immutable revision, with an independent publication lock.
   explicit World(const World& base) noexcept : state_(base.current()) {}

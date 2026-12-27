@@ -1,11 +1,10 @@
-#include "application.hpp"
-
 #include "benchmark.hpp"
 #include "failure.hpp"
 #include "output.hpp"
 #include "playback.hpp"
 #include "reload.hpp"
 #include "scan.hpp"
+#include "session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,31 +29,8 @@
 
 namespace wind::capture {
 namespace {
-namespace fs = std::filesystem;
-using Clock = std::chrono::steady_clock;
-using world::Status;
-using Cameras = std::array<render::Camera, 3>;
-
-struct Arguments {
-  fs::path scene{"examples/calibration/scene.json"};
-  fs::path views;
-  fs::path output, inputs, shader;
-  render::Options gpu;
-  render::Effects effects;
-  render::TerrainEffects terrain;
-  std::optional<std::uint64_t> tick;
-  std::uint64_t frames{};
-  bool bench{}, watch{}, verify_motion{}, freeze{}, shadows{true};
-};
-
 [[noreturn]] void invalid(std::string context) {
   throw Failure{{2, "INVALID_INPUT", std::move(context), {}, {}}};
-}
-
-void require(Status status) {
-  if (!status) {
-    throw Failure{std::move(status)};
-  }
 }
 
 std::uint64_t number(std::string_view text, std::uint64_t limit) {
@@ -70,6 +46,9 @@ std::uint64_t number(std::string_view text, std::uint64_t limit) {
 
 void parse(Arguments& config, std::span<char*> args, bool editor) {
   std::size_t cursor = 0;
+  if (editor) {
+    config.scene = "examples/editor/scene.json";
+  }
   if (!editor && !args.empty() && std::string_view(args.front()) == "capture") {
     ++cursor;
   }
@@ -141,6 +120,14 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
       config.freeze = true;
+    } else if (key == "--ipc" && editor) {
+      config.ipc = value();
+    } else if (key == "--height" && editor) {
+      const auto rows = number(value(), 1080);
+      if (rows != 540 && rows != 720 && rows != 1080) {
+        invalid("Expected 540, 720 or 1080 rows");
+      }
+      config.gpu.image_height = static_cast<std::uint32_t>(rows);
     } else if (key == "--watch-shader" && editor) {
       config.shader = value();
     } else if (key == "--watch" && editor) {
@@ -153,6 +140,12 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     } else {
       invalid("Unknown argument");
     }
+  }
+  if (!config.output.empty() && config.gpu.image_height != render::height) {
+    invalid("Capture files require the standard 960x540 preset");
+  }
+  if (editor && config.frames == 0 && config.output.empty() && config.inputs.empty()) {
+    config.watch = true;
   }
   if (!config.shader.empty() && !config.watch) {
     invalid("Shader reload requires --watch");
@@ -256,35 +249,10 @@ Cameras load_cameras(const fs::path& path) {
   return views;
 }
 
-struct Session {
-  explicit Session(Editor* ui) : editor(ui) {}
-  const Clock::time_point start{Clock::now()};
-  Editor* editor;
-  Arguments config;
-  Cameras cameras{};
-  std::unique_ptr<world::World> world{std::make_unique<world::World>()};
-  fs::file_time_type modified{};
-  std::array<std::uint64_t, 30> reload_usage{};
-  render::Metrics metrics;
-  Motion motion;
-  Playback preview;
-  Json performance;
-  std::vector<Shot> shots;
-  std::uint64_t motion_tick{}, reload_count{}, rejected_reloads{};
-  std::size_t selected{};
-  std::uint64_t shader_reloads{}, shader_rejections{}, asset_rejections{};
-  bool invalid_source{};
-
-  [[nodiscard]] Status update(std::string_view command = {});
-  [[nodiscard]] Json report(const Status& status) const;
-  [[nodiscard]] Json execute(std::span<char*> args);
-  void capture(render::Renderer& renderer, std::size_t view, bool save);
-  void window_loop(render::Renderer& renderer);
-  void offscreen(render::Renderer& renderer);
-};
+} // namespace
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
-  const auto snapshot = world->snapshot();
+  const auto snapshot = brush ? brush : world->snapshot();
   const render::Frame frame{*snapshot,      cameras[view],  motion_tick,        config.shadows,
                             config.effects, config.terrain, preview.transform()};
   if (!save) {
@@ -328,163 +296,8 @@ void Session::offscreen(render::Renderer& renderer) {
   }
 }
 
-Status Session::update(std::string_view command) {
-  auto candidate = std::make_unique<world::World>(*world);
-  auto status = command.empty() ? candidate->load_file(config.scene) : candidate->apply(command);
-  if (status && command.empty() && config.tick) {
-    status = config.inputs.empty() ? candidate->replay(R"({"schema":1,"events":[]})", *config.tick)
-                                   : candidate->replay_file(config.inputs, *config.tick);
-  }
-  if (status) {
-    status = render::validate_placements(*candidate->snapshot());
-  }
-  // A scene edit can introduce a scan into an already running editor.
-  // Reject an invalid source before replacing the current world and its mesh.
-  if (status && config.watch && render::has_scan(*candidate->snapshot()) &&
-      (invalid_source || (world->snapshot() && !render::has_scan(*world->snapshot())))) {
-    status = assets::verify(config.gpu.asset_root);
-  }
-  Playback next;
-  if (status) {
-    const auto seek = config.freeze ? 0 : candidate->snapshot()->playing_ticks;
-    status = next.load(*candidate->snapshot(), seek);
-  }
-  if (status) {
-    preview = std::move(next);
-    world.swap(candidate);
-    if (command.empty()) {
-      motion_tick = config.freeze ? 0 : world->snapshot()->playing_ticks;
-    }
-  } else if (status.exit_code == 4) {
-    throw Failure{std::move(status)};
-  }
-  return status;
-}
-
-void Session::window_loop(render::Renderer& renderer) {
-  std::string error;
-  std::uint64_t sequence = 0;
-  const std::array watched{config.gpu.asset_root / "source/manifest.json",
-                           config.gpu.asset_root / "source/boulder_01_4k.gltf",
-                           config.gpu.asset_root / "source/boulder_01.bin", config.shader};
-  std::array<fs::file_time_type, 4> timestamps{};
-  const auto modified_at = [](const fs::path& path) {
-    std::error_code ec;
-    return fs::last_write_time(path, ec);
-  };
-  if (config.watch) {
-    // The scan is already loaded. A custom shader may differ from the
-    // embedded module, so compile its initial contents on the first frame.
-    for (std::size_t i = 0; i < 3; ++i) {
-      timestamps[i] = modified_at(watched[i]);
-    }
-  }
-  auto previous = Clock::now();
-  double fraction = 0.0;
-  for (std::uint64_t frame = 1;; ++frame) {
-    const auto prior_count = reload_count;
-    if (config.watch) {
-      bool asset_changed = false;
-      for (std::size_t i = 0; i < watched.size(); ++i) {
-        const auto& path = watched[i];
-        if (path.empty()) {
-          continue;
-        }
-        const auto stamp = modified_at(path);
-        if (timestamps[i] == stamp) {
-          continue;
-        }
-        timestamps[i] = stamp;
-        if (i < 3) {
-          asset_changed = true;
-          continue;
-        }
-        const auto result = reload_shader(renderer, path);
-        if (!result) {
-          if (result.exit_code == 4) {
-            throw Failure{result};
-          }
-          error = result.code;
-          std::cerr << result.code << " " << result.message << '\n';
-          ++shader_rejections;
-        } else {
-          ++shader_reloads;
-          error.clear();
-        }
-      }
-      if (asset_changed && render::has_scan(*world->snapshot())) {
-        const auto result = assets::verify(config.gpu.asset_root);
-        invalid_source = !result;
-        if (!result) {
-          if (result.exit_code == 4) {
-            throw Failure{result};
-          }
-          error = result.code;
-          std::cerr << result.code << " " << result.message << '\n';
-          ++asset_rejections;
-        } else {
-          error.clear();
-        }
-      }
-      std::error_code ec;
-      const auto changed = fs::last_write_time(config.scene, ec);
-      if (!ec && changed != modified) {
-        modified = changed;
-        const auto loaded = update();
-        if (!loaded) {
-          error = loaded.code;
-          ++rejected_reloads;
-        } else {
-          error.clear();
-          ++reload_count;
-          fraction = 0.0;
-          previous = Clock::now();
-        }
-      }
-    }
-    const auto action = editor->poll();
-    if (action == Action::next_view) {
-      selected = (selected + 1) % cameras.size();
-    } else if (action == Action::toggle_shadows) {
-      config.shadows = !config.shadows;
-    } else if (action == Action::toggle_gtao) {
-      config.effects.gtao = !config.effects.gtao;
-    } else if (action == Action::play_stop || action == Action::undo || action == Action::redo) {
-      const auto* op = action == Action::play_stop ? (world->snapshot()->playing ? "stop" : "play")
-                                                   : (action == Action::undo ? "undo" : "redo");
-      std::string id;
-      do {
-        id = "editor-" + std::to_string(++sequence);
-      } while (world->has_command(id));
-      const auto command = Json{{"schema", 1}, {"op", op}, {"id", id}};
-      const auto result = update(command.dump());
-      error = result ? "" : result.code;
-    }
-    const auto snapshot = world->snapshot();
-    editor->set_state({snapshot->world_hash, error, selected, snapshot->playing, config.shadows,
-                       config.effects.gtao});
-    const auto now = Clock::now();
-    if (!config.tick && !config.freeze && snapshot->playing) {
-      fraction += std::chrono::duration<double>(now - previous).count() * 60.0;
-      const auto elapsed = static_cast<std::uint64_t>(fraction);
-      require(preview.advance(static_cast<std::uint32_t>(elapsed)));
-      motion_tick += elapsed;
-      fraction -= static_cast<double>(elapsed);
-    }
-    previous = now;
-    const bool last = action == Action::close || frame == config.frames;
-    capture(renderer, selected, last && !config.output.empty());
-    if (prior_count != reload_count && prior_count < reload_usage.size()) {
-      reload_usage[prior_count] = metrics.vram_used_bytes;
-    }
-    if (last) {
-      return;
-    }
-  }
-}
-
 Json Session::report(const Status& status) const {
-  const auto snapshot = world->snapshot();
+  const auto snapshot = design();
   const std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
   Json objects = Json::object();
   if (snapshot) {
@@ -507,7 +320,17 @@ Json Session::report(const Status& status) const {
       {"tick", snapshot ? snapshot->tick : 0},
       {"world_hash", snapshot ? snapshot->world_hash : ""},
       {"revision", snapshot ? snapshot->revision : 0U},
-      {"playing", snapshot && snapshot->playing},
+      {"playing", snapshot && world->snapshot()->playing},
+      {"gpu_paused", paused},
+      {"gpu_pauses", pause_count},
+      {"gpu_resumes", resume_count},
+      {"busy_resumes", busy_resumes},
+      {"preview_cycles", transitions},
+      {"ipc_changes", ipc_changes},
+      {"ipc_conflicts", ipc_conflicts},
+      {"last_command", last_command},
+      {"diagnostic", diagnostic},
+      {"dirty", dirty},
       {"elapsed_ms", elapsed.count()},
       {"camera_pose", pose(cameras[selected])},
       {"hashes", Json::object()},
@@ -579,15 +402,21 @@ struct WindowLifetime {
 Json Session::execute(std::span<char*> args) {
   parse(config, args, editor != nullptr);
   {
-    const platform::GpuLock lock;
-    if (!lock.held()) {
+    std::optional<platform::GpuLock> lock(std::in_place);
+    if (!lock->held()) {
       throw Failure{
-          {5, lock.busy() ? "GPU_BUSY" : "LOCK_ERROR", "Cannot acquire GPU lock", {}, {}}};
+          {5, lock->busy() ? "GPU_BUSY" : "LOCK_ERROR", "Cannot acquire GPU lock", {}, {}}};
     }
-    if (config.watch) {
-      modified = fs::last_write_time(config.scene);
+    if (config.watch && !watcher.add(config.scene, scene_changed)) {
+      throw Failure{{5, "WATCH_ERROR", "Cannot watch scene directory", {}, {}}};
     }
-    require(update());
+    require(load_scene());
+    if (editor) {
+      config.presets = config.scene.string() + ".views.json";
+      if (config.views.empty() && fs::is_regular_file(config.presets)) {
+        config.views = config.presets;
+      }
+    }
     if (config.views.empty()) {
       const auto terrain = std::ranges::any_of(world->snapshot()->chunks, [](const auto& mesh) {
         return !mesh->water.empty() ||
@@ -603,14 +432,19 @@ Json Session::execute(std::span<char*> args) {
       }
     }
     cameras = load_cameras(config.views);
+    presets = cameras;
     const WindowLifetime window{editor};
     if (editor) {
-      require(editor->open());
+      if (!config.ipc.empty() && !channel.listen(config.ipc)) {
+        throw Failure{
+            {5, "IPC_BIND", "Use an unused local socket in an existing directory", {}, {}}};
+      }
+      require(editor->open(config.gpu.image_height));
     }
     render::Renderer renderer;
-    require(renderer.start(lock, config.gpu, metrics, editor ? &editor->target() : nullptr));
+    require(renderer.start(*lock, config.gpu, metrics, editor ? &editor->target() : nullptr));
     if (editor) {
-      window_loop(renderer);
+      window_loop(renderer, lock);
     } else if (config.bench) {
       performance = benchmark(
           renderer, metrics,
@@ -626,7 +460,6 @@ Json Session::execute(std::span<char*> args) {
   }
   return write_capture(config.output, shots, report({}), start);
 }
-} // namespace
 
 int run(std::span<char*> args, Editor* editor) noexcept try {
   Session session(editor);
