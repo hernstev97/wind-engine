@@ -2,6 +2,7 @@
 """Exercise real terrain edits in the mapped editor and fresh Vulkan processes."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -15,7 +16,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from bench_capture import cold_starts, p95
-from terrain_pixels import EDIT, JOINS, SCENE, VIEWS, compare_effect, compare_projection, planes, verify_views
+from pbr_readback import matches_scene
+from terrain_pixels import (CONTROLS, EDIT, JOINS, SCENE, VIEWS, compare_effect, compare_projection,
+                            planes, verify_views)
 from verify_gpu import AREA, MOVING, ROOT, Proof, check, decode, live_metrics, motion_metrics, response, save, sha
 from window_probe import Window
 
@@ -73,7 +76,7 @@ def feedback(proof):
     prior_ids, prior_depth = planes(root / "before/view-0")
 
     def change(window):
-        first = window.wait(lambda p: np.array_equal(p[AREA], old[AREA]))
+        first = window.wait(lambda p: matches_scene(p, old))
         busy, ms = proof.invoke("rendercheck", "--out", root / "busy", expected=5, code="GPU_BUSY", timeout=2)
         check(ms < 2000 and not busy["device"] and not (root / "busy").exists(), "Lock not exclusive")
         # No animation, camera or HUD changes can account for the observed in-scene transition.
@@ -88,6 +91,9 @@ def feedback(proof):
     # Same clock origin. The GPU lock requires serial editor readback, teardown and capture.
     after, _ = proof.capture(scene, root / "after", *flags)
     rgb = decode(root / "after/view-0/rgb.png")
+    changed = np.any(old[AREA] != rgb[AREA], axis=2)
+    check(changed.sum() > 4000 and matches_scene(new, rgb),
+          "Stale image or displayed pixels disagree with offscreen")
     to_png = (time.perf_counter_ns() - start) / 1e6
     Image.fromarray(first).save(root / "window-before.png")
     Image.fromarray(new).save(root / "window-after.png")
@@ -105,7 +111,6 @@ def feedback(proof):
           and editor["presented_frames"] >= 2, "Watch failed")
     check(all(r["revision"] == 9 and r["tick"] == 0 for r in [applied, restarted, editor, after]),
           "Wrong revision or tick")
-    check(np.array_equal(new[AREA], rgb[AREA]), "Displayed pixels disagree with offscreen")
     check(np.array_equal(decode(root / "editor/view-0/window.png"), rgb), "Swapchain mismatch")
     after_files = verify_views(root / "after", after)
     for name, digest in after_files[0]["files_sha256"].items():
@@ -116,14 +121,15 @@ def feedback(proof):
         check(np.array_equal(ids == obj, prior_ids == obj), "Moving reference changed at fixed tick")
     lifted = (prior_ids == 2) & (ids == 1)
     check(lifted.sum() > 2000 and np.median(prior_depth[lifted] - depth[lifted]) > 1, "No island")
-    changed = np.any(old[AREA] != rgb[AREA], axis=2)
     result = {"e2e_change_to_window_ms": to_window, "e2e_change_to_png_ms": to_png,
               "gpu_busy_ms": busy_ms, "changed_scene_pixels": int(changed.sum()),
               "water_to_terrain_pixels": int(lifted.sum()),
               "median_forward_depth_change_m": float(np.median(prior_depth[lifted] - depth[lifted])),
-              "before": {"hash": before["world_hash"], "revision": 8, "views": before_files},
-              "after": {"hash": after["world_hash"], "revision": 9, "views": after_files},
-              "presented_frames": editor["presented_frames"], "window_comparison_rows": [70, 459]}
+              "before": {"world_hash": before["world_hash"], "revision": 8, "views": before_files},
+              "after": {"world_hash": after["world_hash"], "revision": 9, "views": after_files},
+              "editor": {"world_hash": editor["world_hash"], "presented": editor["presented_frames"],
+                         "window_sha256": sha(root / "window-after.png")},
+              "changed_scene_rows": [70, 459], "window_comparison": "all rows outside editor overlays"}
     save(root / "feedback.json", result)
     print(f"Window {to_window:.2f} ms, decoded PNG {to_png:.2f} ms, {lifted.sum()} water to land", flush=True)
     proof.invoke("rendercheck", "--out", root / "before", expected=2, code="OUTPUT_EXISTS")
@@ -164,11 +170,13 @@ def effects(proof, reference):
     proof.invoke("rendercheck", "capture", SCENE, "--verify-motion", "--no-motion", "--out", rejected,
                  expected=3, code="INACTIVE_MOTION", label="TERRAIN_STOPPED")
     check(not rejected.exists(), "Inactive terrain capture was published")
-    for effect in ("triplanar", "wetness", "reflections", "water"):
-        folder = proof.out / f"no-{effect}"
-        report, _ = proof.capture(SCENE, folder, "--tick", "0", "--validate", f"--no-{effect}")
+    for effect in CONTROLS:
+        flag = "no-" + effect.replace("_", "-")
+        folder = proof.out / flag
+        report, _ = proof.capture(SCENE, folder, "--tick", "0", "--validate", "--" + flag)
         live_metrics(report, validated=True)
-        check(report["world_hash"] == reference["world_hash"] and reference[effect] and not report[effect],
+        check(report["world_hash"] == reference["world_hash"] and
+              all(report[key] == (key != effect) for key in CONTROLS),
               "Wrong effect comparison")
         results[effect] = [compare_effect(effect, proof.out / "before" / f"view-{i}",
                                            folder / f"view-{i}", view)
@@ -191,7 +199,7 @@ def reloads(proof):
     samples = []
 
     def edit(window):
-        previous = window.wait(lambda p: np.array_equal(p[AREA], old[AREA]))
+        previous = window.wait(lambda p: matches_scene(p, old))
         for i in range(30):
             # Two disjoint ranges give a large visible change on every edit.
             band = (670 if i % 2 else 120) + 4 * i
@@ -215,7 +223,7 @@ def reloads(proof):
     check(all(0 < sample <= report["vram_peak_bytes"] for sample in usage), "Invalid VRAM history")
     for key in ["scene_sha256", "frame_sha256"]:
         check(len({s[key] for s in samples}) == 30, f"Repeated {key}")
-    check(np.array_equal(last[AREA], decode(proof.out / "reloads/view-0/rgb.png")[AREA]),
+    check(matches_scene(last, decode(proof.out / "reloads/view-0/rgb.png")),
           "Last shoreline not presented")
     medians = [statistics.median(usage[i:i + 5]) for i in range(0, 30, 5)]
     drift = max(medians) - min(medians)
@@ -234,27 +242,39 @@ def clip(proof):
     frames = []
     times = []
 
-    def record(window):
+    def record(window, edits):
         start = time.perf_counter()
         for index in range(60):
             remaining = start + index / 24 - time.perf_counter()
             if remaining > 0:
                 time.sleep(remaining)
             if index == 24:
-                proof.invoke("worldctl", "apply", source, EDIT, "--if-revision", "8")
-            frame = window.pixels()
-            check(frame is not None, "Editor unmapped while recording")
+                # The CLI syncs its save to disk. Keep sampling the actual
+                # client during that wait instead of catching up in a burst.
+                applied = edits.submit(proof.invoke, "worldctl", "apply", source, EDIT,
+                                       "--if-revision", "8")
+            # The compositor can expose an incomplete edge during mapping.
+            # As in the outdoor proof, wait for a fresh, fully visible sample.
+            frame = window.wait(lambda p: p[500:520, 20:220].max() > 180, timeout=.25)
             times.append((time.perf_counter() - start) * 1000)
             frames.append(frame.tobytes())
+        return applied.result()
 
-    report, _ = editor_run(proof, source, "motion", record, "--validate")
-    check(report["scene_reloads"] == 1 and len(set(frames)) >= 44, "Clip missing live edit or motion")
+    with ThreadPoolExecutor(max_workers=1) as edits:
+        report, (result, ms) = editor_run(proof, source, "motion", lambda w: record(w, edits), "--validate")
+    first, last = (np.frombuffer(frame, np.uint8).reshape(540, 960, 3) for frame in (frames[0], frames[-1]))
+    region = np.s_[215:380, 400:580]
+    changed = int(np.any(first[region] != last[region], axis=2).sum())
+    check(report["revision"] == result["revision"] == 9 and report["world_hash"] == result["world_hash"]
+          and report["scene_reloads"] == 1 and len(set(frames)) >= 44 and changed > 4000,
+          "Clip missing live edit or motion")
     command = ["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24", "-video_size",
                "960x540", "-framerate", "24", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                "-crf", "16", proof.out / "window.mp4"]
     subprocess.run(command, input=b"".join(frames), check=True)
     save(proof.out / "clip.json", {"command": list(map(str, command)), "exit": 0, "wall_ms": times,
-                                   "distinct_frames": len(set(frames)), "apply_before_frame": 24})
+                                   "distinct_frames": len(set(frames)), "apply_before_frame": 24,
+                                   "apply_ms": ms, "changed_island_region_pixels": changed})
 
 
 def main():
@@ -280,7 +300,9 @@ def main():
               "Binaries changed during verification")
         print("Verified", proof.out)
     finally:
-        save(proof.out / "commands.json", {"binaries": proof.binaries, "commands": proof.events})
+        save(proof.out / "checks.json", {"workload": "terrain", "terrain_revision": 2,
+                                         "binaries": proof.binaries,
+                                         "commands": proof.events})
 
 
 if __name__ == "__main__":
