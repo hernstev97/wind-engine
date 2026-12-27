@@ -36,7 +36,9 @@ class BuildTools(unittest.TestCase):
         (cls.module / "CMakeLists.txt").write_text("""
 add_library(tide STATIC one.cpp two.cpp three.cpp four.cpp)
 wind_target(tide)
-target_sources(tide PRIVATE five.cpp)
+target_sources(tide PRIVATE
+  "$<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/five.cpp>"
+  "$<$<NOT:$<CONFIG:Debug>>:five.cpp>")
 target_include_directories(tide PUBLIC .)
 if(BUILD_TESTING)
   add_executable(tide_test ../../tests/tide/main.cpp)
@@ -79,6 +81,15 @@ endif()
                       "arguments": ["clang++", "-std=c++20", "-c", str(cls.extra)]})
         (cls.focus / "compile_commands.json").write_text(json.dumps(units))
         cls.tidy = (sys.executable, "scripts/tidy.py", "clang-tidy", cls.focus, "-j", "2")
+
+    def test_configured_source_paths(self):
+        release = self.root / "build/release-cpu"
+        self.run_tool("cmake", "--preset", "cpu-only", "-B", release, "-DCMAKE_BUILD_TYPE=Release")
+        for build in (self.build, release):
+            manifest = json.loads((build / "wind_modules.json").read_text())
+            target = next(t for t in manifest["targets"] if t["name"] == "tide")
+            self.assertCountEqual(target["sources"], [
+                f"engine/tide/{stem}.cpp" for stem in ("one", "two", "three", "four", "five")])
 
     def test_auto_discovery_and_link_contract(self):
         self.run_tool(*self.audit)

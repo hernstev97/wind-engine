@@ -11,11 +11,13 @@ foreach(target IN LISTS cpu_targets)
   get_target_property(sources "${target}" SOURCES)
   set(paths)
   foreach(source IN LISTS sources)
-    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${base}" NORMALIZE)
-    file(RELATIVE_PATH path "${PROJECT_SOURCE_DIR}" "${source}")
-    list(APPEND paths "\"${path}\"")
+    # Resolve conditional sources at generation time, before normalizing
+    # absolute or target-relative paths. JOIN drops inactive entries.
+    set(absolute "$<PATH:ABSOLUTE_PATH,NORMALIZE,${source},${base}>")
+    list(APPEND paths "$<$<BOOL:${source}>:$<PATH:RELATIVE_PATH,${absolute},${PROJECT_SOURCE_DIR}>>")
   endforeach()
-  list(JOIN paths ", " paths_json)
+  list(JOIN paths "$<SEMICOLON>" paths)
+  set(paths_json "\"$<JOIN:${paths},\"$<COMMA> \">\"")
   set(binary "$<TARGET_FILE:${target}>")
   list(APPEND cpu_binaries "${binary}")
   list(APPEND cpu_modules
