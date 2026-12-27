@@ -81,7 +81,8 @@ struct View {
   std::uint32_t terrain_flags{};
   float mirror_level{};
   std::uint32_t image_height{height};
-  Footprint brush{};
+  float brush_x{}, brush_y{}, brush_radius{};
+  std::uint32_t brush_tool{};
 };
 static_assert(sizeof(View) == 128);
 

@@ -68,13 +68,12 @@ struct SphereTransform {
 };
 static_assert(sizeof(SphereTransform) == 32);
 
-enum class BrushTool : std::uint32_t { off, raise, lower, lake };
+enum class BrushTool : std::uint8_t { off, raise, lower, lake };
 
 struct Footprint {
   float x{}, y{}, radius_m{};
   BrushTool tool{};
 };
-static_assert(sizeof(Footprint) == 16);
 
 struct Frame {
   const world::Snapshot& snapshot;
