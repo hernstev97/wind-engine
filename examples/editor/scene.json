@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "generator": 2,
+  "seed": 9173,
+  "commands": [
+    {"schema":1,"id":"slope","op":"terrain.stroke","center_mm":[-11000,-2125],"radius_mm":24000,"delta_mm":4100,"falloff":"linear"},
+    {"schema":1,"id":"outcrop","op":"terrain.stroke","center_mm":[-11500,10500],"radius_mm":10600,"delta_mm":6570,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"crest","op":"terrain.stroke","center_mm":[3300,17300],"radius_mm":10600,"delta_mm":4950,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"pond","op":"lake","center_mm":[6200,5500],"radius_mm":6800,"depth_mm":2400,"water_level_mm":-270,"wet_band_mm":450,"falloff":"smooth"},
+    {"schema":1,"id":"finish","op":"place","prefab":"beacon","position_mm":[8200,-1000,812]},
+    {"schema":1,"id":"ball","op":"place","prefab":"jolt-ball","position_mm":[-7000,-2125,3924]}
+  ]
+}
