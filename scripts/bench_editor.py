@@ -1,11 +1,15 @@
 """Measure live edits, moving Jolt rendercheck starts and native 1080p gameplay."""
 import json
 import math
+import shutil
+import subprocess as sp
 import statistics
 
 import numpy as np
+from PIL import Image
 
 from bench_capture import p95
+from editor_asset import replace
 from editor_window import (CLOCK, EXAMPLE, POND, Editor, changed, check, decoded, ms, safe_gpu,
                            save, sha)
 from terrain_pixels import planes
@@ -164,7 +168,7 @@ def verify_gameplay(report, validated, ao):
         check(metrics["frames"] == 0, "Do not time validation")
         return
     check(metrics["moving_frames"] == metrics["frames"] == 1800, "Wrong gameplay length")
-    for name in ("gpu", "sim", "prepare", "frame"):
+    for name in ("gpu", "post", "sim", "prepare", "frame"):
         times = metrics[name+"_ms"]
         rank = 99 if name == "frame" else 95
         check(len(times) == 1800 and min(times) > 0 and all(map(math.isfinite, times)) and
@@ -200,3 +204,43 @@ def gameplay(proof):
                       "ms, passes", item["passes_p95_ms"], flush=True)
     save(folder/"summary.json", rows)
     return rows
+
+
+def compare_native(proof):
+    """Compare native GTAO to the dense reference in the same live 1080p client."""
+    root = proof.out/"horizons"
+    shaders = root/"shaders"
+    shutil.copytree("engine/render_vk/shaders", shaders)
+    path = shaders/"gtao.slang"
+    original = path.read_bytes()
+    dense = original.replace(b"camera.imageHeight >= 1080 ? 2 : 5", b"5").replace(
+        b"camera.imageHeight >= 1080 ? 6 : 8", b"8")
+    check(dense != original and b"int slices = 5;" in dense and b"int steps = 8;" in dense,
+          "Dense reference must use five slices and eight horizon samples per side")
+    # Exclude only the top and bottom UI bars. Keep the whole visible landscape.
+    area = np.s_[132:972, :]
+    with Editor(proof, root, SCENE, "--watch-shader", shaders, "--tick", "0", height=1080) as app:
+        app.window.shortcut("b")
+        app.window.pointer(685, 35)
+        app.wait(lambda d: d["shader_reloads"] == 1)
+        native = app.stable("native")[area]
+        app.window.shortcut("g")
+        app.wait(lambda d: not d["gtao"])
+        disabled = app.stable("disabled")[area]
+        app.window.shortcut("g")
+        app.wait(lambda d: d["gtao"])
+        replace(path, dense)
+        app.wait(lambda d: d["shader_reloads"] == 2, timeout=15)
+        reference = app.stable("reference")[area]
+        replace(path, original)
+        app.wait(lambda d: d["shader_reloads"] == 3, timeout=15)
+        check(np.array_equal(native, app.stable("restored")[area]), "Shader restoration drift")
+    for name, pixels in (("current", native), ("dense", reference)):
+        Image.fromarray(pixels).save(root/f"{name}.png")
+        check(np.any(pixels != disabled, axis=2).sum() > 20000, "Missing full resolution GTAO")
+    args = ["python3", "-B", "scripts/inspect_diff.py", str(root/"current.png"), str(root/"dense.png"),
+            "--out", str(root/"difference"), "--montage"]
+    result = sp.run(args, capture_output=True, text=True, timeout=30)
+    proof.events.append({"command": args, "exit": result.returncode})
+    check(result.returncode == 0 and json.loads(result.stdout)["mae_rgb8"] < .05,
+          "1080p quality regression")

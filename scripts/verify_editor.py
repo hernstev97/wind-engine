@@ -9,7 +9,7 @@ import sys
 import numpy as np
 from PIL import Image
 
-from bench_editor import edit_rounds, gameplay, launches, motion, visible
+from bench_editor import compare_native, edit_rounds, gameplay, launches, motion, visible
 from check_editor_evidence import verify
 from editor_clip import clips
 from editor_design import design
@@ -133,6 +133,7 @@ def main():
         if args.clip:
             clips(proof)
         if args.bench:
+            compare_native(proof)
             info["edit_p95_ms"] = edit_rounds(proof)
             info["rendercheck_p95_ms"] = launches(proof)
             info["gameplay"] = gameplay(proof)

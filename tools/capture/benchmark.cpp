@@ -59,7 +59,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   const auto id = previews[0].id;
   const auto origin = previews[0].pose.body.position;
   render::Readback first, last;
-  Series gpu{}, simulation{}, host{}, prepare{};
+  Series gpu{}, simulation{}, host{}, prepare{}, post{};
   std::array<Series, 6> passes{};
   unsigned moved = 0, spikes = 0;
   auto started = Clock::now();
@@ -89,6 +89,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
           passes[pass][i] = metrics.pass_ms[pass];
         }
+        post[i] = metrics.pass_ms[4] + metrics.pass_ms[5];
         prepare[i] = metrics.prepare_ms;
         simulation[i] = sim_ms;
         host[i] = ms(begin);
@@ -132,12 +133,14 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     result.update({{"fps", fps},
                    {"moving_frames", moved},
                    {"gpu_p95_ms", percentile(gpu, 95)},
+                   {"post_p95_ms", percentile(post, 95)},
                    {"frame_p99_ms", percentile(host, 99)},
                    {"over_33_ms", spikes},
                    {"sim_p95_ms", percentile(simulation, 95)},
                    {"prepare_p95_ms", percentile(prepare, 95)},
                    {"frame_ms", host},
                    {"gpu_ms", gpu},
+                   {"post_ms", post},
                    {"sim_ms", simulation},
                    {"prepare_ms", prepare}});
   }
