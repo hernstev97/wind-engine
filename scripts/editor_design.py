@@ -49,6 +49,7 @@ def design(proof):
             commands.append({"name": name, "command": command, "revision": revision(current),
                              "mesh_hashes": offline["mesh_hashes"]})
             w.pointer(106, 35)
+            app.wait(lambda d: not d["brush_visible"])
             return app.stable(name)
 
         def cycle(number, long_run=False):
@@ -96,7 +97,7 @@ def design(proof):
             save(root/"cycles.json", transitions)
 
         def during_drag():
-            pending = app.wait(lambda d: d["brush_preview"])
+            pending = app.wait(lambda d: d["brush_preview"] and d["brush_visible"])
             check(revision(pending) == revision(first), "Speculative drag escaped the viewport")
             app.command(EXAMPLE/"island.json", first["revision"], 2, "REVISION_CONFLICT")
             frame = app.stable("preview")
