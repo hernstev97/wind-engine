@@ -67,6 +67,7 @@ struct Session {
   std::string file_state, last_command, diagnostic, notice;
   std::string next_id, repro_path;
   std::uint64_t sequence{};
+  std::uint32_t generation{};
   platform::Channel channel;
   platform::Watcher watcher;
   Reloads reloads;

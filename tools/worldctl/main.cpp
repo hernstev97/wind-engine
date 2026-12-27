@@ -176,20 +176,27 @@ struct Invocation {
       return result;
     }
     file = args[1];
-    if (args.size() >= 4 && args[args.size() - 2] == "--if-revision") {
+    std::optional<std::uint32_t> generation;
+    while (args.size() >= 4) {
+      const auto option = args[args.size() - 2];
+      const bool live_guard = args[0] == "--ipc" && option == "--if-generation";
+      if (!live_guard && option != "--if-revision") {
+        break;
+      }
+      auto& expected = live_guard ? generation : expected_revision;
       const auto token = args.back();
       std::uint32_t revision{};
       const auto* first = token.data();
       const auto* end = first + token.size();
       const auto parsed = std::from_chars(first, end, revision);
-      if (parsed.ec != std::errc{} || parsed.ptr != end) {
-        return {2, "INVALID_REVISION", "Expected an unsigned revision", "/revision", {}};
+      if (expected || parsed.ec != std::errc{} || parsed.ptr != end) {
+        return {2, "INVALID_REVISION", "Expected a single unsigned precondition", "/revision", {}};
       }
-      expected_revision = revision;
+      expected = revision;
       args = args.first(args.size() - 2);
     }
     if (args[0] == "--ipc") {
-      return wind::cli::live(file, args.subspan(2), expected_revision, details);
+      return wind::cli::live(file, args.subspan(2), expected_revision, generation, details);
     }
     if (args[0] == "validate" && args.size() == 2) {
       return load();

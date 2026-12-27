@@ -26,7 +26,8 @@ struct Connection {
 } // namespace
 
 world::Status live(std::string_view endpoint, std::span<const std::string_view> args,
-                   std::optional<std::uint32_t> revision, nlohmann::json& reply) {
+                   std::optional<std::uint32_t> revision, std::optional<std::uint32_t> generation,
+                   nlohmann::json& reply) {
   using Json = nlohmann::json;
   sockaddr_un address{};
   address.sun_family = AF_UNIX;
@@ -34,7 +35,7 @@ world::Status live(std::string_view endpoint, std::span<const std::string_view> 
     return {2, "INVALID_SOCKET", "Expected a local socket pathname", {}, {}};
   }
   std::string packet;
-  if (args.size() == 1 && args[0] == "status" && !revision) {
+  if (args.size() == 1 && args[0] == "status" && !revision && !generation) {
     packet = R"({"schema":1,"query":"status"})";
   } else if ((args.size() == 2 || (args.size() == 3 && args[1] == "--command")) &&
              args[0] == "apply") {
@@ -64,7 +65,11 @@ world::Status live(std::string_view endpoint, std::span<const std::string_view> 
     // integer spellings. Only the editor's World may interpret this command.
     const std::string command(buffer.data(), static_cast<std::size_t>(input.gcount()));
     try {
-      packet = Json{{"schema", 1}, {"if_revision", *revision}, {"command_json", command}}.dump();
+      Json request{{"schema", 1}, {"if_revision", *revision}, {"command_json", command}};
+      if (generation) {
+        request["if_generation"] = *generation;
+      }
+      packet = request.dump();
     } catch (const Json::exception&) {
       return {2, "INVALID_JSON", "Expected a UTF-8 command", {}, {}};
     }
