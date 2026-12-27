@@ -330,6 +330,7 @@ Json Session::report(const Status& status) const {
       {"tick", snapshot ? snapshot->tick : 0},
       {"world_hash", snapshot ? snapshot->world_hash : ""},
       {"revision", snapshot ? snapshot->revision : 0U},
+      {"generation", generation},
       {"playing", snapshot && world->snapshot()->playing},
       {"gpu_paused", paused},
       {"gpu_pauses", pause_count},

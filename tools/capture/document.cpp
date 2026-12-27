@@ -67,6 +67,11 @@ Status Session::load_scene() {
   std::string source;
   if (editor) {
     require(candidate->serialize(source));
+    if (source == file_state && !invalid_source) {
+      // inotify also reports our own atomic save. Do not lose an open
+      // gesture, the last command, or the simulation on a semantic no-op.
+      return {};
+    }
     if (draft || brush || dirty) {
       return conflict();
     }
@@ -93,6 +98,11 @@ Status Session::load_scene() {
   const auto seek = config.freeze ? 0 : scene->playing_ticks;
   if (auto status = next.load(*scene, seek); !status) {
     return status;
+  }
+  if (editor && !file_state.empty() && scene->revision <= world->snapshot()->revision) {
+    // A replacement history can reuse a previously observed command count.
+    // Invalidate all IPC compare-and-set tokens from the earlier history.
+    ++generation;
   }
   preview = std::move(next);
   motion_tick = seek;
@@ -203,6 +213,9 @@ Status Session::apply(std::string_view command, bool temporary) {
   } else {
     last_command = decoded.dump();
     dirty = true;
+    if (op == "undo" || op == "redo") {
+      notice = op == "undo" ? "Rückgängig gemacht" : "Wiederhergestellt";
+    }
   }
   world = std::move(candidate);
   preview = std::move(next);
@@ -284,11 +297,14 @@ Status Session::request(std::string_view packet) try {
   if (data.size() == 2 && data.value("query", "") == "status") {
     return {};
   }
-  if (data.size() != 3 || !data.at("if_revision").is_number_unsigned() ||
+  const bool guarded = data.contains("if_generation");
+  if (data.size() != (guarded ? 4U : 3U) || !data.at("if_revision").is_number_unsigned() ||
+      (guarded && !data.at("if_generation").is_number_unsigned()) ||
       data.contains("command") == data.contains("command_json")) {
     return invalid_request();
   }
-  if (data.at("if_revision") != design()->revision || brush) {
+  if (data.at("if_revision") != design()->revision || brush ||
+      (guarded ? data.at("if_generation") != generation : generation != 0)) {
     ++ipc_conflicts;
     return conflict();
   }

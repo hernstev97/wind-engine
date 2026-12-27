@@ -287,6 +287,7 @@ void Controls::tools() {
     ImGui::TextColored(muted, "Mausrad           Zoom");
     ImGui::EndDisabled();
   } else if (panel_ == Panel::lighting) {
+    ImGui::BeginDisabled(state_.paused);
     ImGui::TextColored(muted, "BELEUCHTUNG");
     bool shadows = state_.shadows;
     bool ao = state_.gtao;
@@ -296,6 +297,7 @@ void Controls::tools() {
     if (ImGui::Checkbox("GTAO", &ao)) {
       send(Action::toggle_gtao);
     }
+    ImGui::EndDisabled();
   } else {
     if (button("Gelände", 86, !lake_)) {
       lake_ = false;

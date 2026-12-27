@@ -156,13 +156,14 @@ void Reloads::poll(Session& session, render::Renderer& renderer) {
   }
   const auto changes = session.watcher.changes();
   if (changes & scene_changed) {
+    const auto previous = session.design();
     auto status = session.load_scene();
     session.feedback(status, Issue::scene);
-    if (status) {
+    if (!status) {
+      ++session.rejected_reloads;
+    } else if (session.design() != previous) {
       ++session.reload_count;
       session.notice = "Szene geladen";
-    } else {
-      ++session.rejected_reloads;
     }
   }
   if (changes & model_changed) {
