@@ -132,7 +132,7 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
     }
   }
   buffers[0] = {mesh.bounds.handle, 0, VK_WHOLE_SIZE};
-  buffers[25] = {mesh.ball.handle ? mesh.ball.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[25] = {mesh.poses.handle ? mesh.poses.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[1] = {mesh.commands.handle, 0, VK_WHOLE_SIZE};
   buffers[11] = buffers[12] = {coefficients.handle, 0, VK_WHOLE_SIZE};
   images[3].sampler = sampler_;

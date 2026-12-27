@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,41 +11,6 @@ namespace {
 using capture::Action;
 using world::Vec3;
 using Json = nlohmann::json;
-
-Vec3 operator+(Vec3 a, Vec3 b) {
-  return {a.x + b.x, a.y + b.y, a.z + b.z};
-}
-Vec3 operator-(Vec3 a, Vec3 b) {
-  return {a.x - b.x, a.y - b.y, a.z - b.z};
-}
-Vec3 operator*(Vec3 a, float b) {
-  return {a.x * b, a.y * b, a.z * b};
-}
-float dot(Vec3 a, Vec3 b) {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-float length(Vec3 v) {
-  return std::sqrt(dot(v, v));
-}
-Vec3 unit(Vec3 v) {
-  return v * (1.0F / length(v));
-}
-
-struct View {
-  Vec3 eye, forward, right, up;
-  float focus;
-  ImVec2 middle;
-  View(const render::Camera& camera, ImVec2 size)
-      : eye(camera.eye), forward(unit(camera.target - eye)),
-        right(unit({forward.y, -forward.x, 0})),
-        up{right.y * forward.z, -right.x * forward.z, right.x * forward.y - right.y * forward.x},
-        focus(0.5F * size.y / std::tan(camera.vertical_fov_deg * std::numbers::pi_v<float> / 360)),
-        middle(size.x / 2, size.y / 2) {}
-
-  [[nodiscard]] Vec3 ray(ImVec2 point) const {
-    return forward * focus + right * (point.x - middle.x) + up * (middle.y - point.y);
-  }
-};
 
 render::Camera navigate(const capture::State& state, const View& view, ImVec2 delta, float wheel,
                         bool pan) {
@@ -76,9 +42,6 @@ render::Camera navigate(const capture::State& state, const View& view, ImVec2 de
   return camera.eye.z <= 99 ? camera : state.camera;
 }
 
-int mm(float component) {
-  return std::clamp(static_cast<int>(std::lround(component * 1000)), -32000, 32000);
-}
 } // namespace
 
 void Controls::sample(world::Vec3 p) {
@@ -142,11 +105,18 @@ void Controls::stroke(Action action) {
 void Controls::viewport() {
   footprint_ = {};
   const auto& io = ImGui::GetIO();
-  if (state_.paused || (io.WantCaptureMouse && !base_)) {
+  if (state_.paused) {
     return;
   }
   const View view(state_.camera, io.DisplaySize);
   const auto mouse = io.MousePos;
+  if (io.WantCaptureMouse && !base_) {
+    // Keep the knots visible while using the width slider or the history buttons.
+    if (!state_.playing && panel_ == Panel::path) {
+      path_handles(view, mouse);
+    }
+    return;
+  }
   // The press can supply a new client position. Its delta is movement
   // before the drag, especially after focus changes or coalesced motion.
   const auto dragging = [](ImGuiMouseButton button) {
@@ -172,19 +142,28 @@ void Controls::viewport() {
     }
     return;
   }
-  if (state_.playing || panel_ != Panel::brush) {
+  if (state_.playing ||
+      (panel_ != Panel::brush && panel_ != Panel::path && panel_ != Panel::place)) {
     return;
   }
   if (mouse.x != picked_mouse_.x || mouse.y != picked_mouse_.y || picked_ != state_.scene ||
       picked_camera_.eye != state_.camera.eye || picked_camera_.target != state_.camera.target ||
       picked_camera_.vertical_fov_deg != state_.camera.vertical_fov_deg) {
+    if (mouse.x != picked_mouse_.x || mouse.y != picked_mouse_.y) {
+      placed_ = false;
+    }
     picked_ = state_.scene;
+    cursor_dirty_ = true;
     picked_mouse_ = mouse;
     picked_camera_ = state_.camera;
     hit_.reset();
     if (mouse.x >= 0 && mouse.y >= 0 && mouse.x < io.DisplaySize.x && mouse.y < io.DisplaySize.y) {
       hit_ = picked_->raycast(view.eye, view.ray(mouse), render::far_m);
     }
+  }
+  if (panel_ == Panel::path || panel_ == Panel::place) {
+    construct(view, mouse);
+    return;
   }
   if (hit_) {
     const auto tool = lake_    ? render::BrushTool::lake

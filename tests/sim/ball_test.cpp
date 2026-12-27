@@ -12,6 +12,7 @@
 #include <span>
 #include <string_view>
 #include <vector>
+#include <wind/placement/layout.hpp>
 #include <wind/sim/ball.hpp>
 #include <wind/world/world.hpp>
 
@@ -51,7 +52,8 @@ Track roll(const Snapshot& scene, bool offset = false) {
   check(launch != scene.placements.end(), "Missing launch point");
   BallRun run;
   check(!run.sample() && !run.advance(1), "Uninitialized preview");
-  check(static_cast<bool>(run.start(collision, launch->position)), "Missing ball");
+  check(static_cast<bool>(run.start(collision, wind::placement::ball_center(scene, *launch))),
+        "Missing ball");
   Track track;
   for (auto& pose : track) {
     check(static_cast<bool>(run.advance(1)), "Step failed");
@@ -92,8 +94,8 @@ void reproduce(const std::filesystem::path& file) {
   const auto launch =
       std::ranges::find(scene->placements, "jolt-ball", &wind::world::Placement::prefab);
   BallRun run;
-  check(launch != scene->placements.end() && run.start(*scene, launch->position) &&
-            run.advance(begin),
+  check(launch != scene->placements.end() &&
+            run.start(*scene, wind::placement::ball_center(*scene, *launch)) && run.advance(begin),
         "Cannot replay");
   std::vector<wind::sim::BallPose> track;
   check(data.at("samples").size() == focus + 31 - begin, "Missing ticks");
@@ -111,6 +113,21 @@ void reproduce(const std::filesystem::path& file) {
               point.at("position_m") == Json::array({p.x, p.y, p.z}) &&
               point.at("rotation_xyzw") == Json::array({q.x, q.y, q.z, q.w}),
           "Pose drift");
+    if (!run.planks().empty()) {
+      check(point.at("planks").size() == run.planks().size(), "Missing plank poses");
+      std::size_t index = 0;
+      for (const auto& plank : run.planks()) {
+        const auto& beam = point.at("planks").at(index++);
+        const auto pos = plank.body.position;
+        const auto rot = plank.rotation;
+        check(beam.at("position_m") == Json::array({pos.x, pos.y, pos.z}) &&
+                  beam.at("rotation_xyzw") == Json::array({rot.x, rot.y, rot.z, rot.w}) &&
+                  beam.at("deflection_m") == plank.deflection_m &&
+                  beam.at("impulse_ns") == plank.impulse_ns &&
+                  beam.at("fracture_tick") == plank.fracture_tick,
+              "Plank drift");
+      }
+    }
     if (state.body.tick == focus) {
       check(point == data.at("displayed"), "Replay differs from displayed tick");
     }

@@ -143,6 +143,10 @@ public:
     }
   }
 
+  [[nodiscard]] wind::capture::Cursor cursor() const noexcept override {
+    return controls_.cursor();
+  }
+
   void set_state(const wind::capture::State& state) noexcept override {
     controls_.set_state(state);
   }

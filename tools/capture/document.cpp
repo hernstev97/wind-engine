@@ -186,6 +186,11 @@ Status Session::apply(std::string_view command, bool temporary) {
     return result;
   }
   if (temporary) {
+    Playback next;
+    if (auto result = next.load(*snapshot, 0); !result) {
+      return result;
+    }
+    brush_preview = std::move(next);
     brush = snapshot;
     return status;
   }
@@ -358,10 +363,26 @@ void Session::feedback(const Status& status, Issue issue) {
 }
 
 void Session::sync_ui() {
-  editor->set_state({design(), cameras[selected], diagnostic, notice, next_id, selected,
-                     preview.pose.body.tick, world->snapshot()->playing, config.shadows,
-                     config.effects.gtao, paused, draft != nullptr, !config.ipc.empty(), dirty,
-                     preview.has_ball(),
-                     !preview.has_ball() && (config.frames || !config.output.empty()), closing});
+  editor->set_state(
+      {design(),
+       cameras[selected],
+       diagnostic,
+       notice,
+       next_id,
+       selected,
+       preview.pose.body.tick,
+       world->snapshot()->playing,
+       config.shadows,
+       config.effects.gtao,
+       paused,
+       draft != nullptr,
+       !config.ipc.empty(),
+       dirty,
+       preview.has_ball(),
+       !preview.has_ball() && design()->paths.empty() && (config.frames || !config.output.empty()),
+       closing,
+       preview.layout.get(),
+       preview.fractures,
+       preview.bend_mm});
 }
 } // namespace wind::capture

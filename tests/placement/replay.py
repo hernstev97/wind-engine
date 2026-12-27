@@ -14,6 +14,6 @@ second = capture("dump")
 if not first or first != second:
     sys.exit("Independent placement replays differ or are empty")
 if first == capture("changed"):
-    sys.exit("A width change did not affect the replay")
+    sys.exit("A changed input did not affect the replay")
 print(f"two independent processes, {len(first)} identical bytes, "
-      f"sha256={hashlib.sha256(first).hexdigest()}, changed width distinguished")
+      f"sha256={hashlib.sha256(first).hexdigest()}, changed input distinguished")

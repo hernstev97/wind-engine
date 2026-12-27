@@ -32,6 +32,8 @@ struct Placement {
   std::string id, prefab;
   Vec3 position;
   Handle handle;
+  Vec3 end{};      // second bank pivot for timber-bridge
+  bool grounded{}; // position is the surface pivot, including for a placed ball
 };
 
 struct Lake {

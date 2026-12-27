@@ -16,6 +16,9 @@ enum class PlacementCode : std::uint8_t {
   UNDERWATER,
   OVERLAP,
   OUT_OF_BOUNDS,
+  NO_CROSSING,
+  INVALID_BANKS,
+  CAPACITY,
   INVALID_INPUT
 };
 

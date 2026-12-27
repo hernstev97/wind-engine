@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui_impl_sdl3.h>
 #include <string>
@@ -91,11 +92,25 @@ void Controls::theme(std::uint32_t rows) {
 }
 
 void Controls::set_state(const capture::State& state) noexcept {
+  if (state_.scene != state.scene) {
+    first_.reset();
+    cursor_dirty_ = true;
+  }
+  const bool changed = state_.scene != state.scene;
   state_ = state;
+  if (placed_ &&
+      (state_.playing || state_.scene->revision != placed_at_ || !state_.error.empty())) {
+    placed_ = false;
+  }
+  if (changed) {
+    if (const auto* path = selected_path()) {
+      width_mm_ = static_cast<int>(std::lround(path->width * 1000));
+    }
+  }
   if (!initialized_) {
     initialized_ = true;
     compact_ = state.compact;
-    panel_ = compact_ ? Panel::hidden : Panel::brush;
+    panel_ = compact_ || has_bridge() ? Panel::hidden : Panel::brush;
   }
 }
 
@@ -106,6 +121,8 @@ void Controls::send(Action action) {
 void Controls::cancel() {
   base_.reset();
   trail_.clear();
+  dragging_.reset();
+  first_.reset();
   send(Action::cancel);
 }
 
@@ -116,9 +133,9 @@ Input Controls::poll() {
   SDL_Event event{};
   while (SDL_PollEvent(&event)) {
     // ImGui clears the pointer on focus loss. SDL may coalesce motion
-    // back to the same pixel, but the next press has client coordinates.
-    // Supply that position before the SDL backend queues the button.
-    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+    // back to the same pixel. Both button transitions have client
+    // coordinates, including the final position of a drag.
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
       ImGui::GetIO().AddMousePosEvent(event.button.x, event.button.y);
     }
     ImGui_ImplSDL3_ProcessEvent(&event);
@@ -127,7 +144,7 @@ Input Controls::poll() {
       trail_.clear();
       return {Action::close};
     }
-    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && base_) {
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && (base_ || first_)) {
       cancel();
       return std::exchange(pending_, {});
     }
@@ -150,6 +167,10 @@ Input Controls::poll() {
         return std::exchange(pending_, {});
       }
       continue;
+    }
+    if (event.key.key == SDLK_ESCAPE && first_) {
+      first_.reset();
+      return {};
     }
     if (mod & SDL_KMOD_CTRL) {
       switch (event.key.key) {
@@ -183,6 +204,12 @@ Input Controls::poll() {
         return {Action::next_view};
       }
       break;
+    case SDLK_W:
+      tab(Panel::path);
+      break;
+    case SDLK_E:
+      tab(Panel::place);
+      break;
     case SDLK_B:
       tab(Panel::brush);
       break;
@@ -202,6 +229,10 @@ bool Controls::button(const char* label, float width, bool active) const {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4{0.65F, 0.99F, 0.88F, 1});
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4{0.37F, 0.82F, 0.69F, 1});
   }
+  const auto text = ImGui::CalcTextSize(label);
+  if (text.x > width * scale_ || text.y > 29 * scale_) {
+    ++clipped_;
+  }
   const bool pressed = ImGui::Button(label, {width * scale_, 29 * scale_});
   if (active) {
     ImGui::PopStyleColor(4);
@@ -212,13 +243,23 @@ bool Controls::button(const char* label, float width, bool active) const {
 void Controls::tab(Panel panel) {
   panel_ = panel_ == panel ? Panel::hidden : panel;
   compact_ = false;
+  picked_.reset();
+  cursor_dirty_ = true;
+  first_.reset();
+  placed_ = false;
 }
 
 void Controls::toolbar() {
   ImGui::SetNextWindowPos({14 * scale_, 14 * scale_});
   ImGui::SetNextWindowSize(
-      {(compact_ ? 578.F : 932.F) * scale_, (compact_ ? 44.F : 47.F) * scale_});
+      {(compact_ ? 578.F : 932.F) * scale_, (compact_ ? 44.F : 50.F) * scale_});
+  if (compact_) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10 * scale_, 7 * scale_});
+  }
   ImGui::Begin("Werkzeuge", nullptr, flags);
+  if (compact_) {
+    ImGui::PopStyleVar();
+  }
   if (!compact_) {
     logo(scale_);
     ImGui::SameLine();
@@ -250,46 +291,209 @@ void Controls::toolbar() {
     if (button(state_.paused ? "GPU fortsetzen" : "GPU pausieren", 151, state_.paused)) {
       send(Action::toggle_gpu);
     }
+    check_panel();
     ImGui::End();
     return;
   }
   const auto camera = "Kamera " + std::to_string(state_.view + 1);
-  if (button(camera.c_str(), 85, panel_ == Panel::camera)) {
+  if (button(camera.c_str(), 78, panel_ == Panel::camera)) {
     tab(Panel::camera);
   }
   ImGui::SameLine();
-  if (button("Licht", 59, panel_ == Panel::lighting)) {
+  if (button("Licht", 54, panel_ == Panel::lighting)) {
     tab(Panel::lighting);
   }
   {
-    ImGui::SameLine(0, 15 * scale_);
+    ImGui::SameLine();
     ImGui::BeginDisabled(state_.preview);
-    if (button(state_.dirty ? "Speichern *" : "Speichern", 102)) {
+    if (button("Weg", 42, panel_ == Panel::path)) {
+      tab(Panel::path);
+    }
+    ImGui::SameLine();
+    if (button("Platzieren", 96, panel_ == Panel::place)) {
+      tab(Panel::place);
+    }
+    ImGui::SameLine();
+    if (button(state_.dirty ? "Sichern *" : "Sichern", 84)) {
       send(Action::save);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::SetCursorPosX(771 * scale_);
-    if (button(state_.paused ? "GPU fortsetzen" : "GPU pausieren", 151, state_.paused)) {
+    ImGui::SetCursorPosX(786 * scale_);
+    if (button(state_.paused ? "GPU fortsetzen" : "GPU pausieren", 136, state_.paused)) {
       send(Action::toggle_gpu);
     }
   }
+  check_panel();
   ImGui::End();
 }
 
+void Controls::icon(placement::Prop prop, const char* text) {
+  const bool on = prop == prop_;
+  const auto pos = ImGui::GetCursorScreenPos();
+  const float width = ImGui::GetContentRegionAvail().x;
+  ImGui::PushID(text);
+  if (on) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{.12F, .32F, .32F, 1});
+  }
+  if (ImGui::Button("##tile", {width, 41 * scale_})) {
+    prop_ = prop;
+    cursor_dirty_ = true;
+    placed_ = false;
+  }
+  if (on) {
+    ImGui::PopStyleColor();
+  }
+  ImGui::PopID();
+  auto& pen = *ImGui::GetWindowDrawList();
+  const auto p = [&](float x, float y) { return ImVec2{pos.x + x * scale_, pos.y + y * scale_}; };
+  if (on) {
+    pen.AddRect(pos, {pos.x + width, pos.y + 41 * scale_}, ImGui::GetColorU32(mint), 6 * scale_, 0,
+                1.4F * scale_);
+  }
+  if (prop == placement::Prop::rock) {
+    pen.AddQuadFilled(p(8, 24), p(14, 12), p(25, 10), p(34, 24), IM_COL32(211, 201, 181, 255));
+    pen.AddTriangleFilled(p(8, 24), p(20, 18), p(18, 31), IM_COL32(158, 149, 139, 255));
+    pen.AddQuadFilled(p(20, 18), p(30, 16), p(35, 25), p(18, 31), IM_COL32(112, 114, 115, 255));
+    pen.AddTriangleFilled(p(14, 12), p(25, 10), p(20, 18), IM_COL32(240, 230, 209, 255));
+  } else if (prop == placement::Prop::ball) {
+    pen.AddCircleFilled(p(22, 21), 13 * scale_, IM_COL32(208, 78, 40, 255));
+    pen.AddCircleFilled(p(20, 18), 10 * scale_, IM_COL32(245, 124, 71, 255));
+    pen.AddBezierCubic(p(10, 18), p(13, 27), p(29, 30), p(34, 23), IM_COL32(249, 231, 201, 255),
+                       4 * scale_);
+    pen.AddCircleFilled(p(17, 15), 2 * scale_, IM_COL32(255, 235, 213, 255));
+  } else {
+    for (unsigned i = 0; i < 6; ++i) {
+      const auto y = 15 + 3.45F * static_cast<float>(i);
+      pen.AddLine(p(9, y), p(36, y - 6),
+                  i == 5 ? IM_COL32(247, 112, 58, 255) : IM_COL32(239, 195, 139, 255),
+                  2.5F * scale_);
+    }
+  }
+  const auto size = ImGui::CalcTextSize(text);
+  if (size.x + 46 * scale_ > width || size.y > 41 * scale_) {
+    ++clipped_;
+  }
+  pen.AddText({pos.x + 42 * scale_, pos.y + (41 * scale_ - size.y) * .5F},
+              ImGui::GetColorU32(on ? mint : ImVec4{.93F, .96F, .98F, 1}), text);
+}
+
+void Controls::placement_tools() {
+  using placement::Prop;
+  using Code = placement::PlacementCode;
+  ImGui::TextColored(muted, "PLATZIEREN");
+  right_label("E", muted);
+  icon(Prop::rock, "Fels");
+  icon(Prop::ball, state_.ball ? "Kugel versetzen" : "Kugel");
+  icon(Prop::bridge, "Holzsteg (6 Bohlen)");
+  ImGui::Spacing();
+  ImGui::Separator();
+  if (placed_ && state_.error.empty()) {
+    ImGui::TextColored(mint, "Gesetzt");
+    ImGui::TextColored(muted, "Strg+Z zum Zurücknehmen");
+    return;
+  }
+  const bool bridge = prop_ == Prop::bridge;
+  if (cursor_.result.empty()) {
+    ImGui::TextColored(muted, "%s", bridge ? "Auf die Markierung" : "Im Gelände zeigen");
+    ImGui::TextColored(muted, "%s", bridge ? "im Wasser zeigen" : "Klick zum Setzen");
+    return;
+  }
+  if (proposal_) {
+    ImGui::TextColored(mint, "%s", bridge ? "Beide Ufer tragen" : "Boden frei");
+    ImGui::TextColored(muted, "Klick zum Setzen");
+    return;
+  }
+  const char* text = "Außerhalb der Fläche";
+  switch (proposal_.code) {
+  case Code::UNDERWATER:
+    text = "Wasser am Anker";
+    break;
+  case Code::TOO_STEEP:
+    text = "Hang zu steil";
+    break;
+  case Code::OVERLAP:
+    text = "Kollision mit Objekt";
+    break;
+  case Code::NO_CROSSING:
+    text = "Keine Wegquerung";
+    break;
+  case Code::INVALID_BANKS:
+    text = "Ufer ungeeignet";
+    break;
+  case Code::CAPACITY:
+    text = "Zu viele Objekte";
+    break;
+  default:
+    break;
+  }
+  ImGui::TextColored(amber, "%s", text);
+  ImGui::TextColored(muted, "%s", bridge ? "Freie Querung wählen" : "Andere Stelle wählen");
+}
+
+void Controls::path_tools() {
+  const auto* path = selected_path();
+  ImGui::TextColored(muted, "WEG");
+  right_label("W", muted);
+  meter("Breite", width_mm_, 1500, 8000);
+  if (ImGui::IsItemDeactivatedAfterEdit() && path && !base_) {
+    id_ = state_.next_id;
+    base_ = state_.scene;
+    trail_.clear();
+    for (const auto& p : path->points) {
+      trail_.push_back(
+          {static_cast<int>(std::lround(p[0] * 1000)), static_cast<int>(std::lround(p[1] * 1000))});
+    }
+    path_command(Action::commit);
+    base_.reset();
+    trail_.clear();
+  }
+  if (button("Neuer Weg", ImGui::GetContentRegionAvail().x / scale_)) {
+    route_.clear();
+    first_.reset();
+  }
+  ImGui::Spacing();
+  ImGui::Separator();
+  ImGui::TextColored(mint, "%s",
+                     dragging_ ? "Loslassen zum Setzen"
+                     : first_  ? "Zweiten Punkt setzen"
+                     : path    ? "Weiteren Punkt setzen"
+                               : "Ersten Punkt setzen");
+  ImGui::TextColored(muted, "Punkte ziehen zum Ändern");
+  const auto wet = state_.layout->crossings.size();
+  if (wet) {
+    ImGui::TextColored(amber, "Wasserquerungen  %zu", wet);
+    ImGui::TextColored(muted, "Platzieren > Holzsteg");
+  } else {
+    ImGui::TextColored(muted, "Über Wasser zeichnen");
+    ImGui::TextColored(muted, "für einen Holzsteg");
+  }
+}
+
 void Controls::tools() {
-  if (panel_ == Panel::hidden || (state_.playing && panel_ == Panel::brush)) {
+  const bool building = panel_ == Panel::path || panel_ == Panel::place;
+  if (panel_ == Panel::hidden || (state_.playing && (panel_ == Panel::brush || building))) {
     return;
   }
   ImGui::SetNextWindowPos({14 * scale_, 71 * scale_});
-  const auto width = panel_ == Panel::camera ? 216.F : 198.F;
-  const auto rows = panel_ == Panel::camera     ? 176
+  const auto width = building ? 232.F : panel_ == Panel::camera ? 216.F : 198.F;
+  const auto rows = panel_ == Panel::path       ? 257
+                    : panel_ == Panel::place    ? 257
+                    : panel_ == Panel::camera   ? 176
                     : panel_ == Panel::lighting ? 120
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
   ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
-  ImGui::Begin("Optionen", nullptr, flags);
-  if (panel_ == Panel::camera) {
+  ImGui::Begin(building ? "Bauwerkzeuge" : "Optionen", nullptr, flags);
+  if (building) {
+    ImGui::BeginDisabled(state_.paused);
+    if (panel_ == Panel::path) {
+      path_tools();
+    } else {
+      placement_tools();
+    }
+    ImGui::EndDisabled();
+  } else if (panel_ == Panel::camera) {
     ImGui::BeginDisabled(state_.paused);
     ImGui::TextColored(muted, "KAMERAS");
     const auto content = ImGui::GetContentRegionAvail().x;
@@ -359,6 +563,7 @@ void Controls::tools() {
       ImGui::TextColored(muted, "Strg + Rad     Radius");
     }
   }
+  check_panel();
   ImGui::End();
 }
 
@@ -391,9 +596,19 @@ void Controls::status() {
   }
   if (failed) {
     ImGui::SetCursorPosY(26 * scale_);
-    ImGui::TextColored(amber, "Abgelehnt  %.*s", static_cast<int>(state_.error.size()),
-                       state_.error.data());
+    const auto error = state_.error;
+    const auto message = error == "INVALID_STRIP"       ? "Weg zu eng oder außerhalb"
+                         : error == "DEGENERATE_PATH"   ? "Punkte liegen aufeinander"
+                         : error == "UNDERWATER"        ? "Anker unter Wasser"
+                         : error == "OVERLAP"           ? "Objekte überlappen sich"
+                         : error == "TOO_STEEP"         ? "Hang zu steil"
+                         : error == "INVALID_BANKS"     ? "Ufer ungeeignet"
+                         : error == "INVALID_ANCHOR"    ? "Boden unter Objekt verändert"
+                         : error == "TARGET_NOT_ACTIVE" ? "Auswahl nicht mehr aktiv"
+                                                        : error;
+    ImGui::TextColored(amber, "Abgelehnt  %.*s", static_cast<int>(message.size()), message.data());
   }
+  check_panel();
   ImGui::End();
   if (full) {
     ImGui::SetNextWindowPos({946 * scale_, y}, ImGuiCond_Always, {1, 1});
@@ -401,20 +616,49 @@ void Controls::status() {
     ImGui::Begin("Hinweis", nullptr, flags);
     if (state_.paused) {
       ImGui::TextColored(amber, "Standbild   |   Undo und Redo aktiv");
+    } else if (state_.playing && has_bridge()) {
+      if (state_.fractures) {
+        const auto count = std::ranges::count(state_.scene->placements, "timber-bridge",
+                                              &world::Placement::prefab);
+        const auto total = static_cast<std::size_t>(count) * placement::BridgeAssembly::plank_count;
+        ImGui::TextColored(amber, "Gelöst  %zu    |    Fest  %zu von %zu", state_.fractures,
+                           total - state_.fractures, total);
+      } else {
+        ImGui::TextColored(mint, "Steg intakt   |   Biegung %.1f mm", state_.bend_mm);
+      }
+    } else if (panel_ == Panel::place && placed_) {
+      ImGui::TextColored(mint, "%s gesetzt   |   Strg+Z zurück",
+                         prop_ == placement::Prop::bridge ? "Holzsteg"
+                         : prop_ == placement::Prop::rock ? "Fels"
+                                                          : "Kugel");
     } else if (!state_.notice.empty()) {
       ImGui::TextColored(mint, "%.*s", static_cast<int>(state_.notice.size()),
                          state_.notice.data());
     } else if (state_.playing) {
       ImGui::TextColored(muted, "Leertaste zum Stoppen   |   Rechts drehen");
+    } else if (has_bridge() && state_.ball) {
+      ImGui::TextColored(muted, "Orange = Sollbruch   |   Play starten");
     } else {
       ImGui::TextColored(muted, "Rechts ziehen zum Drehen   |   Rad zoomt");
     }
+    check_panel();
     ImGui::End();
   }
 }
 
+void Controls::check_panel() {
+  const float edge = ImGui::GetWindowWidth();
+  if (ImGui::GetScrollMaxX() > 0 || ImGui::GetScrollMaxY() > 0 ||
+      ImGui::GetCursorPosY() > ImGui::GetWindowHeight() + 1 ||
+      ImGui::GetItemRectMax().x > ImGui::GetWindowPos().x + edge + 1) {
+    ++clipped_;
+  }
+}
+
 void Controls::draw() {
+  clipped_ = 0;
   if (state_.closing) {
+    cursor_ = {};
     footprint_ = {};
     ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, ImGui::GetIO().DisplaySize,
                                                   IM_COL32(0, 10, 14, 116));
@@ -439,12 +683,26 @@ void Controls::draw() {
     if (button("Abbrechen", 126)) {
       send(Action::cancel_close);
     }
+    check_panel();
+    cursor_.clipped = clipped_;
     ImGui::End();
     return;
   }
   toolbar();
+  cursor_ = {};
+  if (!state_.playing && !state_.paused) {
+    if (panel_ == Panel::path) {
+      cursor_.tool = "path";
+    }
+    if (panel_ == Panel::place) {
+      cursor_.tool = prop_ == placement::Prop::bridge ? "timber-bridge"
+                     : prop_ == placement::Prop::ball ? "jolt-ball"
+                                                      : "rock";
+    }
+  }
+  viewport();
   tools();
   status();
-  viewport();
+  cursor_.clipped = clipped_;
 }
 } // namespace wind::editor

@@ -70,11 +70,28 @@ Json make_schema() {
   auto basin = command("lake", brush, {"level_mm", "water_level_mm", "wet_band_mm"});
   basin["oneOf"] =
       Json::array({Json{{"required", {"water_level_mm"}}}, Json{{"required", {"level_mm"}}}});
+  auto place = command("place",
+                       {{"position_mm", array(axis, 3, 3)},
+                        {"prefab", token},
+                        {"end_mm", array(axis, 3, 3)},
+                        {"replace_id", token},
+                        {"anchor", {{"type", "string"}, {"const", "ground"}}}},
+                       {"end_mm", "replace_id", "anchor"});
+  place["if"] = {{"properties", {{"prefab", {{"const", "timber-bridge"}}}}}};
+  place["then"] = {{"required", {"end_mm"}}};
+  place["else"] = {{"not", {{"required", {"end_mm"}}}}};
+  place["dependentSchemas"] = {
+      {"anchor", {{"properties", {{"prefab", {{"const", "jolt-ball"}}}}}}},
+      {"replace_id", {{"properties", {{"prefab", {{"const", "jolt-ball"}}}}}}}};
   Json commands = Json::array(
       {sculpt, basin,
        command("lake.level", {{"lake_id", token}, {"water_level_mm", integer(-16000, 0)}}),
-       command("path", {{"points_mm", array(point, 2, 128)}, {"width_mm", integer(1500, 32000)}}),
-       command("place", {{"position_mm", array(axis, 3, 3)}, {"prefab", token}})});
+       command("path",
+               {{"points_mm", array(point, 2, 128)},
+                {"width_mm", integer(1500, 32000)},
+                {"replace_id", token}},
+               {"replace_id"}),
+       place});
   for (const auto op : {"play", "stop", "undo", "redo"}) {
     commands.push_back(command(op, Json::object()));
   }
@@ -267,12 +284,23 @@ Edit decode_edit(const Json& value, const std::string& pointer) {
     return route;
   }
   if (op == "place") {
-    const auto& p = value.at("position_mm");
-    return Placement{
-        value.at("id").get<std::string>(),
-        value.at("prefab").get<std::string>(),
-        {meters(p.at(0).get<int>()), meters(p.at(1).get<int>()), meters(p.at(2).get<int>())},
-        {}};
+    const auto vector = [](const Json& p) {
+      return Vec3{meters(p.at(0).get<int>()), meters(p.at(1).get<int>()),
+                  meters(p.at(2).get<int>())};
+    };
+    const auto prefab = value.at("prefab").get<std::string>();
+    if ((prefab == "timber-bridge") != value.contains("end_mm")) {
+      reject("INVALID_BRIDGE", pointer + "/end_mm", "Only a bridge needs a second bank");
+    }
+    if (prefab != "jolt-ball" && (value.contains("anchor") || value.contains("replace_id"))) {
+      reject("INVALID_PLACEMENT", pointer + "/prefab", "Only the rolling ball can be repositioned");
+    }
+    return Placement{value.value("replace_id", value.at("id").get<std::string>()),
+                     prefab,
+                     vector(value.at("position_mm")),
+                     {},
+                     value.contains("end_mm") ? vector(value.at("end_mm")) : Vec3{},
+                     value.contains("anchor")};
   }
   if (op == "play") {
     return Control::Play;
@@ -284,7 +312,8 @@ Edit decode_edit(const Json& value, const std::string& pointer) {
 }
 
 Command decode(const Json& value, const std::string& pointer, std::uint64_t tick) {
-  return {value.at("id").get<std::string>(), value.dump(), decode_edit(value, pointer), tick};
+  return {value.at("id").get<std::string>(), value.dump(), decode_edit(value, pointer), tick,
+          value.value("replace_id", "")};
 }
 
 template <class Accept> Status parse(std::string_view text, std::string_view kind, Accept accept) {

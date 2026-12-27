@@ -24,9 +24,10 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     float angle = pi * frac(52.982 * frac(dot(float2(at),float2(.06711056,.00583715))));
     float jitter = frac(dot(float2(at),float2(.75487767,.56984029)));
     float sum = 0, unoccluded = 0;
-    // At twice the reference linear resolution, the same projected area
-    // has four independent origin/jitter pairs. Interleave the horizon
-    // samples across those native pixels (4*2*6 vs 5*8 at reference size).
+    // At native 1080p keep both close samples on both sides of each
+    // slice. Stagger the four outer radial strata between opposite
+    // horizons, complementing the neighbouring pixel's pattern. This
+    // evaluates 16 taps per pixel, without upsampling or temporal state.
     int slices = camera.imageHeight >= 1080 ? 2 : 5;
     int steps = camera.imageHeight >= 1080 ? 6 : 8;
     [loop] for (int slice = 0; slice < slices; ++slice) {
@@ -40,10 +41,13 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
         float gamma = atan2(projected.y, projected.x);
         float2 flat = float2(projected.y, -projected.y);
         float2 horizon = flat;
-        [loop] for (int step = 0; step < steps; ++step) {
-            float u = (step + jitter) / steps;
-            float2 offset = axis * (1.5 + u*u * pixels);
+        int phase = (at.x ^ at.y ^ slice) & 1;
+        [loop] for (int step = 0; step < steps; ) {
+            bool stagger = steps == 6 && step >= 2;
             [unroll] for (int side = 0; side < 2; ++side) {
+                int stratum = step + (stagger ? (side ^ phase) : 0);
+                float u = (stratum + jitter) / steps;
+                float2 offset = axis * (1.5 + u*u * pixels);
                 int2 sampleAt = at + int2(round(side == 0 ? -offset : offset));
                 if (any(sampleAt < 0) || any(sampleAt >= int2(imageSize()))) continue;
                 float z = distanceAt(sampleAt);
@@ -55,6 +59,7 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
                 float fade = 1 - smoothstep(.08,1.0,d2/(radius*radius));
                 horizon[side] = max(horizon[side],lerp(flat[side],cosine,fade));
             }
+            step += stagger ? 2 : 1;
         }
         float2 extent = acos(clamp(horizon,-1,1));
         sum += magnitude * arc(-extent.x, extent.y, gamma, projected);

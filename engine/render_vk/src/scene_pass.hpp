@@ -55,13 +55,14 @@ private:
 
   struct Mesh {
     explicit Mesh(Device& device)
-        : vertices(device), bounds(device), commands(device), ball(device) {}
-    Buffer vertices, bounds, commands, ball;
+        : vertices(device), bounds(device), commands(device), poses(device) {}
+    Buffer vertices, bounds, commands, poses;
+    std::vector<RigidTransform> rest, transforms;
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
     std::shared_ptr<Texture> texture;
     std::uint32_t draw_count{}, terrain_draws{}, caster_vertices{}, caster_draws{}, ball_draw{};
-    bool water{}, reflections{}, relief{};
+    bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{};
     std::optional<float> mirror_level;
     std::string hash;
   };

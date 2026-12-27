@@ -141,7 +141,9 @@ void bridge() {
   rejected[0] = {0, above};
   rejected[5].pressure_pa = -1;
   require(!deck.step(rejected) && !deck.reset({-1}, limit_pa) && !deck.reset(plank, 0) &&
-              deck.tick() == 122 && deck.events().size() == 2 && !deck.planks()[0].broken,
+              !deck.reset(plank, limit_pa, 0, -1) &&
+              !deck.reset(plank, limit_pa, Bridge::plank_count + 1) && deck.tick() == 122 &&
+              deck.events().size() == 2 && !deck.planks()[0].broken,
           "rejection changed the bridge or consumed events");
   checked(deck.step(loads));
   require(deck.events().empty() && deck.planks()[4].broken && deck.planks()[4].response.left_n == 0,

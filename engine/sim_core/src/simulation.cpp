@@ -3,15 +3,21 @@
 // Jolt requires the umbrella header before all other SDK headers.
 #include <Jolt/Jolt.h>
 
+// Contact extraction uses the same SDK configuration.
+#include "supports.hpp"
+
 // CPU rigid body support only.
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
@@ -29,6 +35,7 @@
 #include <new>
 #include <optional>
 #include <utility>
+#include <wind/nature/types.hpp>
 
 namespace wind::sim {
 namespace {
@@ -126,6 +133,9 @@ bool valid(world::Vec3 p) {
 world::Vec3 vector(JPH::Vec3Arg p) {
   return {p.GetX(), p.GetY(), p.GetZ()};
 }
+JPH::Vec3 physical(world::Vec3 p) {
+  return {p.x, p.y, p.z};
+}
 
 } // namespace
 
@@ -134,6 +144,7 @@ world::Vec3 vector(JPH::Vec3Arg p) {
 struct BodyHandle::Generation {
   JPH::BodyID id;
   std::optional<std::uint32_t> chunk_id;
+  bool releasable{}, sphere{};
 };
 
 struct Simulation::Impl final : Simulation {
@@ -148,10 +159,13 @@ struct Simulation::Impl final : Simulation {
       std::size_t{contacts} *
       (JPH::ContactConstraintManager::cMaxConstraintSize + sizeof(std::uint32_t));
 
-  // Keep the pool alive through destruction of every Jolt object in this simulation.
+  // The broad phase requests several sizes of temporary node and centre
+  // arrays even on the first update. Back the pool with storage owned by
+  // this simulation, alive through destruction of every Jolt object.
+  std::array<std::byte, std::size_t{body_capacity} * 256> pool_storage;
+  std::pmr::monotonic_buffer_resource pool_arena{pool_storage.data(), pool_storage.size()};
   std::pmr::unsynchronized_pool_resource pool{
-      std::pmr::pool_options{4, body_capacity * sizeof(JPH::Vec3) + sizeof(Block)},
-      std::pmr::new_delete_resource()};
+      std::pmr::pool_options{4, body_capacity * sizeof(JPH::Vec3) + sizeof(Block)}, &pool_arena};
   Layers layers;
   JPH::ObjectVsBroadPhaseLayerFilterTable broad_filter{layers.map, 2, layers.pairs, 2};
   JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
@@ -165,12 +179,13 @@ struct Simulation::Impl final : Simulation {
 
   explicit Impl(Contacts mode) {
     physics.Init(body_capacity, 0, pairs, contacts, layers.map, broad_filter, layers.pairs);
-    physics.SetGravity({0, 0, -9.81F});
+    physics.SetGravity(
+        {0, 0, mode == Contacts::deck ? -static_cast<float>(nature::gravity_m_s2) : -9.81F});
     auto settings = physics.GetPhysicsSettings();
     // At 0.5 m radius, sweep as soon as one tick traverses the 2 cm contact margin.
     settings.mLinearCastThreshold = 0.04F;
     settings.mPenetrationSlop = 0.002F;
-    if (mode == Contacts::fine) {
+    if (mode != Contacts::standard) {
       collision_steps = 4;
       // The usual 20 mm speculative margin admits false contacts several
       // triangles ahead. Keep both that margin and CCD slop below 5 mm.
@@ -178,6 +193,9 @@ struct Simulation::Impl final : Simulation {
       settings.mPenetrationSlop = .0005F;
     }
     physics.SetPhysicsSettings(settings);
+    // JobSystemSingleThreaded lazily allocates its entire fixed job page
+    // on first use. Reserve it at setup without advancing the simulation.
+    jobs.CreateJob("Reserve solver jobs", JPH::Color::sBlue, [] {});
   }
 
   ~Impl() override {
@@ -208,6 +226,8 @@ struct Simulation::Impl final : Simulation {
                                        std::optional<std::uint32_t> chunk_id = {}) {
     auto body = std::make_shared<BodyHandle::Generation>();
     body->chunk_id = chunk_id;
+    body->releasable = settings.mAllowDynamicOrKinematic;
+    body->sphere = settings.GetShape()->GetSubType() == JPH::EShapeSubType::Sphere;
     body->id = physics.GetBodyInterface().CreateAndAddBody(settings, activation);
     if (body->id.IsInvalid()) {
       return {{}, {Error::capacity, "Rigid body capacity exhausted"}};
@@ -322,12 +342,14 @@ struct Simulation::Impl final : Simulation {
     return {{}, {Error::initialization, "Failed to allocate terrain collider"}};
   }
 
-  [[nodiscard]] Result<BodyHandle> add_sphere(world::Vec3 center, float radius_m) noexcept override
-      try {
+  [[nodiscard]] Result<BodyHandle> add_sphere(world::Vec3 center, float radius_m,
+                                              Launch launch) noexcept override try {
     if (invalid) {
       return {{}, failed};
     }
-    if (!valid(center) || !std::isfinite(radius_m) || radius_m < 0.01F || radius_m > 65504.0F) {
+    if (!valid(center) || !std::isfinite(radius_m) || radius_m < 0.01F || radius_m > 65504.0F ||
+        !valid(launch.velocity_m_s) ||
+        !(launch.mass_kg == 0 || (launch.mass_kg >= .001F && launch.mass_kg <= 1e6F))) {
       return {{}, {Error::invalid_sphere, "Invalid sphere center or radius"}};
     }
     JPH::SphereShapeSettings sphere{radius_m};
@@ -343,9 +365,85 @@ struct Simulation::Impl final : Simulation {
                                        moving};
     settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
     settings.mLinearDamping = 0.0F;
+    settings.mLinearVelocity = physical(launch.velocity_m_s);
+    if (launch.mass_kg > 0) {
+      settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+      settings.mMassPropertiesOverride.mMass = launch.mass_kg;
+    }
     return add(settings, JPH::EActivation::Activate);
   } catch (...) {
     return {{}, {Error::initialization, "Failed to allocate sphere"}};
+  }
+
+  [[nodiscard]] Result<BodyHandle> add_hull(std::span<const world::Vec3> points) noexcept override
+      try {
+    if (invalid) {
+      return {{}, failed};
+    }
+    if (points.size() < 4 || points.size() > 256 || !std::ranges::all_of(points, valid)) {
+      return {{}, {Error::invalid_mesh, "Invalid convex hull points"}};
+    }
+    std::array<JPH::Vec3, 256> vertices;
+    std::ranges::transform(points, vertices.begin(), physical);
+    JPH::ConvexHullShapeSettings hull(vertices.data(), static_cast<int>(points.size()), 0);
+    hull.SetEmbedded();
+    const auto shape = hull.Create();
+    if (shape.HasError()) {
+      return {{}, {Error::invalid_mesh, "Could not build convex hull"}};
+    }
+    return add(
+        {shape.Get(), JPH::RVec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, fixed},
+        JPH::EActivation::DontActivate);
+  } catch (...) {
+    return {{}, {Error::initialization, "Failed to allocate convex hull"}};
+  }
+
+  [[nodiscard]] Result<BodyHandle> add_box(Box box) noexcept override try {
+    if (invalid) {
+      return {{}, failed};
+    }
+    if (!valid(box.center_m) || !valid(box.half_m) || !std::isfinite(box.yaw_rad) ||
+        std::min({box.half_m.x, box.half_m.y, box.half_m.z}) <= .0001F) {
+      return {{}, {Error::invalid_mesh, "Invalid support box"}};
+    }
+    JPH::BoxShapeSettings plank(physical(box.half_m), 0);
+    plank.mDensity = 550.0F; // kg/m³, dry timber
+    plank.SetEmbedded();
+    const auto shape = plank.Create();
+    if (shape.HasError()) {
+      return {{}, {Error::invalid_mesh, "Could not build support box"}};
+    }
+    // Reserve motion properties and the movable broad-phase layer at
+    // construction. Switching to Dynamic then keeps the ID and allocates nothing.
+    JPH::BodyCreationSettings settings(shape.Get(), physical(box.center_m),
+                                       JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), box.yaw_rad),
+                                       JPH::EMotionType::Static, box.releasable ? moving : fixed);
+    settings.mAllowDynamicOrKinematic = box.releasable;
+    settings.mLinearDamping = 0;
+    return add(settings, JPH::EActivation::DontActivate);
+  } catch (...) {
+    return {{}, {Error::initialization, "Failed to allocate support"}};
+  }
+
+  [[nodiscard]] Status release_box(const SupportContact& contact) noexcept override try {
+    if (invalid) {
+      return failed;
+    }
+    const auto id = resolve(contact.body);
+    if (id.IsInvalid()) {
+      return stale;
+    }
+    auto& api = physics.GetBodyInterface();
+    if (!bodies[id.GetIndex()]->releasable || api.GetMotionType(id) != JPH::EMotionType::Static ||
+        !valid(contact.point_m) || !(contact.impulse_ns > 0 && contact.impulse_ns <= 1e9)) {
+      return {Error::invalid_mesh, "Expected an intact releasable support and finite impulse"};
+    }
+    api.SetMotionType(id, JPH::EMotionType::Dynamic, JPH::EActivation::Activate);
+    api.AddImpulse(id, {0, 0, -static_cast<float>(contact.impulse_ns)}, physical(contact.point_m));
+    return {};
+  } catch (...) {
+    invalid = true;
+    return failed;
   }
 
   [[nodiscard]] Status remove(const BodyHandle& handle) noexcept override try {
@@ -426,6 +524,77 @@ struct Simulation::Impl final : Simulation {
   } catch (...) {
     invalid = true;
     return {Error::update, "Physics update failed. Discard this simulation"};
+  }
+
+  void buoyancy(JPH::BodyID id, std::span<const WaterPlane> water, float dt_s) {
+    JPH::BodyLockWrite lock(physics.GetBodyLockInterface(), id);
+    auto& body = lock.GetBody();
+    if (!body.IsDynamic() || !body.IsActive()) {
+      return;
+    }
+    // Clip the actual oriented shape at the highest lake plane under its centre.
+    // The dry bank is already a solid collider. The disk bounds the water laterally.
+    const auto p = body.GetCenterOfMassPosition();
+    const WaterPlane* surface = nullptr;
+    for (const auto& lake : water) {
+      const auto dx = p.GetX() - lake.center_m.x;
+      const auto dy = p.GetY() - lake.center_m.y;
+      if (dx * dx + dy * dy < lake.radius_m * lake.radius_m &&
+          (!surface || lake.center_m.z > surface->center_m.z)) {
+        surface = &lake;
+      }
+    }
+    if (surface && body.GetWorldSpaceBounds().mMin.GetZ() < surface->center_m.z) {
+      constexpr float fresh_water_kg_m3 = 1000;
+      const auto ratio = fresh_water_kg_m3 * body.GetShape()->GetVolume() *
+                         body.GetMotionProperties()->GetInverseMass();
+      const float drag = body.GetShape()->GetSubType() == JPH::EShapeSubType::Sphere ? .47F : 1.1F;
+      body.ApplyBuoyancyImpulse(physical(surface->center_m), JPH::Vec3::sAxisZ(), ratio, drag, 1.0F,
+                                JPH::Vec3::sZero(), physics.GetGravity(), dt_s);
+    }
+  }
+
+  [[nodiscard]] Status step(const BodyHandle& sphere, std::span<SupportContact> supports,
+                            std::span<const WaterPlane> water) noexcept override try {
+    const auto actor = resolve(sphere);
+    if (invalid) {
+      return failed;
+    }
+    if (actor.IsInvalid() || !bodies[actor.GetIndex()]->sphere) {
+      return stale;
+    }
+    detail::Supports collector(physics, actor);
+    for (auto& support : supports) {
+      const auto id = resolve(support.body);
+      if (id.IsInvalid()) {
+        return stale;
+      }
+      collector.track(id, support);
+    }
+    const UsePool scope(pool);
+    const float dt_s = 1.0F / (ticks_per_second * static_cast<float>(collision_steps));
+    for (int substep = 0; substep < collision_steps; ++substep) {
+      if (!water.empty()) {
+        buoyancy(actor, water, dt_s);
+        for (const auto& support : supports) {
+          const auto id = resolve(support.body);
+          if (bodies[id.GetIndex()]->releasable) {
+            buoyancy(id, water, dt_s);
+          }
+        }
+      }
+      collector.begin();
+      if (physics.Update(dt_s, 1, &scratch, &jobs) != JPH::EPhysicsUpdateError::None) {
+        invalid = true;
+        return failed;
+      }
+      collector.finish(dt_s);
+    }
+    ++tick;
+    return {};
+  } catch (...) {
+    invalid = true;
+    return failed;
   }
 };
 
