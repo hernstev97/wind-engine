@@ -1,6 +1,8 @@
 """One monotonic edit clock through native client pixels, lock handoff and independent PNG decode."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
+from pathlib import Path
 import shutil
 import socket
 import subprocess as sp
@@ -12,6 +14,24 @@ from PIL import Image
 from editor_window import (CLOCK, EXAMPLE, POND, Editor, changed, check, exact, ms,
                            revision, save)
 from terrain_pixels import planes
+from wind_doctor import LOCK
+
+
+def capture_owner(binary, future):
+    """Wait for the actual kernel lock, not the longer PNG encoding phase."""
+    stat = Path(LOCK).stat()
+    key = f"{os.major(stat.st_dev):02x}:{os.minor(stat.st_dev):02x}:{stat.st_ino}"
+    until = time.monotonic() + 2
+    while not future.done() and time.monotonic() < until:
+        for line in Path("/proc/locks").read_text().splitlines():
+            fields = line.split()
+            if fields[1:4] == ["FLOCK", "ADVISORY", "WRITE"] and fields[5] == key:
+                check(Path(f"/proc/{fields[4]}/exe").samefile(binary), "Unexpected GPU owner")
+                return {"pid": int(fields[4]), "lock_observed_ns": CLOCK()}
+        time.sleep(.002)
+    if future.done():
+        future.result()
+    raise RuntimeError("Did not observe rendercheck holding the GPU lock")
 
 
 def wire(address, payload):
@@ -98,14 +118,21 @@ def live(proof):
         check(revision(disk) == revision(accepted) and disk["revision"] == base["revision"]+1,
               "CLI, client and PNG disagree")
         check(exact(app.stable("paused"), after), "Standstill pixels lost on release")
-        # An attempted resume during a *real* second capture must fail closed.
+        # ImGui activates this button on release. Hold it until rendercheck
+        # owns the lock, so a fast capture cannot finish before the click.
+        w.pointer(850, 37)
+        w.pointer(850, 37, "down")
+        time.sleep(.06)
         with ThreadPoolExecutor(max_workers=1) as workers:
             concurrent = workers.submit(proof.capture, scene, root/"during-pause")
-            time.sleep(.105)
-            w.click(850, 37)
+            owner = capture_owner(proof.bin/"rendercheck", concurrent)
+            w.pointer(850, 37, "up", held=True)
+            owner["release_ns"] = w.inputs[-1]["ns"]
             held = app.wait(lambda d: d["busy_resumes"] == 1)
+            owner["rejection_ns"] = CLOCK()
             check(held["gpu_paused"] and held["diagnostic"] == "GPU_BUSY" and
                   held["presented_frames"] == stopped["presented_frames"], "Resumed through lock")
+            save(root/"lock-owner.json", owner)
             app.stable("blocked-resume")
             co_state, co_image = concurrent.result()
             check(revision(co_state) == revision(accepted) and np.array_equal(co_image, after),

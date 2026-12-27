@@ -54,6 +54,14 @@ Undo und Redo bleiben aktiv. Änderungen am Entwurf erscheinen beim Fortsetzen.
 Ist die GPU belegt, bleibt das Standbild mit `GPU_BUSY` stehen. Nach Ende
 des anderen Prozesses erneut **GPU fortsetzen** wählen.
 
+**Bekannter Diagnosebefund unter Linux.** Mit LeakSanitizer meldeten die
+grafischen Programme beim Beenden auf dem Testsystem Speicher aus X11,
+NVIDIA und D-Bus. Das tritt auch beim Ausgangsstand auf. Jedes erneute
+Initialisieren von Vulkan kann weitere Host-Allokationen hinterlassen.
+Der Editor zerstört beim Pausieren die gesamte Vulkan-Instanz, damit
+auch die Gerätedateien des Treibers geschlossen werden. Der Befund bleibt
+offen und wird getrennt von VRAM, CPU-Tests und Vulkan-Validierung erfasst.
+
 ## Agenten und externe Änderungen
 
 Das zweite Terminal verwendet denselben relativen Pfad in `work` wie
