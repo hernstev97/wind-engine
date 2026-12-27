@@ -2,6 +2,7 @@
 """Run a swapchain test in private gamescope Xwayland, or audit a display-free command."""
 
 import argparse
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -139,8 +140,12 @@ class Desktop:
         after = self.windows()
         self.seen.update(after - self.before)
         if self.model is not None:
+            from PySide6.QtCore import QThreadPool
             self.model.rowsInserted.disconnect(self.inserted)
             self.model.dataChanged.disconnect(self.updated)
+            # Plasma decodes window icons asynchronously. Even on cancellation
+            # those QPixmap jobs must finish before QGuiApplication goes away.
+            QThreadPool.globalInstance().waitForDone()
         if self.x:
             self.x.close()
         counts = {name: {"before": sum(s == name for s, _ in self.before),
@@ -165,6 +170,24 @@ def child(command):
         "display": env["DISPLAY"], "exit": result.returncode, "verified_listener": True}))
 
 
+@contextmanager
+def cancellation():
+    # The child has its own process group. A signal to the launcher must
+    # still stop it and leave an explicitly incomplete host audit.
+    pending = []
+
+    def request(number, frame):
+        if not pending:
+            pending.append(number)
+
+    previous = {s: signal.signal(s, request) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield pending
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
 def run(command, report, *, native=False):
     if not command:
         raise ValueError("Missing test command after --")
@@ -172,7 +195,7 @@ def run(command, report, *, native=False):
         raise ValueError("Use a fresh audit path")
     desktop = Desktop()
     data = {"schema": 1, "backend": "native" if native else "gamescope --backend headless"}
-    with tempfile.TemporaryDirectory(prefix="wind-display-") as directory:
+    with cancellation() as interrupted, tempfile.TemporaryDirectory(prefix="wind-display-") as directory:
         env = dict(without_display(os.environ), XDG_RUNTIME_DIR=directory, SDL_VIDEO_DRIVER="dummy")
         if not native:
             # Keep the compositor off the device under test. Restore the original
@@ -186,7 +209,7 @@ def run(command, report, *, native=False):
                        "--child", *command]
         process = sp.Popen(command, env=env, start_new_session=True)
         try:
-            while True:
+            while not interrupted:
                 desktop.sample()
                 if desktop.seen:
                     raise RuntimeError("A Wind Engine window appeared on the host")
@@ -196,14 +219,20 @@ def run(command, report, *, native=False):
                 except sp.TimeoutExpired:
                     continue
         finally:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGTERM)
+            if interrupted or process.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
                 try:
                     process.wait(timeout=4)
                 except sp.TimeoutExpired:
+                    pass
+                # The command may have exited before one of its subprocesses.
+                with suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
-                    process.wait()
+                process.wait()
             data.update(desktop.finish(), launcher_exit=process.returncode)
+            if interrupted:
+                data["interrupted_by"] = interrupted[0]
             receipt = Path(directory) / "child.json"
             if not native and receipt.exists():
                 data["child"] = json.loads(receipt.read_text())
@@ -213,6 +242,8 @@ def run(command, report, *, native=False):
             print(json.dumps(data), file=sys.stderr)
         if desktop.seen:
             raise RuntimeError("Host window audit failed")
+        if interrupted:
+            return 128 + interrupted[0]
         if not native:
             if code or "child" not in data:
                 raise RuntimeError(f"gamescope failed (exit {code}) or missing child receipt")

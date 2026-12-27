@@ -111,7 +111,10 @@ display variables, starts gamescope with `--backend headless` and checks
 the X socket peer and compositor arguments before starting the child.
 The compositor uses Mesa lavapipe when installed. The child restores the
 hardware driver selection and uses only the nested X11 display. A child
-receipt preserves the actual test exit code. The smoke checks exclusive
+receipt preserves the actual test exit code. On SIGINT, SIGTERM or SIGHUP
+the wrapper stops the private process group, marks the audit with
+`interrupted_by` and exits with 128 plus the signal number. Repeat interrupted
+tests with fresh output paths. The smoke checks exclusive
 ownership, software presentation, resizing and resuming twice. It compares all
 pixels against a second native run and uses the private display as a positive
 control for the window observer (one mapped client). The GPU,
