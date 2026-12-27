@@ -129,7 +129,7 @@ Wasser ist eine Oberfläche ohne Auftriebssimulation.
 ## Nachweise reproduzieren
 
 Die Vollprüfung braucht eine sichtbare X11-Sitzung, die Werkzeuge aus
-[rendercheck](../../docs/agents/rendercheck.md#verification), FFmpeg und
+[rendercheck](../../docs/agents/rendercheck.md#verification), libxcb, FFmpeg und
 ffprobe. Die erzeugten Fenster müssen sichtbar bleiben. Alle Eingaben
 gehen direkt an das eigene Fenster. Neue Verzeichnisse verwenden.
 
