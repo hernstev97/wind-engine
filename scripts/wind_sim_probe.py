@@ -96,13 +96,32 @@ def validate(name, text):
 
 
 def generate(binary, out):
+    start = time.perf_counter()
     dump = subprocess.check_output([binary], text=True, timeout=5).strip().split("\n\n")
+    sampled = time.perf_counter()
     require(len(dump) == len(TABLES), "incomplete probe")
-    out.mkdir(parents=True, exist_ok=True)
+    outputs = {}
     for (name, (_, _, draw)), text in zip(TABLES.items(), dump):
         rows = validate(name, text)
-        (out / f"{name}.csv").write_text(text + "\n")
-        (out / f"{name}.svg").write_text(draw(rows))
+        outputs[out / f"{name}.csv"] = text + "\n"
+        outputs[out / f"{name}.svg"] = draw(rows)
+    encoded = time.perf_counter()
+    out.mkdir(parents=True, exist_ok=True)
+    changed = {}
+    for path, content in outputs.items():
+        # Compare freshly sampled bytes before dirtying unchanged files on a busy build volume.
+        data = content.encode()
+        require(not path.is_symlink(), f"unexpected link: {path.name}")
+        if not path.exists() or path.read_bytes() != data:
+            changed[path] = data
+    if changed:
+        with tempfile.TemporaryDirectory(dir=out) as stage:
+            for path, data in changed.items():
+                (Path(stage) / path.name).write_bytes(data)
+            for path in changed:
+                (Path(stage) / path.name).replace(path)
+    return {"sample_ms": 1000 * (sampled - start), "encode_ms": 1000 * (encoded - sampled),
+            "fs_ms": 1000 * (time.perf_counter() - encoded), "files_written": len(changed)}
 
 
 def verify(folder):
@@ -131,13 +150,15 @@ def main():
             report["binary_sha256"] = sha256(binary)
         ready = time.perf_counter()
         if not args.check:
-            generate(binary, args.out)
+            report.update(generate(binary, args.out))
+        readback = time.perf_counter()
         folder = args.check or args.out
         rows = verify(folder)
         report["files_sha256"] = {name: sha256(folder / name) for table in TABLES
                                   for name in (f"{table}.svg", f"{table}.csv")}
         end = time.perf_counter()
-        report.update(rows=rows, build_ms=(ready - start) * 1000, probe_ms=(end - ready) * 1000,
+        report.update(rows=rows, build_ms=(ready - start) * 1000, readback_ms=(end - readback) * 1000,
+                      probe_ms=(end - ready) * 1000,
                       elapsed_ms=(end - start) * 1000)
         if report["probe_ms"] >= 2000:
             report.update(exit_code=4, error="diagnostics exceeded 2 s")

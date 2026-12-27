@@ -25,6 +25,7 @@ class WindSimProbe(unittest.TestCase):
             out = Path(tmp)
             data = self.run_cli(0, "--out", out)
             self.assertLess(data["probe_ms"], 2000)
+            self.assertEqual(data["files_written"], 6)
             self.assertEqual(data["rows"], {"field": 4608, "front": 4941, "bridge": 6})
             with (out / "bridge.csv").open() as stream:
                 planks = list(csv.DictReader(stream))
@@ -49,7 +50,14 @@ class WindSimProbe(unittest.TestCase):
                         self.run_cli(3, "--check", out)
                     table.write_text(raw)
                     self.run_cli(0, "--check", out)
-            self.assertLess(self.run_cli(0, "--out", out)["elapsed_ms"], 2000)
+            rerun = self.run_cli(0, "--out", out)
+            self.assertLess(rerun["elapsed_ms"], 2000)
+            self.assertEqual(rerun["files_written"], 0)
+            self.assertEqual(rerun["files_sha256"], data["files_sha256"])
+            (out / "bridge.csv").write_text("stale")
+            repair = self.run_cli(0, "--out", out)
+            self.assertEqual(repair["files_written"], 1)
+            self.assertEqual(repair["files_sha256"], data["files_sha256"])
 
 
 if __name__ == "__main__":
