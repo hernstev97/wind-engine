@@ -107,6 +107,12 @@ Input Controls::poll() {
   }
   SDL_Event event{};
   while (SDL_PollEvent(&event)) {
+    // ImGui clears the pointer on focus loss. SDL may coalesce motion
+    // back to the same pixel, but the next press has client coordinates.
+    // Supply that position before the SDL backend queues the button.
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+      ImGui::GetIO().AddMousePosEvent(event.button.x, event.button.y);
+    }
     ImGui_ImplSDL3_ProcessEvent(&event);
     if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
       base_.reset();
