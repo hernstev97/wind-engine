@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "events": [
+    {"tick": 1, "command": {"schema": 1, "id": "play-01", "op": "play"}},
+    {"tick": 600, "command": {"schema": 1, "id": "stop-01", "op": "stop"}}
+  ]
+}

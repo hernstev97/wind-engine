@@ -1,0 +1,99 @@
+#pragma once
+
+#include "budget.hpp"
+#include "window_target.hpp"
+
+#include <cstdint>
+#include <mutex>
+#include <span>
+#include <vk_mem_alloc.h>
+
+namespace wind::render::detail {
+
+struct Device final {
+  explicit Device(Metrics& state) : metrics(state) {}
+  ~Device();
+  Device(const Device&) = delete;
+  Device& operator=(const Device&) = delete;
+  Device(Device&&) = delete;
+  Device& operator=(Device&&) = delete;
+
+  void init(const Options& options, WindowTarget* window);
+  void validate() const;
+  void sync_probe();
+  void begin() const;
+  void submit(VkSemaphore acquired, VkSemaphore finished) const;
+  void wait() const;
+
+  Metrics& metrics;
+  mutable std::mutex diagnostic_mutex;
+  bool loader_ready{};
+  VkInstance instance{};
+  VkDebugUtilsMessengerEXT messenger{};
+  VkSurfaceKHR surface{};
+  VkPhysicalDevice physical{};
+  VkPhysicalDeviceProperties properties{};
+  VkDevice handle{};
+  std::uint32_t family{};
+  VkQueue queue{};
+  VmaAllocator allocator{};
+  VkCommandPool pool{};
+  VkCommandBuffer cmd{};
+  VkFence fence{};
+  VkQueryPool times{};
+  std::uint32_t timestamp_bits{};
+  Budget budget;
+
+private:
+  void create_instance(bool validation, WindowTarget* window);
+  void pick_device();
+  void create_device();
+};
+
+struct Buffer final {
+  explicit Buffer(Device& device) : gpu(device) {}
+  ~Buffer();
+  Buffer(const Buffer&) = delete;
+  Buffer& operator=(const Buffer&) = delete;
+  Buffer(Buffer&&) = delete;
+  Buffer& operator=(Buffer&&) = delete;
+
+  enum class Memory : std::uint8_t { upload, readback, local };
+  void create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
+  void upload(std::span<const std::byte> bytes) const;
+  void invalidate() const;
+
+  Device& gpu;
+  VkBuffer handle{};
+  VmaAllocation allocation{};
+  void* mapped{};
+  VkDeviceSize size_bytes{};
+};
+
+struct Image final {
+  explicit Image(Device& device) : gpu(device) {}
+  ~Image();
+  Image(const Image&) = delete;
+  Image& operator=(const Image&) = delete;
+  Image(Image&&) = delete;
+  Image& operator=(Image&&) = delete;
+
+  void create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
+              VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
+  void transition(VkImageLayout next);
+  void copy_to(const Buffer& output, VkDeviceSize offset) const;
+
+  Device& gpu;
+  VkImage handle{};
+  VmaAllocation allocation{};
+  VkImageView view{};
+  VkImageAspectFlags aspect{};
+  VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
+};
+
+void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                VkImageLayout old_layout, VkImageLayout new_layout);
+void buffer_barrier(VkCommandBuffer cmd, const Buffer& buffer, VkPipelineStageFlags2 from,
+                    VkAccessFlags2 src, VkPipelineStageFlags2 to, VkAccessFlags2 dst);
+
+} // namespace wind::render::detail

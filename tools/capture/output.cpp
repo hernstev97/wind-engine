@@ -1,0 +1,305 @@
+#include "output.hpp"
+
+#include "failure.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <lodepng.h>
+#include <map>
+#include <numbers>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace wind::capture {
+namespace {
+namespace fs = std::filesystem;
+using Bytes = std::vector<unsigned char>;
+using RGB = std::array<unsigned char, 3>;
+using render::height;
+using render::pixels;
+using render::width;
+static_assert(sizeof(float) == 4 && std::endian::native == std::endian::little);
+
+[[noreturn]] void reject(int exit_code, std::string code, std::string context) {
+  throw Failure{{exit_code, std::move(code), std::move(context), {}, {}}};
+}
+
+class Fingerprint {
+public:
+  void update(std::span<const std::byte> bytes) {
+    for (auto byte : bytes) {
+      hash_ = (hash_ ^ std::to_integer<unsigned char>(byte)) * 1099511628211ULL;
+    }
+  }
+  [[nodiscard]] std::string result() const {
+    std::array<char, 16> text{};
+    const auto end = std::to_chars(text.data(), text.data() + text.size(), hash_, 16);
+    return "fnv1a64:" + std::string(text.data(), end.ptr);
+  }
+
+private:
+  std::uint64_t hash_{14695981039346656037ULL};
+};
+
+class PendingDirectory {
+public:
+  explicit PendingDirectory(const fs::path& output) {
+    if (output.empty() || output.filename().empty() || fs::exists(output)) {
+      reject(2, "OUTPUT_EXISTS", "Use a fresh capture directory");
+    }
+    const auto parent = output.parent_path();
+    if (!parent.empty()) {
+      fs::create_directories(parent);
+    }
+    auto name = (parent / ".wind-frame-XXXXXX").string();
+    if (!mkdtemp(name.data())) {
+      reject(5, "WRITE_FAILED", "Could not create capture staging directory");
+    }
+    path_ = name;
+  }
+  ~PendingDirectory() {
+    if (!path_.empty()) {
+      std::error_code ignored;
+      fs::remove_all(path_, ignored);
+    }
+  }
+  PendingDirectory(const PendingDirectory&) = delete;
+  PendingDirectory& operator=(const PendingDirectory&) = delete;
+  PendingDirectory(PendingDirectory&&) = delete;
+  PendingDirectory& operator=(PendingDirectory&&) = delete;
+  [[nodiscard]] const fs::path& path() const {
+    return path_;
+  }
+
+  void publish(const fs::path& output) {
+    fs::rename(path_, output);
+    path_.clear();
+  }
+
+private:
+  fs::path path_;
+};
+
+RGB rgb(std::uint32_t value) {
+  return {static_cast<unsigned char>(value), static_cast<unsigned char>(value >> 8U),
+          static_cast<unsigned char>(value >> 16U)};
+}
+
+RGB label(std::uint32_t id) {
+  if (id == 0) {
+    return {};
+  }
+  if (id == 1) {
+    return {39, 57, 78};
+  }
+  // Golden-angle spacing, with moving parts opposite the parent on the hue wheel.
+  const unsigned hue = ((id * 0x9e3779b9U) >> 16U) * 6;
+  const auto ramp = static_cast<unsigned char>(55U + (hue & 0xffffU) * 185U / 65536U);
+  const auto inverse = static_cast<unsigned char>(295U - ramp);
+  const std::array<RGB, 6> wheel{{{240, ramp, 55},
+                                  {inverse, 240, 55},
+                                  {55, 240, ramp},
+                                  {55, inverse, 240},
+                                  {ramp, 55, 240},
+                                  {240, 55, inverse}}};
+  return wheel[hue >> 16U];
+}
+
+RGB depth_color(float z) {
+  if (z == 0.0F) {
+    return {};
+  }
+  // The same metric scale in every view. Preserve the linear samples separately.
+  constexpr std::array<RGB, 5> stops{
+      {{255, 201, 99}, {243, 141, 81}, {70, 194, 183}, {56, 95, 155}, {21, 33, 65}}};
+  const float scaled = std::clamp((z - 4.0F) / 3.5F, 0.0F, 4.0F);
+  const auto index = std::min(static_cast<std::size_t>(scaled), stops.size() - 2);
+  RGB color{};
+  for (std::size_t i = 0; i < color.size(); ++i) {
+    color[i] = static_cast<unsigned char>(std::lerp(static_cast<float>(stops[index][i]),
+                                                    static_cast<float>(stops[index + 1][i]),
+                                                    scaled - static_cast<float>(index)));
+  }
+  return color;
+}
+
+std::string write_bytes(const fs::path& path, std::span<const std::byte> bytes) {
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+  out.close();
+  if (!out) {
+    reject(5, "WRITE_FAILED", path.filename().string());
+  }
+  Fingerprint hash;
+  hash.update(bytes);
+  return hash.result();
+}
+
+template <class Sample> std::string write_png(const fs::path& path, Sample sample) {
+  Bytes input(pixels * 3);
+  for (std::size_t i = 0; i < pixels; ++i) {
+    const auto color = sample(i);
+    std::copy(color.begin(), color.end(), input.data() + 3 * i);
+  }
+  lodepng::State state;
+  state.info_raw.colortype = LCT_RGB;
+  state.info_png.color.colortype = LCT_RGB;
+  state.encoder.auto_convert = 0;
+  state.encoder.filter_strategy = LFS_ZERO;
+  state.encoder.zlibsettings.windowsize = 2048;
+  Bytes encoded;
+  if (const auto error = lodepng::encode(encoded, input, width, height, state)) {
+    reject(3, "PNG_ENCODE", lodepng_error_text(error));
+  }
+  auto hash = write_bytes(path, std::as_bytes(std::span(encoded)));
+  Bytes decoded;
+  unsigned w = 0;
+  unsigned h = 0;
+  if (const auto error = lodepng::decode(decoded, w, h, path.string(), LCT_RGB, 8)) {
+    reject(3, "PNG_DECODE", lodepng_error_text(error));
+  }
+  if (w != width || h != height || decoded != input) {
+    reject(3, "PNG_MISMATCH", path.filename().string());
+  }
+  return hash;
+}
+
+Json write_view(const fs::path& folder, const Shot& shot) {
+  fs::create_directory(folder);
+  const auto& image = shot.image;
+  Json hashes = Json::object();
+  const auto color = [&](const char* path, const std::vector<std::uint32_t>& data) {
+    hashes[path] = write_png(folder / path, [&](std::size_t i) { return rgb(data[i]); });
+  };
+  color("rgb.png", image.rgba);
+  if (!image.presented_rgba.empty()) {
+    color("window.png", image.presented_rgba);
+  }
+  color("albedo.png", image.albedo_roughness);
+  color("normal.png", image.normals);
+  color("lighting.png", image.lighting);
+  hashes["roughness.png"] = write_png(folder / "roughness.png", [&](std::size_t i) {
+    const auto r = static_cast<unsigned char>(image.albedo_roughness[i] >> 24U);
+    return RGB{r, r, r};
+  });
+  hashes["depth.f32.bin"] =
+      write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(image.depth_m)));
+  hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(image.ids)));
+  hashes["depth.png"] =
+      write_png(folder / "depth.png", [&](std::size_t i) { return depth_color(image.depth_m[i]); });
+  hashes["id.png"] =
+      write_png(folder / "id.png", [&](std::size_t i) { return label(image.ids[i]); });
+
+  float closest = render::far_m;
+  float farthest = 0.0F;
+  std::map<std::uint32_t, std::size_t> coverage;
+  for (std::size_t i = 0; i < pixels; ++i) {
+    const auto z = image.depth_m[i];
+    const auto id = image.ids[i];
+    if (!std::isfinite(z) || z < 0 || z > render::far_m || ((z == 0) != (id == 0))) {
+      reject(3, "DEPTH_ID_MISMATCH", "Visible pixel lacks a valid matching depth or ID");
+    }
+    if (id != 0) {
+      ++coverage[id];
+      closest = std::min(z, closest);
+      farthest = std::max(z, farthest);
+    }
+  }
+  if (coverage.empty() || farthest <= closest) {
+    reject(3, "EMPTY_VIEW", "No visible depth range");
+  }
+  Json visible = Json::object();
+  for (const auto& [id, count] : coverage) {
+    visible[std::to_string(id)] = count;
+  }
+  return {{"camera_pose", pose(shot.camera)},
+          {"frame_ms", shot.frame_ms},
+          {"gpu_ms", shot.gpu_ms},
+          {"width", width},
+          {"height", height},
+          {"visible_draws", shot.visible_draws},
+          {"visible_pixels", visible},
+          {"depth_range_m", {closest, farthest}},
+          {"hashes", hashes}};
+}
+} // namespace
+
+std::string binary_hash() {
+  std::ifstream input("/proc/self/exe", std::ios::binary);
+  Fingerprint hash;
+  std::array<char, 65536> bytes{};
+  while (input) {
+    input.read(bytes.data(), bytes.size());
+    hash.update(std::as_bytes(std::span(bytes.data(), static_cast<std::size_t>(input.gcount()))));
+  }
+  if (!input.eof() || input.bad()) {
+    reject(5, "BINARY_READ", "Cannot fingerprint running executable");
+  }
+  return hash.result();
+}
+
+Motion compare(const render::Readback& first, const render::Readback& second, std::uint64_t ticks) {
+  std::size_t changed = 0;
+  for (std::size_t i = 0; i < pixels; ++i) {
+    if (((first.ids[i] | second.ids[i]) & render::moving_bit) != 0 &&
+        first.ids[i] != second.ids[i] && first.rgba[i] != second.rgba[i]) {
+      ++changed;
+    }
+  }
+  if (changed < 16) {
+    reject(3, "INACTIVE_MOTION", "Rotor has no visible pixel displacement");
+  }
+  const float angle = std::numbers::pi_v<float> * static_cast<float>(ticks) /
+                      static_cast<float>(render::revolution_ticks);
+  return {changed, 2.0F * render::blade_radius * std::abs(std::sin(angle)), ticks};
+}
+
+Json pose(const render::Camera& camera) {
+  const auto xyz = [](world::Vec3 p) { return Json::array({p.x, p.y, p.z}); };
+  return {{"eye_m", xyz(camera.eye)},
+          {"target_m", xyz(camera.target)},
+          {"vertical_fov_deg", camera.vertical_fov_deg},
+          {"near_m", render::near_m},
+          {"far_m", render::far_m}};
+}
+
+Json write_capture(const fs::path& output, std::span<const Shot> views, Json report,
+                   std::chrono::steady_clock::time_point start) {
+  PendingDirectory directory(output);
+  std::vector<std::future<Json>> tasks;
+  tasks.reserve(views.size());
+  for (std::size_t i = 0; i < views.size(); ++i) {
+    tasks.push_back(std::async(std::launch::async, write_view,
+                               directory.path() / ("view-" + std::to_string(i)),
+                               std::cref(views[i])));
+  }
+  report["views"] = Json::array();
+  for (auto& task : tasks) {
+    report["views"].push_back(task.get());
+  }
+  report["hashes"] = report["views"].front()["hashes"];
+  report["hashes"]["binary"] = binary_hash();
+  report["output"] = output.string();
+  const std::chrono::duration<double, std::milli> elapsed =
+      std::chrono::steady_clock::now() - start;
+  report["elapsed_ms"] = elapsed.count();
+  const auto serialized = report.dump(2) + "\n";
+  if (auto result = world::save_atomic(directory.path() / "report.json", serialized); !result) {
+    throw Failure{std::move(result)};
+  }
+  directory.publish(output);
+  return report;
+}
+} // namespace wind::capture

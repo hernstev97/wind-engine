@@ -1,0 +1,263 @@
+#include "geometry.hpp"
+
+#include "error.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <set>
+#include <utility>
+
+namespace wind::render {
+std::uint32_t object_id(const world::Placement& item) {
+  std::uint32_t id = 2166136261U;
+  for (const char c : item.id) {
+    id = (id ^ static_cast<unsigned char>(c)) * 16777619U;
+  }
+  return (id & 0x3fffffffU) | 0x40000000U;
+}
+
+world::Status validate_placements(const world::Snapshot& snapshot) noexcept try {
+  std::set<std::uint32_t> ids;
+  for (const auto& item : snapshot.placements) {
+    if (!ids.emplace(object_id(item)).second) {
+      return {2, "ID_CONFLICT", "Duplicate render ID", {}, item.id};
+    }
+    if (item.prefab != "rotor" && item.prefab != "beacon" && item.prefab != "marker") {
+      return {3, "UNKNOWN_PREFAB", item.prefab, {}, item.id};
+    }
+  }
+  return {};
+} catch (...) {
+  return {4, "OUT_OF_MEMORY", {}, {}, {}};
+}
+
+} // namespace wind::render
+
+namespace wind::render::detail {
+namespace {
+
+constexpr float tau = std::numbers::pi_v<float> * 2.0F;
+constexpr Surface enamel{{0.93F, 0.87F, 0.72F}, 0.35F};
+constexpr Surface signal{{1.0F, 0.128F, 0.025F}, 0.32F};
+constexpr Surface frame{{0.034F, 0.069F, 0.095F}, 0.48F};
+constexpr Surface steel{{0.22F, 0.36F, 0.4F}, 0.38F};
+constexpr Surface mint{{0.155F, 0.84F, 0.755F}, 0.24F};
+constexpr Surface ground{{0.069F, 0.13F, 0.16F}, 0.91F};
+constexpr Surface path{{0.34F, 0.26F, 0.154F}, 0.86F};
+constexpr Vec3 z_axis{0, 0, 1};
+constexpr Vec3 front{0, -1, 0};
+
+struct Builder {
+  Geometry scene;
+  Vec3 origin{};
+  std::uint32_t id{};
+  std::uint32_t first{};
+  Vec3 pivot{};
+  bool moving{};
+
+  void add(Vec3 p, Vec3 normal, Surface material) {
+    scene.vertices.push_back({origin + p, normal, material, id, pivot, moving ? 1.0F : 0.0F});
+  }
+
+  void end_draw(Vec3 center, float radius) {
+    const auto end = static_cast<std::uint32_t>(scene.vertices.size());
+    scene.draws.push_back({origin + center, radius, first, end - first, 0, 0});
+    first = end;
+  }
+
+  void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, Surface material) {
+    const Vec3 normal = unit(cross(b - a, c - a));
+    for (Vec3 point : {a, b, c, a, c, d}) {
+      add(point, normal, material);
+    }
+  }
+
+  // Closed tapered sections with separate cap normals, in the supplied axial basis.
+  void drum(Vec3 base, Vec3 axis, float length, float low, float high, Surface material,
+            unsigned sides = 48) {
+    constexpr Vec3 tangent{1, 0, 0};
+    const Vec3 bitangent = cross(axis, tangent);
+    const auto spoke = [&](unsigned index) {
+      const float phi = tau * static_cast<float>(index) / static_cast<float>(sides);
+      return tangent * std::cos(phi) + bitangent * std::sin(phi);
+    };
+    const Vec3 top = base + axis * length;
+    for (unsigned i = 0; i < sides; ++i) {
+      const Vec3 a = spoke(i);
+      const Vec3 b = spoke((i + 1) % sides);
+      const auto na = unit(a * length + axis * (low - high));
+      const auto nb = unit(b * length + axis * (low - high));
+      add(base + a * low, na, material);
+      add(base + b * low, nb, material);
+      add(top + b * high, nb, material);
+      add(base + a * low, na, material);
+      add(top + b * high, nb, material);
+      add(top + a * high, na, material);
+      for (const Vec3 p : {top, top + a * high, top + b * high}) {
+        add(p, axis, material);
+      }
+      for (const Vec3 p : {base, base + b * low, base + a * low}) {
+        add(p, axis * -1.0F, material);
+      }
+    }
+  }
+
+  void ring(float z, float length, float low, float high, Surface material, unsigned sides = 64) {
+    drum({0, 0, z}, z_axis, length, low, high, material, sides);
+  }
+
+  void blade(Vec3 hub, float angle) {
+    const Vec3 along{std::sin(angle), 0, std::cos(angle)};
+    const Vec3 across{std::cos(angle), 0, -std::sin(angle)};
+    struct Section {
+      float radius, left, right, thickness, pitch;
+    };
+    constexpr std::array<Section, 5> sails{{
+        {0.14F, -0.07F, 0.07F, 0.05F, 0.025F},
+        {0.5F, -0.185F, 0.121F, 0.046F, 0.038F},
+        {1.26F, -0.116F, 0.094F, 0.03F, 0.018F},
+        {1.52F, -0.091F, 0.085F, 0.023F, 0.01F},
+        {blade_radius, 0.031F, 0.077F, 0.015F, 0.004F},
+    }};
+    const auto section = [&](const Section& s) {
+      const Vec3 center = hub + along * s.radius;
+      const Vec3 l = center + across * s.left + front * s.pitch;
+      const Vec3 r = center + across * s.right - front * s.pitch;
+      return std::array{l + front * s.thickness, r + front * s.thickness, r - front * s.thickness,
+                        l - front * s.thickness};
+    };
+    auto start = section(sails.front());
+    for (std::size_t i = 1; i < sails.size(); ++i) {
+      const auto end = section(sails[i]);
+      for (std::size_t j = 0; j < start.size(); ++j) {
+        const auto k = (j + 1) % start.size();
+        quad(start[j], start[k], end[k], end[j], i >= 3 ? signal : enamel);
+      }
+      start = end;
+    }
+    quad(start[3], start[2], start[1], start[0], signal);
+  }
+
+  void tower() {
+    ring(0, 0.09F, 1.29F, 1.29F, frame);
+    ring(0.09F, 0.05F, 1.28F, 1.27F, signal);
+    ring(0.14F, 0.08F, 1.28F, 1.22F, frame);
+    ring(0.22F, 0.035F, 1.12F, 1.1F, steel);
+    ring(0.255F, 0.04F, 0.91F, 0.89F, frame);
+    ring(0.295F, 0.07F, 0.5F, 0.47F, steel);
+    ring(0.365F, 0.12F, 0.36F, 0.32F, signal);
+    ring(0.485F, 1.7F, 0.315F, 0.14F, enamel);
+    ring(1.84F, 0.055F, 0.182F, 0.176F, frame);
+    for (int i = 0; i < 12; ++i) {
+      const float angle = tau * static_cast<float>(i) / 12.0F;
+      drum({0.666F * std::sin(angle), 0.666F * std::cos(angle), 0.295F}, z_axis, 0.024F, 0.038F,
+           0.033F, enamel, 6);
+    }
+    drum({0, 0.73F, hub_height}, front, 0.66F, 0.16F, 0.25F, enamel);
+    drum({0, 0.07F, hub_height}, front, 0.33F, 0.25F, 0.25F, frame);
+    drum({0, -0.26F, hub_height}, front, 0.13F, 0.143F, 0.143F, steel);
+    end_draw({0, 0, 1.2F}, 1.85F);
+
+    const Vec3 hub{0, -0.39F, hub_height};
+    pivot = origin + hub;
+    moving = true;
+    id |= moving_bit;
+    for (int i = 0; i < 3; ++i) {
+      blade(hub, tau * static_cast<float>(i) / 3.0F);
+    }
+    drum(hub - front * 0.075F, front, 0.165F, 0.247F, 0.268F, frame);
+    drum(hub + front * 0.09F, front, 0.084F, 0.218F, 0.178F, signal);
+    drum(hub + front * 0.174F, front, 0.045F, 0.098F, 0.076F, enamel);
+    end_draw(hub, 1.68F);
+    moving = false;
+  }
+
+  void survey_marker(bool beacon) {
+    const float h = beacon ? 0.71F : 0.47F;
+    ring(0, 0.1F, 0.393F, 0.368F, frame, 12);
+    ring(0.1F, h - 0.1F, 0.261F, 0.22F, steel, 12);
+    ring(h, 0.05F, 0.25F, 0.25F, frame, 12);
+    ring(h + 0.05F, 0.15F, 0.201F, 0.201F, beacon ? signal : mint, 12);
+    ring(h + 0.2F, 0.05F, 0.25F, 0.22F, enamel, 12);
+    ring(h + 0.25F, 0.04F, 0.17F, 0.15F, frame, 12);
+    end_draw({0, 0, 0.5F}, 0.7F);
+  }
+};
+
+} // namespace
+
+Geometry geometry(const world::Snapshot& snapshot) {
+  if (auto status = validate_placements(snapshot); !status) {
+    throw Failure{std::move(status)};
+  }
+  Builder builder;
+  builder.id = terrain_id;
+  for (const auto& chunk : snapshot.chunks) {
+    if (!chunk || chunk->positions.empty() || chunk->positions.size() != chunk->normals.size()) {
+      fail(3, "INVALID_MESH", "Missing terrain data");
+    }
+    // Fit a sphere to this mesh alone, including vertical relief and overhangs.
+    Vec3 low = chunk->positions.front();
+    Vec3 high = low;
+    for (const Vec3 p : chunk->positions) {
+      low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+      high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+    }
+    const Vec3 center = (low + high) * 0.5F;
+    float radius_squared = 0;
+    for (const auto& face : chunk->triangles) {
+      for (auto index : face.indices) {
+        if (index >= chunk->positions.size()) {
+          fail(3, "INVALID_MESH", "Invalid triangle index");
+        }
+        const Vec3 p = chunk->positions[index];
+        builder.add(p, chunk->normals[index], face.material_id == 2 ? path : ground);
+        radius_squared = std::max(radius_squared, dot(p - center, p - center));
+      }
+    }
+    builder.end_draw(center, std::sqrt(radius_squared));
+  }
+  for (const auto& placement : snapshot.placements) {
+    builder.id = object_id(placement);
+    builder.origin = placement.position;
+    if (placement.prefab == "rotor") {
+      builder.tower();
+    } else {
+      builder.survey_marker(placement.prefab == "beacon");
+    }
+  }
+  return std::move(builder.scene);
+}
+
+View view_constants(const Frame& frame_data, std::uint32_t draw_count) {
+  const auto& camera = frame_data.camera;
+  const auto look = camera.target - camera.eye;
+  const auto side = cross(look, z_axis);
+  if (!(dot(side, side) > 1e-8F && std::isfinite(dot(look, look))) ||
+      !(camera.vertical_fov_deg >= 5.0F && camera.vertical_fov_deg <= 140.0F)) {
+    fail(2, "INVALID_CAMERA", "Expected a nonvertical view and a 5..140 degree vertical FOV");
+  }
+  const Vec3 forward = unit(look);
+  const Vec3 right = unit(side);
+  const Vec3 up = cross(right, forward);
+  const float sy = 1.0F / std::tan(camera.vertical_fov_deg * tau / 720.0F);
+  const float sx = sy * static_cast<float>(height) / static_cast<float>(width);
+  const float angle =
+      tau * (1.0F / 24.0F + static_cast<float>(frame_data.motion_tick % revolution_ticks) /
+                                static_cast<float>(revolution_ticks));
+  return {camera.eye,
+          angle,
+          right,
+          sx,
+          up,
+          sy,
+          forward,
+          near_m,
+          far_m,
+          draw_count,
+          frame_data.shadows ? 1U : 0U,
+          0U};
+}
+} // namespace wind::render::detail

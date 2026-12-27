@@ -1,0 +1,229 @@
+{
+  "toolchain": {
+    "clang++": "clang version 23.1.5",
+    "clang-format": "clang-format version 23.1.5",
+    "clang-tidy": "LLVM version 23.1.5",
+    "cmake": "cmake version 4.5.1",
+    "ninja": "1.13.2",
+    "sccache": "sccache 0.19.0",
+    "mold": "mold 3.0.0 (8de38c35a2df16a25f7ff87ac3ad07156a925beb; compatible with GNU ld)",
+    "python3": "Python 3.14.10",
+    "spirv-val": "SPIRV-Tools v2026.4 v2026.4.rc2-0-gef96ed763",
+    "slangc": "2026.24.2"
+  },
+  "commands": [
+    {
+      "command": "python3 scripts/setup_deps.py --verify-only",
+      "exit": 0,
+      "ms": 614.604658
+    },
+    {
+      "command": "cmake --preset release",
+      "exit": 0,
+      "ms": 965.230811
+    },
+    {
+      "command": "cmake --build --preset release --clean-first -j 12",
+      "exit": 0,
+      "ms": 865.10091
+    },
+    {
+      "command": "ctest --preset release -j 3 -V",
+      "exit": 0,
+      "ms": 2467.364193
+    },
+    {
+      "command": "cmake --preset cpu-only",
+      "exit": 0,
+      "ms": 264.015773
+    },
+    {
+      "command": "cmake --build --preset cpu-only --clean-first -j 12",
+      "exit": 0,
+      "ms": 2267.550422
+    },
+    {
+      "command": "ctest --preset cpu-only -j 3 -V",
+      "exit": 0,
+      "ms": 2868.653275
+    },
+    {
+      "command": "cmake --preset debug-asan",
+      "exit": 0,
+      "ms": 1015.458393
+    },
+    {
+      "command": "cmake --build --preset debug-asan --clean-first -j 12",
+      "exit": 0,
+      "ms": 5275.902865
+    },
+    {
+      "command": "ctest --preset debug-asan -j 3 -V",
+      "exit": 0,
+      "ms": 3719.787288
+    },
+    {
+      "command": "cmake --preset debug-tsan",
+      "exit": 0,
+      "ms": 1065.300814
+    },
+    {
+      "command": "cmake --build --preset debug-tsan --clean-first -j 12",
+      "exit": 0,
+      "ms": 6141.676663
+    },
+    {
+      "command": "ctest --preset debug-tsan -j 3 -V",
+      "exit": 0,
+      "ms": 5876.235046
+    },
+    {
+      "command": "cmake --build --preset release --target format-check tidy",
+      "exit": 0,
+      "ms": 24111.055141
+    }
+  ],
+  "presets": {
+    "release": {
+      "passed": [
+        "contracts.cpu_links",
+        "contracts.dependencies",
+        "contracts.headers",
+        "contracts.physics_option",
+        "contracts.toolchain",
+        "sim.fixed_step",
+        "world.cli",
+        "world.transactions"
+      ],
+      "observations": [
+        "worldctl round trip fnv1a64:a3c7ceb240074ea6 -> fnv1a64:d60710428b4ad221, exit codes 0/2/3/4/5 verified",
+        "Verified 21 Wind + 130 Jolt sources, sanitizer=none",
+        "libworld_core.a (nm): OK",
+        "libsim_core.a (nm): OK",
+        "worldctl (ldd): OK",
+        "world_tests (ldd): OK",
+        "sim_tests (ldd): OK",
+        "libJolt.a (nm): OK",
+        "Jolt: 2 independent runs x 180 ticks at 60 Hz, first contact 44, rest z 0.498 m, peak penetration 0.002 m, free sphere z -41.3902 m",
+        "Standalone: engine/platform_pc/include/wind/platform/gpu_lock.hpp",
+        "Standalone: engine/render_vk/include/wind/render/renderer.hpp",
+        "Standalone: engine/sim_core/include/wind/sim/simulation.hpp",
+        "Standalone: engine/world_core/include/wind/world/terrain.hpp",
+        "Standalone: engine/world_core/include/wind/world/world.hpp"
+      ],
+      "binaries_sha256": {
+        "rendercheck": "0b8e030eedfad0dd32f748ff88777282a00a2d33d33f4cb620243ba9c8d2079f",
+        "sim_tests": "d35d1adf0388a711c296ac17d49b5b5d6eb2bb2a3f6b924e00eea033a16fae5e",
+        "wind_editor": "29b077d241842df7e93bdee82837763c2045ac18f293f1e0b88654c7f09a495a",
+        "world_tests": "bfcb2764300a7a6a38f2e774945a99645b8308409f31243cf433a8531f781ff7",
+        "worldctl": "b37ab2cf9139c3905b269a710cbe0ddebc79cc6d0f2b398a75e1ba6eae1d87d0"
+      }
+    },
+    "cpu-only": {
+      "passed": [
+        "contracts.cpu_links",
+        "contracts.dependencies",
+        "contracts.headers",
+        "contracts.physics_option",
+        "contracts.toolchain",
+        "sim.fixed_step",
+        "world.cli",
+        "world.transactions"
+      ],
+      "observations": [
+        "worldctl round trip fnv1a64:a3c7ceb240074ea6 -> fnv1a64:d60710428b4ad221, exit codes 0/2/3/4/5 verified",
+        "Jolt: 2 independent runs x 180 ticks at 60 Hz, first contact 44, rest z 0.498 m, peak penetration 0.002 m, free sphere z -41.3902 m",
+        "libworld_core.a (nm): OK",
+        "libsim_core.a (nm): OK",
+        "worldctl (ldd): OK",
+        "world_tests (ldd): OK",
+        "sim_tests (ldd): OK",
+        "libJolt.a (nm): OK",
+        "Verified 8 Wind + 130 Jolt sources, sanitizer=none",
+        "Standalone: engine/platform_pc/include/wind/platform/gpu_lock.hpp",
+        "Standalone: engine/render_vk/include/wind/render/renderer.hpp",
+        "Standalone: engine/sim_core/include/wind/sim/simulation.hpp",
+        "Standalone: engine/world_core/include/wind/world/terrain.hpp",
+        "Standalone: engine/world_core/include/wind/world/world.hpp"
+      ],
+      "binaries_sha256": {
+        "sim_tests": "a3d9a74335bfe978c4f2ebfd023a48e91b9ddfb00be3dbc39ef5b8fbf3f0bed9",
+        "world_tests": "75a7d9da58142357281826dafe9a1de96cc0949e8c0e244371861373050d6804",
+        "worldctl": "53ad8b7c752481ace4b18ccea95a93a8edf9f2a43b2d8e62a70d2a2a2cb52688"
+      }
+    },
+    "debug-asan": {
+      "passed": [
+        "contracts.cpu_links",
+        "contracts.dependencies",
+        "contracts.headers",
+        "contracts.physics_option",
+        "contracts.toolchain",
+        "sim.fixed_step",
+        "world.cli",
+        "world.transactions"
+      ],
+      "observations": [
+        "worldctl round trip fnv1a64:a3c7ceb240074ea6 -> fnv1a64:d60710428b4ad221, exit codes 0/2/3/4/5 verified",
+        "Standalone: engine/platform_pc/include/wind/platform/gpu_lock.hpp",
+        "Standalone: engine/render_vk/include/wind/render/renderer.hpp",
+        "Standalone: engine/sim_core/include/wind/sim/simulation.hpp",
+        "Standalone: engine/world_core/include/wind/world/terrain.hpp",
+        "Standalone: engine/world_core/include/wind/world/world.hpp",
+        "Jolt: 2 independent runs x 180 ticks at 60 Hz, first contact 44, rest z 0.498 m, peak penetration 0.002 m, free sphere z -41.3902 m",
+        "libworld_core.a (nm): OK",
+        "libsim_core.a (nm): OK",
+        "worldctl (ldd): OK",
+        "world_tests (ldd): OK",
+        "sim_tests (ldd): OK",
+        "libJolt.a (nm): OK",
+        "Verified 21 Wind + 130 Jolt sources, sanitizer=address,undefined"
+      ],
+      "binaries_sha256": {
+        "rendercheck": "12e5d039ac3652424cfbe0efde30877b7053e38714123c33f3f17cc0f07f876c",
+        "sim_tests": "e0eb23d8f6d09b0b329dc059b81312b28069feb7948326a75e2315de2892b202",
+        "wind_editor": "b35afc7efb5e1c170039dedccdfb54927d948804ab2f1dcd15284a1979b9e640",
+        "world_tests": "81b8c78fc0453417e0ef0a3e244817d6da662fb61cfe8b8f53a63630dbef9689",
+        "worldctl": "36608d76d12009d7df9c9059f48923f6d9da16352324774c16023aadfed04a8f"
+      }
+    },
+    "debug-tsan": {
+      "passed": [
+        "contracts.cpu_links",
+        "contracts.dependencies",
+        "contracts.headers",
+        "contracts.physics_option",
+        "contracts.toolchain",
+        "sim.fixed_step",
+        "world.cli",
+        "world.transactions"
+      ],
+      "observations": [
+        "worldctl round trip fnv1a64:a3c7ceb240074ea6 -> fnv1a64:d60710428b4ad221, exit codes 0/2/3/4/5 verified",
+        "Standalone: engine/platform_pc/include/wind/platform/gpu_lock.hpp",
+        "Standalone: engine/render_vk/include/wind/render/renderer.hpp",
+        "Standalone: engine/sim_core/include/wind/sim/simulation.hpp",
+        "Standalone: engine/world_core/include/wind/world/terrain.hpp",
+        "Standalone: engine/world_core/include/wind/world/world.hpp",
+        "Verified 21 Wind + 130 Jolt sources, sanitizer=thread",
+        "libworld_core.a (nm): OK",
+        "libsim_core.a (nm): OK",
+        "worldctl (ldd): OK",
+        "world_tests (ldd): OK",
+        "sim_tests (ldd): OK",
+        "libJolt.a (nm): OK",
+        "Jolt: 2 independent runs x 180 ticks at 60 Hz, first contact 44, rest z 0.498 m, peak penetration 0.002 m, free sphere z -41.3902 m"
+      ],
+      "binaries_sha256": {
+        "rendercheck": "c88024e4cb5095ac91cb5fe2817b5aee91511b004b6a2983efe33bb025bd5e98",
+        "sim_tests": "1df375254311f7d239548b0e5a20759d62ad9e5807a68cb4873bdb0be0b66ce5",
+        "wind_editor": "018c204d0b39aed9466e7f06506b29fe49dc1a4eb7fb1e6fffcdd9e2c457311a",
+        "world_tests": "e519a76ee725e0cf6454168aa48d02ecb8ed71888225f70694aa843395aca381",
+        "worldctl": "a9cef6e2fdc3c3e1972a2ea33cc9a9673185f1a472b01d236fe15c9a4f860e45"
+      }
+    }
+  },
+  "lock_sha256": "29db85708fc78844bf22176e29ef4cb869871515297ed0b0039d2447d0ee70ec",
+  "tidy_units": 21,
+  "format_files": 37
+}

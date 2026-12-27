@@ -1,0 +1,22 @@
+{
+  "rendercheck": {
+    "exit": 5,
+    "code": "GPU_BUSY",
+    "ms_with_strace": 6.362397,
+    "syscalls": [
+      "openat(AT_FDCWD, \"/tmp/wind-engine-gpu.lock\", O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC) = 3",
+      "flock(3, LOCK_EX|LOCK_NB)       = -1 EAGAIN (Resource temporarily unavailable)"
+    ],
+    "device_opens": 0
+  },
+  "wind_editor": {
+    "exit": 5,
+    "code": "GPU_BUSY",
+    "ms_with_strace": 5.763559,
+    "syscalls": [
+      "openat(AT_FDCWD, \"/tmp/wind-engine-gpu.lock\", O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC) = 3",
+      "flock(3, LOCK_EX|LOCK_NB)       = -1 EAGAIN (Resource temporarily unavailable)"
+    ],
+    "device_opens": 0
+  }
+}

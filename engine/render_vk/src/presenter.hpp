@@ -1,0 +1,51 @@
+#pragma once
+
+#include "device.hpp"
+
+#include <vector>
+
+namespace wind::render::detail {
+
+class Presenter final {
+public:
+  Presenter(Device& device, WindowTarget& target)
+      : gpu_(device), target_(target), readback_(device) {}
+  ~Presenter();
+  Presenter(const Presenter&) = delete;
+  Presenter& operator=(const Presenter&) = delete;
+  Presenter(Presenter&&) = delete;
+  Presenter& operator=(Presenter&&) = delete;
+
+  void acquire(bool capture);
+  void compose(const Image& color, bool capture);
+  void present();
+  void read(Readback& capture) const;
+  [[nodiscard]] VkSemaphore available() const {
+    return available_;
+  }
+  [[nodiscard]] VkSemaphore finished() const {
+    return slots_[index_].finished;
+  }
+
+private:
+  struct Slot {
+    VkImage image{};
+    VkImageView view{};
+    VkSemaphore finished{};
+  };
+  Device& gpu_;
+  WindowTarget& target_;
+  Buffer readback_;
+  VkSwapchainKHR chain_{};
+  VkExtent2D dimensions_{};
+  VkFormat format_{};
+  std::vector<Slot> slots_;
+  VkSemaphore available_{};
+  std::uint32_t index_{};
+  bool rebuild_{}, attached_{};
+
+  void create();
+  void reset() noexcept;
+};
+
+} // namespace wind::render::detail

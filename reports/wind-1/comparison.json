@@ -1,0 +1,59 @@
+{
+  "reviewed_binaries": {
+    "rendercheck": "06094fb71b15251a9996c74379141620afae00ea277e60d8463adc290f20de1e",
+    "wind_editor": "e0aff96883f718ba22b3e4bf0c8705e4748ceadac407a4e17cb1b8a817dca2f4",
+    "worldctl": "a15c499f155f004ff961ffd516066ada41175b5de8f2e38f85c3d5c1da78508a"
+  },
+  "final_binaries": {
+    "rendercheck": "0b8e030eedfad0dd32f748ff88777282a00a2d33d33f4cb620243ba9c8d2079f",
+    "wind_editor": "29b077d241842df7e93bdee82837763c2045ac18f293f1e0b88654c7f09a495a",
+    "worldctl": "b37ab2cf9139c3905b269a710cbe0ddebc79cc6d0f2b398a75e1ba6eae1d87d0"
+  },
+  "unchanged_attachments": 64,
+  "x11": {
+    "window-before.png": {
+      "initial_sha256": "cb273955f424789f7a0ba605b7da5aacf72f8c101e3dec47746a12da9773e32d",
+      "final_sha256": "cc802cd48982017e342962083d1088b4b8feb924da486d8208580070b9a7607a",
+      "different_pixels": 1060,
+      "bounds": [
+        14,
+        494,
+        254,
+        514
+      ]
+    },
+    "window-after.png": {
+      "initial_sha256": "45396c641bbf4cce7fb64e5f4a0c4843d130989fb42405f64f550b38f4f9b1d4",
+      "final_sha256": "8d81a9d24c980fb92925eecdc51a476caa624e5c2b37b172e18dc937af18e3f5",
+      "different_pixels": 4768,
+      "bounds": [
+        14,
+        478,
+        254,
+        513
+      ]
+    }
+  },
+  "reviewed": {
+    "ms_to_window": 72.100234,
+    "ms_to_png": 1180.920832,
+    "marker_shift_px": {
+      "rgb_centroid": 323.9694053270477,
+      "id_centroid": 324.45573937938127
+    },
+    "p95_capture_ms": 621.422123,
+    "p95_reload_ms": 79.929966,
+    "busy_ms": 1.911764
+  },
+  "final": {
+    "ms_to_window": 70.419496,
+    "ms_to_png": 673.783367,
+    "marker_shift_px": {
+      "rgb_centroid": 323.9694053270477,
+      "id_centroid": 324.45573937938127
+    },
+    "p95_capture_ms": 356.407789,
+    "p95_reload_ms": 72.094286,
+    "busy_ms": 1.64239
+  }
+}

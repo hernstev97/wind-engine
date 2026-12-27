@@ -1,0 +1,378 @@
+{
+  "binaries": {
+    "rendercheck": "0b8e030eedfad0dd32f748ff88777282a00a2d33d33f4cb620243ba9c8d2079f",
+    "wind_editor": "29b077d241842df7e93bdee82837763c2045ac18f293f1e0b88654c7f09a495a",
+    "worldctl": "b37ab2cf9139c3905b269a710cbe0ddebc79cc6d0f2b398a75e1ba6eae1d87d0"
+  },
+  "commands": [
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--views",
+        "runs/acceptance/camera_unsigned.json",
+        "--out",
+        "runs/acceptance/invalid-views"
+      ],
+      "exit": 2,
+      "ms": 1.722522,
+      "code": "INVALID_INPUT",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--views",
+        "runs/acceptance/camera_nul.json",
+        "--out",
+        "runs/acceptance/invalid-views"
+      ],
+      "exit": 2,
+      "ms": 1.680112,
+      "code": "INVALID_INPUT",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--views",
+        "runs/acceptance/camera_vertical.json",
+        "--out",
+        "runs/acceptance/invalid-views"
+      ],
+      "exit": 2,
+      "ms": 1.901289,
+      "code": "INVALID_INPUT",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--views",
+        "runs/acceptance/camera_duplicate.json",
+        "--out",
+        "runs/acceptance/invalid-views"
+      ],
+      "exit": 2,
+      "ms": 2.197506,
+      "code": "INVALID_INPUT",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--views",
+        "runs/acceptance/camera_size.json",
+        "--out",
+        "runs/acceptance/invalid-views"
+      ],
+      "exit": 2,
+      "ms": 1.594906,
+      "code": "INVALID_INPUT",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--validate"
+      ],
+      "exit": 5,
+      "ms": 2.82333,
+      "code": "VALIDATION_MISSING",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--max-vram-mb",
+        "4097"
+      ],
+      "exit": 2,
+      "ms": 0.953219,
+      "code": "INVALID_INPUT",
+      "world_hash": ""
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--test-sync-hazard"
+      ],
+      "exit": 3,
+      "ms": 125.110179,
+      "code": "SYNC_HAZARD",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--validate",
+        "--max-vram-mb",
+        "1"
+      ],
+      "exit": 4,
+      "ms": 125.635166,
+      "code": "VRAM_CAP",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--no-motion",
+        "--verify-motion",
+        "--out",
+        "runs/acceptance/inactive"
+      ],
+      "exit": 3,
+      "ms": 142.324517,
+      "code": "INACTIVE_MOTION",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/worldctl",
+        "apply",
+        "examples/calibration/scene.json",
+        "--command",
+        "runs/acceptance/stop.json",
+        "--out",
+        "runs/acceptance/stopped.json"
+      ],
+      "exit": 0,
+      "ms": 4.706757,
+      "code": "OK",
+      "world_hash": "fnv1a64:db4001f12f7ed573"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "capture",
+        "runs/acceptance/stopped.json",
+        "--verify-motion",
+        "--out",
+        "runs/acceptance/inactive"
+      ],
+      "exit": 3,
+      "ms": 135.977751,
+      "code": "INACTIVE_MOTION",
+      "world_hash": "fnv1a64:db4001f12f7ed573"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "capture",
+        "runs/acceptance/hidden.json",
+        "--verify-motion",
+        "--out",
+        "runs/acceptance/inactive"
+      ],
+      "exit": 3,
+      "ms": 136.651929,
+      "code": "INACTIVE_MOTION",
+      "world_hash": "fnv1a64:d172ca43fa9d9335"
+    },
+    {
+      "command": [
+        "build/release/bin/worldctl",
+        "validate",
+        "runs/acceptance/scene.json"
+      ],
+      "exit": 0,
+      "ms": 1.510514,
+      "code": "OK",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "capture",
+        "runs/acceptance/scene.json",
+        "--views",
+        "examples/calibration/views.json",
+        "--out",
+        "runs/acceptance/before",
+        "--tick",
+        "0",
+        "--validate",
+        "--verify-motion"
+      ],
+      "exit": 0,
+      "ms": 316.52079,
+      "code": "OK",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--out",
+        "runs/acceptance/busy"
+      ],
+      "exit": 5,
+      "ms": 1.64239,
+      "code": "GPU_BUSY",
+      "world_hash": ""
+    },
+    {
+      "command": [
+        "build/release/bin/wind_editor",
+        "runs/acceptance/scene.json",
+        "--tick",
+        "0",
+        "--watch",
+        "--validate",
+        "--out",
+        "runs/acceptance/editor"
+      ],
+      "exit": 0,
+      "ms": 615.173879,
+      "code": "OK",
+      "world_hash": "fnv1a64:2e0a398705ede5d9"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "capture",
+        "runs/acceptance/scene.json",
+        "--views",
+        "examples/calibration/views.json",
+        "--out",
+        "runs/acceptance/after",
+        "--validate",
+        "--tick",
+        "0",
+        "--verify-motion"
+      ],
+      "exit": 0,
+      "ms": 334.306648,
+      "code": "OK",
+      "world_hash": "fnv1a64:2e0a398705ede5d9"
+    },
+    {
+      "command": [
+        "build/release/bin/worldctl",
+        "validate",
+        "runs/acceptance/scene.json"
+      ],
+      "exit": 0,
+      "ms": 1.450379,
+      "code": "OK",
+      "world_hash": "fnv1a64:2e0a398705ede5d9"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "--out",
+        "runs/acceptance/before"
+      ],
+      "exit": 2,
+      "ms": 1.243709,
+      "code": "OUTPUT_EXISTS",
+      "world_hash": ""
+    },
+    {
+      "command": [
+        "build/release/bin/worldctl",
+        "apply",
+        "runs/acceptance/playback.json",
+        "runs/acceptance/step.json",
+        "--out",
+        "runs/acceptance/playback-stop.json"
+      ],
+      "exit": 0,
+      "ms": 4.080128,
+      "code": "OK",
+      "world_hash": "fnv1a64:dbd5d4d21b79ee3f"
+    },
+    {
+      "command": [
+        "build/release/bin/worldctl",
+        "apply",
+        "runs/acceptance/playback-stop.json",
+        "runs/acceptance/step.json",
+        "--out",
+        "runs/acceptance/playback-undo.json"
+      ],
+      "exit": 0,
+      "ms": 3.899674,
+      "code": "OK",
+      "world_hash": "fnv1a64:60d8f6e1737b86c5"
+    },
+    {
+      "command": [
+        "build/release/bin/worldctl",
+        "apply",
+        "runs/acceptance/playback-undo.json",
+        "runs/acceptance/step.json",
+        "--out",
+        "runs/acceptance/playback-redo.json"
+      ],
+      "exit": 0,
+      "ms": 3.572897,
+      "code": "OK",
+      "world_hash": "fnv1a64:dbd5d4d21b79ee3f"
+    },
+    {
+      "command": [
+        "build/release/bin/wind_editor",
+        "runs/acceptance/playback.json",
+        "--validate",
+        "--frames",
+        "600"
+      ],
+      "exit": 0,
+      "ms": 747.856756,
+      "code": "OK",
+      "world_hash": "fnv1a64:dbd5d4d21b79ee3f",
+      "cli_revisions": [
+        "fnv1a64:dbd5d4d21b79ee3f",
+        "fnv1a64:60d8f6e1737b86c5",
+        "fnv1a64:dbd5d4d21b79ee3f"
+      ]
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "capture",
+        "examples/calibration/scene.json",
+        "--views",
+        "runs/acceptance/corner.json",
+        "--validate",
+        "--tick",
+        "0",
+        "--out",
+        "runs/acceptance/corner"
+      ],
+      "exit": 0,
+      "ms": 309.603365,
+      "code": "OK",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    },
+    {
+      "command": [
+        "build/release/bin/rendercheck",
+        "capture",
+        "examples/calibration/scene.json",
+        "--views",
+        "examples/calibration/views.json",
+        "--out",
+        "runs/acceptance/shadows-off",
+        "--tick",
+        "0",
+        "--validate",
+        "--no-shadows"
+      ],
+      "exit": 0,
+      "ms": 305.081277,
+      "code": "OK",
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    }
+  ],
+  "corner_visible_draws": [
+    1,
+    8,
+    8
+  ],
+  "shadow_changed_pixels": [
+    22569,
+    12222,
+    18153
+  ]
+}

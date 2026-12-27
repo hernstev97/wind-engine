@@ -1,0 +1,105 @@
+{
+  "commands": [
+    {
+      "command": "python3 scripts/setup_deps.py",
+      "exit": 0,
+      "ms": 2878.304163
+    },
+    {
+      "command": "python3 scripts/setup_deps.py --verify-only",
+      "exit": 0,
+      "ms": 550.842566
+    },
+    {
+      "command": "python3 scripts/setup_deps.py --package-notices",
+      "exit": 0,
+      "ms": 573.155546
+    },
+    {
+      "command": "cmake --preset release",
+      "exit": 0,
+      "ms": 15096.629461
+    },
+    {
+      "command": "cmake --build --preset release -j 12",
+      "exit": 0,
+      "ms": 19587.418149
+    },
+    {
+      "command": "ctest --preset release -j 3 -V",
+      "exit": 0,
+      "ms": 3109.736184
+    },
+    {
+      "command": "build/release/bin/worldctl validate examples/calibration/scene.json",
+      "exit": 0,
+      "ms": 2.034657
+    },
+    {
+      "command": "build/release/bin/worldctl apply examples/calibration/scene.json --command runs/stop.json --out runs/saved.json",
+      "exit": 0,
+      "ms": 17.933576
+    },
+    {
+      "command": "build/release/bin/worldctl apply runs/saved.json runs/undo.json",
+      "exit": 0,
+      "ms": 27.728956
+    },
+    {
+      "command": "build/release/bin/worldctl validate runs/saved.json",
+      "exit": 0,
+      "ms": 2.080028
+    },
+    {
+      "command": "build/release/bin/rendercheck capture runs/saved.json --tick 0 --validate --verify-motion --out runs/clean",
+      "exit": 0,
+      "ms": 572.858056
+    }
+  ],
+  "license_files": 39,
+  "binaries_sha256": {
+    "worldctl": "b37ab2cf9139c3905b269a710cbe0ddebc79cc6d0f2b398a75e1ba6eae1d87d0",
+    "rendercheck": "0b8e030eedfad0dd32f748ff88777282a00a2d33d33f4cb620243ba9c8d2079f",
+    "wind_editor": "29b077d241842df7e93bdee82837763c2045ac18f293f1e0b88654c7f09a495a",
+    "sim_tests": "d35d1adf0388a711c296ac17d49b5b5d6eb2bb2a3f6b924e00eea033a16fae5e",
+    "world_tests": "bfcb2764300a7a6a38f2e774945a99645b8308409f31243cf433a8531f781ff7"
+  },
+  "saved_world": "fnv1a64:2402791f21c9fac3",
+  "after_undo": "fnv1a64:a210e44f47d93f62",
+  "restarted_world": "fnv1a64:a210e44f47d93f62",
+  "stable_ids": {
+    "east": 1079210556,
+    "tower": 1422345314,
+    "west": 1793673646
+  },
+  "validated": true,
+  "matched_files_sha256": {
+    "view-0/albedo.png": "0955384916fce0caeaa1ba00481298389065ff6589c566497b28bb847e6ba4c7",
+    "view-0/depth.f32.bin": "29772ccd3c421ab1414428f3f3ab2a30b953b7d067ea7451eee8ea35925da98e",
+    "view-0/depth.png": "593d0a6adc690e5a060c3cf3fe65f2be1404559ae6a66b35d0f815f41df41cd3",
+    "view-0/id.png": "6850ebe06558430d2b2569e47746d7316a2906cd5e8a2e9d2ce8f8d4942aef87",
+    "view-0/id.u32.bin": "086bcb2eed84a1ac54c4f14b35890fac1402cf011bae770cc1098d0c4a767234",
+    "view-0/lighting.png": "f1fcbe906cd510b5599e24c875f3f255aba7cb6e0d6df8eea456f89284399081",
+    "view-0/normal.png": "5941618558ce5b513abccc09e4b2a1a17913f694ebd5ef4d59f382393e592413",
+    "view-0/rgb.png": "4607cac3b8c8ae8a7192b498579b3e90d3690704e67a930353a473661976829e",
+    "view-0/roughness.png": "30e5328cddb97800557377b8aa77ad6a7c141fdab1b169427e958f164bea3f95",
+    "view-1/albedo.png": "b990603d5bace68dd108d6a7f118d2d551e4d55c21dc4024b525fde9ef0a4a15",
+    "view-1/depth.f32.bin": "6871637862e1c52e972761947fba45448c542d9d08efa2b4008dbdafcc128514",
+    "view-1/depth.png": "557a68516985791772c35d6687233139bbf05af236b801f6cbe607477fa6e1d1",
+    "view-1/id.png": "c3112a3e8de64e1a4509cae66e5c7bb58940eea00e5293e45dd6945c5a555e67",
+    "view-1/id.u32.bin": "a4c4d01a8bc338ec14a31a0e26548804bd9dfde85eec724caccca1edccacf374",
+    "view-1/lighting.png": "0b5f22564b9088221db9a3fb4e2d383124d9432c17e716058357f19367d7bd45",
+    "view-1/normal.png": "0b9690c40c7867e1f94bc0cbcc88c722590c73ef32c4800ad7949093a122388e",
+    "view-1/rgb.png": "7754d9b25f5a145c687ddae1b99d23d94346f50ba2ff1b35f174da75b43409be",
+    "view-1/roughness.png": "cfa2a50edfc02999c9d4c90e5b04fdd9281f71450e37532670baf293e1082d87",
+    "view-2/albedo.png": "4eff175ad6169e915eb4da4432746471e92ca8b5383021a843791c0d11be6142",
+    "view-2/depth.f32.bin": "8b85a72330194dad29600b90d9adf19dd8ea18f13ca0582e5cafc3021f64ebc5",
+    "view-2/depth.png": "80d0f4c09ce70ca93f0e4ec0c4cd9618cb76de3586c2a37607d97c3517fecb78",
+    "view-2/id.png": "35d9d1dccaa3e9216760a537a76b4d371590a5752596ed198cc9bd9cd962a610",
+    "view-2/id.u32.bin": "5019562cb361a4a410b945568c00dc17192f9bb6197c74d1806494fbe6ffed97",
+    "view-2/lighting.png": "786f250d260be9edb7c2a9f7455403e7d180d2953e23671d26a498de4cd9a7bd",
+    "view-2/normal.png": "9e6545e34649ef9221ac98d343664a919a44f37137722363165c1a989e4b2043",
+    "view-2/rgb.png": "2a2a1f2b33a12a39e08297724a0be3acc5b1e54f8427095a02faf5045d4ef427",
+    "view-2/roughness.png": "c0d30db1ac7020bba1b2076aece4c23ee9d416cdd34666571c9c7a6c9a715bcf"
+  }
+}

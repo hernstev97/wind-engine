@@ -1,0 +1,26 @@
+{
+  "injected_via": "world.hpp -> proxy.hpp",
+  "cases": {
+    "json": {
+      "exit": 1,
+      "error": "./engine/render_vk/include/wind/render/renderer.hpp: forbidden dependency .... ./.cache/deps/json/single_include/nlohmann/json.hpp"
+    },
+    "vulkan": {
+      "exit": 1,
+      "error": "./engine/render_vk/include/wind/render/renderer.hpp: forbidden dependency .... ./.cache/deps/vulkan-headers/include/vulkan/vulkan.h"
+    },
+    "Jolt": {
+      "exit": 1,
+      "error": "./engine/render_vk/include/wind/render/renderer.hpp: forbidden dependency .... ./.cache/deps/jolt/Jolt/Jolt.h"
+    },
+    "imgui": {
+      "exit": 1,
+      "error": "./engine/render_vk/include/wind/render/renderer.hpp: forbidden dependency .... ./.cache/deps/imgui/imgui.h"
+    },
+    "SDL3": {
+      "exit": 1,
+      "error": "./engine/render_vk/include/wind/render/renderer.hpp: forbidden dependency .... ./.cache/deps/sdl/include/SDL3/SDL.h"
+    }
+  },
+  "restored_exit": 0
+}
