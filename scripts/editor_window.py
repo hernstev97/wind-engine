@@ -1,17 +1,20 @@
-"""Drive one owned SDL client. Never send input to the root window or desktop focus."""
+"""Use native offscreen frames by default. Only an explicit manual session may use X11."""
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess as sp
+import sys
+import tempfile
 import time
 
 import numpy as np
 from PIL import Image
-from Xlib import X, protocol
 
+from headless_window import require_nested, without_display
 from verify_gpu import check, save, sha
-from window_probe import Window
+from window_probe import FrameSource, Window
 
 CLOCK = time.monotonic_ns
 EXAMPLE = Path("examples/editor")
@@ -49,7 +52,21 @@ def safe_gpu(report, validated=True):
           report["budget_source"] == "VK_EXT_memory_budget", "Inactive guards or VRAM overrun")
 
 
-class Client(Window):
+class Gestures:
+    def drag(self, path, button=1, delay=.073, before_release=None):
+        self.pointer(*path[0])
+        time.sleep(delay)
+        self.pointer(*path[0], "down", button)
+        for point in path[1:]:
+            time.sleep(delay)
+            self.pointer(*point, button=button, held=True)
+        time.sleep(delay)
+        if before_release:
+            before_release()
+        self.pointer(*path[-1], "up", button, True)
+
+
+class Client(Window, Gestures):
     """X11 core events are delivered via SDL's native X11 driver, including during CPU presentation."""
     def __init__(self, process, height):
         super().__init__(process)
@@ -57,7 +74,8 @@ class Client(Window):
         self.width = height * 16 // 9
         self.inputs = []
 
-    def raw(self, read_image=None):
+    def raw(self):
+        from Xlib import X
         check(self.process.poll() is None, "Editor exited before window verification")
         if self.window is None:
             self.find()
@@ -69,8 +87,6 @@ class Client(Window):
         size = self.window.get_geometry()
         if (size.width, size.height) != (self.width, self.height) or size.depth not in (24, 32):
             return None
-        if read_image:
-            return read_image(self.window.id)
         image = self.window.get_image(0, 0, self.width, self.height, X.ZPixmap, 0xffffffff)
         check(image and image.depth in (24, 32) and len(image.data) == 4*self.width*self.height,
               "Window must be a mapped 24/32 bit drawable")
@@ -89,6 +105,7 @@ class Client(Window):
         super().shortcut(*names)
 
     def focus_cycle(self):
+        from Xlib import X, protocol
         # Notify only our client. Never move the desktop pointer or change
         # the user's keyboard focus to exercise a repeated click.
         for event in (protocol.event.FocusOut, protocol.event.FocusIn):
@@ -99,6 +116,7 @@ class Client(Window):
             time.sleep(.105)
 
     def pointer(self, x, y, action="move", button=1, held=False):
+        from Xlib import X, protocol
         x, y = round(x * self.height / 540), round(y * self.height / 540)
         self.inputs.append({"ns": CLOCK(), "pointer": [x, y], "action": action,
                             "button": button, "held": held})
@@ -120,21 +138,90 @@ class Client(Window):
         self.pointer(x, y, "up", button, True)
         time.sleep(delay)
 
-    def drag(self, path, button=1, delay=.073, before_release=None):
-        self.pointer(*path[0])
-        time.sleep(delay)
-        self.pointer(*path[0], "down", button)
-        for point in path[1:]:
-            time.sleep(delay)
-            self.pointer(*point, button=button, held=True)
-        time.sleep(delay)
-        if before_release:
-            before_release()
-        self.pointer(*path[-1], "up", button, True)
+
+class NativeClient(FrameSource, Gestures):
+    """Feed the same editor gestures over stdin. No X connection or desktop image reads."""
+    def __init__(self, process, height, output):
+        self.process, self.height, self.output = process, height, output
+        self.width = height * 16 // 9
+        self.inputs = []
+        self.sequence = 0
+        self.offset = 0
+
+    def frame(self):
+        check(self.process.poll() is None, f"Editor exited before frame read: {self.process.returncode}")
+        try:
+            data = (self.output/"frame.rgba").read_bytes()
+        except FileNotFoundError:
+            return None
+        check(len(data) == 8 + 4*self.width*self.height, "Incomplete offscreen frame")
+        return int.from_bytes(data[:8], sys.byteorder), memoryview(data)[8:]
+
+    def pixels(self):
+        frame = self.frame()
+        if frame is not None:
+            return np.frombuffer(frame[1], np.uint8).reshape(self.height, self.width, 4)[:, :, :3]
+        return None
+
+    def send(self, gesture=None, **event):
+        self.inputs.append({"ns": CLOCK(), "sent": event, **(gesture or {})})
+        self.process.stdin.write(json.dumps(event)+"\n")
+        self.process.stdin.flush()
+        # Acknowledge actual processing, including the frame that applied any
+        # deferred ImGui action. Never use a guessed sleep as a success signal.
+        deadline = time.monotonic() + 8
+        with (self.output/"events.jsonl").open("rb") as events:
+            events.seek(self.offset)
+            while time.monotonic() < deadline:
+                line = events.readline()
+                if line.endswith(b"\n"):
+                    self.offset = events.tell()
+                    row = json.loads(line)
+                    if row.get("step") == self.sequence:
+                        self.sequence += 1
+                        check(row["input"] == event and row["code"] == "OK", f"Failed input: {row}")
+                        return row
+                else:
+                    events.seek(self.offset)
+                    check(self.process.poll() is None, "Editor exited before input receipt")
+                    time.sleep(.002)
+        raise TimeoutError(f"Missing editor receipt for {event}")
+
+    def shortcut(self, *names):
+        key = "+".join({"Control_L": "ctrl", "Shift_L": "shift"}.get(k, k.lower()) for k in names)
+        self.send({"keys": list(names)}, event="key", key=key)
+
+    def focus_cycle(self):
+        for focused in (False, True):
+            self.send({"focus": focused}, event="focus", focused=focused)
+
+    def point(self, x, y):
+        return {"x": round(x * self.height / 540), "y": round(y * self.height / 540)}
+
+    def pointer(self, x, y, action="move", button=1, held=False):
+        pos = self.point(x, y)
+        gesture = {"pointer": list(pos.values()), "action": action, "button": button, "held": held}
+        if action != "move":
+            pos["button"] = button
+        self.send(gesture, event=action, **pos)
+
+    def click(self, x, y, button=1, delay=.036):
+        pos = self.point(x, y)
+        gesture = {"pointer": list(pos.values()), "action": "click", "button": button}
+        if button in (4, 5):
+            self.send(gesture, event="wheel", **pos, delta=1 if button == 4 else -1)
+        else:
+            self.send(gesture, event="click", **pos, button=button)
+
+    def close(self):
+        if self.process.poll() is None:
+            self.send(event="end")
 
 
 class Proof:
-    def __init__(self, folder, binaries):
+    def __init__(self, folder, binaries, *, visible=False, swapchain=False):
+        self.native = not (visible or swapchain)
+        self.swapchain = swapchain
         self.out, self.bin = folder, binaries
         self.out.mkdir(parents=True, exist_ok=False)
         self.events = []
@@ -142,13 +229,20 @@ class Proof:
         self.env = dict(os.environ, SDL_VIDEO_DRIVER="x11", SDL_VIDEO_X11_XINPUT2="0",
                         VK_LAYER_PATH=str(Path(".cache/deps/validation/share/vulkan/explicit_layer.d").resolve()))
 
+        if self.native:
+            self.env = dict(without_display(self.env), SDL_VIDEO_DRIVER="dummy")
+        elif swapchain:
+            require_nested(self.env)
+
     def binaries(self):
         return {name: sha(self.bin/name) for name in ("wind_editor", "rendercheck", "worldctl", "ball_tests")}
 
     def run(self, tool, *args, expected=0, code=None, timeout=15):
+        check(tool != "wind_editor" or "--headless" in args, "Missing --headless")
+        env = dict(without_display(self.env), SDL_VIDEO_DRIVER="dummy") if tool == "wind_editor" else self.env
         cmd = [str(self.bin/tool), *map(str, args)]
         start = CLOCK()
-        result = sp.run(cmd, capture_output=True, text=True, env=self.env, timeout=timeout)
+        result = sp.run(cmd, capture_output=True, text=True, env=env, timeout=timeout)
         elapsed = ms(start)
         entry = {"command": cmd, "exit": result.returncode, "ms": elapsed, "start_ns": start}
         self.events.append(entry)
@@ -191,16 +285,24 @@ class Editor:
     def __enter__(self):
         self.directory.mkdir(exist_ok=True, parents=True)
         self.stderr = (self.directory/"editor.stderr").open("w")
+        self.live = None
+        if self.proof.native:
+            self.live = tempfile.TemporaryDirectory(prefix="wind-frames-", dir="/dev/shm")
+            self.output = Path(self.live.name)/"native"
+            self.cmd.extend(["--headless", "--script", "-", "--out", str(self.output)])
         self.start = CLOCK()
-        self.process = sp.Popen(self.cmd, env=self.proof.env, stdout=sp.PIPE, stderr=self.stderr, text=True)
-        self.window = Client(self.process, self.height)
+        env = require_nested(self.proof.env) if self.proof.swapchain else self.proof.env
+        self.process = sp.Popen(self.cmd, env=env, stdout=sp.PIPE, stderr=self.stderr,
+                                stdin=sp.PIPE if self.live else sp.DEVNULL, text=True)
+        self.window = (NativeClient(self.process, self.height, self.output) if self.live
+                       else Client(self.process, self.height))
         try:
             self.window.wait(lambda p: np.ptp(p) > 160, timeout=20)
             check(stat.S_IMODE(self.ipc.stat().st_mode) == 0o600, "IPC is not private")
             self.wait(lambda d: d["presented_frames"] >= 3)
             return self
         except BaseException:
-            self.__exit__(None, None, None)
+            self.__exit__(*sys.exc_info())
             raise
 
     def state(self):
@@ -236,7 +338,7 @@ class Editor:
 
     def __exit__(self, kind, value, tb):
         try:
-            if self.process.poll() is None and self.ipc.exists() and self.window.window:
+            if self.process.poll() is None and self.ipc.exists() and (self.live or self.window.window):
                 status = self.state()
                 if status["dirty"]:
                     if not status["close_pending"]:
@@ -245,7 +347,8 @@ class Editor:
                     # The normal close prompt owns input, including in software mode.
                     self.window.click(480, 294, delay=.056)
                     self.process.wait(timeout=8)
-            self.window.close()
+            if kind is None or not self.live:
+                self.window.close()
             try:
                 out, _ = self.process.communicate(timeout=10)
             except sp.TimeoutExpired:
@@ -259,9 +362,19 @@ class Editor:
             report = json.loads(out)
             save(self.directory/"editor.json", report)
             safe_gpu(report, self.validate)
+            if self.live:
+                check(report["render_target"] == "offscreen" and report["clipped"] == 0 and
+                      report["script_steps"] == self.window.sequence, "Incomplete native editor run")
             check(not self.ipc.exists(), "Leaked Unix socket")
         finally:
             if self.process.poll() is None:
                 self.process.terminate()
                 self.process.wait(timeout=5)
             self.stderr.close()
+            if self.live:
+                try:
+                    if self.output.exists():
+                        (self.output/"frame.rgba").unlink(missing_ok=True)
+                        shutil.copytree(self.output, self.directory/"native")
+                finally:
+                    self.live.cleanup()

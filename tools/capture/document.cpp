@@ -1,4 +1,5 @@
 #include "scan.hpp"
+#include "script.hpp"
 #include "session.hpp"
 
 #include <algorithm>
@@ -328,7 +329,7 @@ Status Session::request(std::string_view packet) try {
   return error.status;
 }
 
-void Session::poll_channel() {
+void Session::poll_channel(Script* script) {
   // Bound edits per frame. The precondition is checked immediately before
   // every transaction, even if several packets were queued simultaneously.
   for (int i = 0; i < 4; ++i) {
@@ -336,8 +337,12 @@ void Session::poll_channel() {
     if (!packet) {
       break;
     }
+    const auto count = ipc_changes;
     auto status = request(*packet);
     auto response = report(status);
+    if (script && (!status || count != ipc_changes)) {
+      script->ipc(response);
+    }
     response["message"] = status.message;
     response.erase("object_ids");
     channel.reply(response.dump(-1, ' ', false, Json::error_handler_t::replace));
@@ -363,26 +368,26 @@ void Session::feedback(const Status& status, Issue issue) {
 }
 
 void Session::sync_ui() {
-  editor->set_state(
-      {design(),
-       cameras[selected],
-       diagnostic,
-       notice,
-       next_id,
-       selected,
-       preview.pose.body.tick,
-       world->snapshot()->playing,
-       config.shadows,
-       config.effects.gtao,
-       paused,
-       draft != nullptr,
-       !config.ipc.empty(),
-       dirty,
-       preview.has_ball(),
-       !preview.has_ball() && design()->paths.empty() && (config.frames || !config.output.empty()),
-       closing,
-       preview.layout.get(),
-       preview.fractures,
-       preview.bend_mm});
+  editor->set_state({design(),
+                     cameras[selected],
+                     diagnostic,
+                     notice,
+                     next_id,
+                     selected,
+                     preview.pose.body.tick,
+                     world->snapshot()->playing,
+                     config.shadows,
+                     config.effects.gtao,
+                     paused,
+                     draft != nullptr,
+                     !config.ipc.empty(),
+                     dirty,
+                     preview.has_ball(),
+                     !config.headless && !preview.has_ball() && design()->paths.empty() &&
+                         (config.frames || !config.output.empty()),
+                     closing,
+                     preview.layout.get(),
+                     preview.fractures,
+                     preview.bend_mm});
 }
 } // namespace wind::capture

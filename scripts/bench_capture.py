@@ -13,6 +13,8 @@ import time
 
 import numpy as np
 
+from headless_window import isolate_window_tests, require_nested
+
 from verify_gpu import (AREA, ROOT, SCENE, SIZE, VIEWS, Proof, check, decode, live_metrics, marker,
                         motion_metrics, response, save, sha, verify_views)
 from window_probe import Window
@@ -33,7 +35,7 @@ def reloads(proof):
     command = [proof.bin / "wind_editor", source, "--tick", "0", "--watch", "--out", output]
     item = next(c for c in scene["commands"] if c["id"] == "east")
     samples = []
-    with subprocess.Popen(command, env=proof.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    with subprocess.Popen(command, env=require_nested(proof.env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True) as editor:
         window = Window(editor)
         try:
@@ -143,6 +145,7 @@ def main():
     parser.add_argument("--clip", action="store_true")
     args = parser.parse_args()
     os.chdir(ROOT)
+    isolate_window_tests(args.out)
     proof = Proof(args.bin, args.out)
     proof.run(args.clip)
     reloads(proof)

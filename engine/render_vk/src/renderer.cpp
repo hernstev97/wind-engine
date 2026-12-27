@@ -31,20 +31,21 @@ struct Renderer::Impl {
   detail::ScenePass pass;
   std::unique_ptr<detail::Presenter> presenter;
 
-  void draw(const Frame& frame, Readback* capture) {
+  void draw(const Frame& frame, Readback* capture, bool verify_presentation) {
+    auto* presented = verify_presentation ? capture : nullptr;
     const detail::Budget::Scope scope(gpu.budget);
     const auto start = std::chrono::steady_clock::now();
     gpu.budget.guard();
     pass.prepare(frame, capture != nullptr);
     if (presenter) {
-      presenter->acquire(capture != nullptr);
+      presenter->acquire(presented != nullptr);
     }
     gpu.begin();
     pass.record(frame, capture != nullptr);
     gpu.metrics.prepare_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (presenter) {
-      presenter->compose(pass.final_color, capture != nullptr);
+      presenter->compose(pass.final_color, presented != nullptr);
       gpu.submit(presenter->available(), presenter->finished());
       presenter->present();
     } else {
@@ -57,8 +58,8 @@ struct Renderer::Impl {
     gpu.budget.guard();
     gpu.validate();
     pass.finish(capture);
-    if (presenter && capture) {
-      presenter->read(*capture);
+    if (presenter) {
+      presenter->read(presented);
     }
   }
 };
@@ -93,11 +94,12 @@ world::Status Renderer::start(const platform::GpuLock& lock, const Options& opti
   return result;
 }
 
-world::Status Renderer::draw(const Frame& frame, Readback* capture) noexcept {
+world::Status Renderer::draw(const Frame& frame, Readback* capture,
+                             bool verify_presentation) noexcept {
   if (!impl_) {
     return {3, "NO_RENDERER", {}, {}, {}};
   }
-  return run_checked([&] { impl_->draw(frame, capture); });
+  return run_checked([&] { impl_->draw(frame, capture, verify_presentation); });
 }
 
 world::Status Renderer::reload_shaders(std::span<const ShaderModule> modules) noexcept {

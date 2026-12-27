@@ -14,6 +14,7 @@
 #include <wind/placement/layout.hpp>
 
 struct SDL_Window;
+union SDL_Event;
 
 namespace wind::editor {
 
@@ -23,7 +24,14 @@ class Controls final {
 public:
   void theme(std::uint32_t rows);
   void set_state(const capture::State& state) noexcept;
-  [[nodiscard]] capture::Input poll();
+  [[nodiscard]] capture::Input poll(const capture::Event* sample);
+  void trace(capture::PanelSize size) noexcept {
+    tracing_ = true;
+    panel_size_ = size;
+  }
+  [[nodiscard]] const capture::Layout& layout() const noexcept {
+    return layout_;
+  }
   [[nodiscard]] render::Footprint footprint() const noexcept {
     return footprint_;
   }
@@ -36,6 +44,15 @@ private:
   enum class Panel : std::uint8_t { hidden, brush, camera, lighting, path, place };
   using Point = std::array<int, 2>;
 
+  [[nodiscard]] capture::Input handle(const SDL_Event& event);
+  void begin(const char* title, ImGuiWindowFlags flags);
+  void item(std::string_view kind, const char* label, bool activated = false,
+            std::optional<ImVec2> origin = {});
+  void draw_text(ImVec4 color, const char* format, ...) IM_FMTARGS(3);
+  void right_label(const char* label, ImVec4 color);
+  void camera_hint(const char* gesture, const char* action);
+  void meter(const char* name, int& value, int minimum, int maximum);
+  bool checkbox(const char* label, bool& value);
   void toolbar();
   void tools();
   void status();
@@ -55,7 +72,7 @@ private:
   void cancel();
   void send(capture::Action action);
   void tab(Panel panel);
-  [[nodiscard]] bool button(const char* label, float width, bool active = false) const;
+  [[nodiscard]] bool button(const char* label, float width, bool active = false);
 
   capture::State state_;
   capture::Input pending_;
@@ -87,10 +104,14 @@ private:
   placement::Proposal proposal_;
   placement::BridgeAssembly ghost_;
   bool cursor_dirty_{true}, ghost_valid_{}, placed_{};
-  mutable std::uint32_t clipped_{};
+  std::uint32_t clipped_{};
+  bool tracing_{};
+  capture::PanelSize panel_size_;
+  capture::Layout layout_;
   std::uint32_t placed_at_{};
 };
 
-[[nodiscard]] world::Status software_frame(SDL_Window* window,
-                                           std::span<const std::uint32_t> frozen);
+[[nodiscard]] world::Status software_frame(SDL_Window* window, std::uint32_t rows,
+                                           std::span<const std::uint32_t> frozen,
+                                           std::vector<std::uint32_t>& pixels);
 } // namespace wind::editor

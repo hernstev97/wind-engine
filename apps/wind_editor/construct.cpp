@@ -207,6 +207,7 @@ void Controls::path_handles(const View& view, ImVec2 mouse) {
     } else if (first_) {
       trail_.push_back({mm(first_->x), mm(first_->y)});
     } else {
+      layout_.gesture = "path_start";
       first_ = p;
       return;
     }
@@ -327,6 +328,9 @@ void Controls::place(const View& view, ImVec2 mouse) {
     }
   }
   if (!proposal_) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+      layout_.gesture = "rejected_placement";
+    }
     const float r = 7 * scale_;
     pen.AddCircleFilled(mouse, r * 1.6F, ink);
     pen.AddLine({mouse.x - r, mouse.y - r}, {mouse.x + r, mouse.y + r}, color, 2.4F * scale_);

@@ -12,6 +12,7 @@ import time
 import numpy as np
 from PIL import Image
 
+from editor_layout import inspect_layout
 from setup_deps import require
 
 
@@ -186,6 +187,7 @@ def check(args, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path, nargs="?", help="capture directory or UI screenshot PNG")
+    parser.add_argument("--layout", type=Path, help="recompute clipping from a headless layout.json")
     parser.add_argument("--view", action="append", type=int, help="required view index, repeatable (default all)")
     parser.add_argument("--require-id", type=lambda s: int(s, 0), help="nonzero UInt32, decimal or 0x...")
     parser.add_argument("--min-pixels", type=int, default=1, help="minimum target coverage in each view")
@@ -200,10 +202,14 @@ def main():
     start = time.perf_counter()
     report = {"schema": 1, "status": "FAIL", "code": "INVALID_INPUT", "exit_code": 2, "views": [], "failed": []}
     try:
-        require((args.capture and not args.before and not args.after) or
-                (not args.capture and args.before and args.after), "use a capture or --before and --after")
+        if args.layout:
+            require(not (args.capture or args.before or args.after or args.require_id or args.view or
+                         args.check_panel_clip), "--layout is a standalone gate")
+        else:
+            require((args.capture and not args.before and not args.after) or
+                    (not args.capture and args.before and args.after), "use a capture or --before and --after")
         require(args.require_id is None or 0 < args.require_id < 2**32, "invalid object ID")
-        require(args.require_id or args.before or args.check_panel_clip, "no gate selected")
+        require(args.layout or args.require_id or args.before or args.check_panel_clip, "no gate selected")
         require(args.min_pixels > 0 and args.min_changed > 0, "pixel thresholds must be positive")
         require(args.require_id or args.min_pixels == 1, "--min-pixels needs --require-id")
         require(args.before or not (args.motion or args.box is not None or args.min_changed != 1),
@@ -211,7 +217,12 @@ def main():
         if args.box is not None:
             args.box = config(args.box)
         args.check_panel_clip = [config(value) for value in args.check_panel_clip or []]
-        check(args, report)
+        if args.layout:
+            report["layout"] = inspect_layout(args.layout)
+            if report["layout"]["clipped"]:
+                report["failed"].append("clipped ImGui controls or text")
+        else:
+            check(args, report)
         if report["failed"]:
             report.update(code="PREFLIGHT", exit_code=3)
         else:

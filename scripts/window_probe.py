@@ -6,11 +6,24 @@ import time
 
 import numpy as np
 from PIL import Image
-from Xlib import X, XK, display, error, protocol
+
+from headless_window import require_nested
 
 
-class Window:
+class FrameSource:
+    def wait(self, predicate, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            image = self.pixels()
+            if image is not None and predicate(image):
+                return image
+            time.sleep(0.002)
+        raise TimeoutError("Expected pixels never appeared in the editor frame")
+
+
+class Window(FrameSource):
     def __init__(self, process):
+        from Xlib import display
         self.process = process
         self.display = display.Display()
         self.window = None
@@ -21,8 +34,12 @@ class Window:
         self.hidden = self.display.intern_atom("_NET_WM_STATE_HIDDEN")
 
     def find(self):
+        from Xlib import X, error
         names = self.root.get_full_property(self.clients, X.AnyPropertyType)
-        for xid in names.value if names else ():
+        # gamescope's XWM does not publish an EWMH client list. The private
+        # root still exposes the SDL client and its process ID.
+        clients = names.value if names else (w.id for w in self.root.query_tree().children)
+        for xid in clients:
             try:
                 client = self.display.create_resource_object("window", int(xid))
                 pid = client.get_full_property(self.pid, X.AnyPropertyType)
@@ -33,6 +50,7 @@ class Window:
                 continue
 
     def pixels(self):
+        from Xlib import X
         if self.process.poll() is not None:
             out, err = self.process.communicate()
             raise RuntimeError(f"Editor exited before window verification: {out} {err}")
@@ -56,16 +74,8 @@ class Window:
             return None
         return frame
 
-    def wait(self, predicate, timeout=5.0):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            image = self.pixels()
-            if image is not None and predicate(image):
-                return image
-            time.sleep(0.002)
-        raise TimeoutError("Expected pixels never appeared in the mapped editor window")
-
     def shortcut(self, *names):
+        from Xlib import X, XK, protocol
         # Send directly to this client's own event queue, never to the desktop focus.
         if self.window is None or self.process.poll() is not None:
             raise RuntimeError("Editor shortcut requires a live client")
@@ -81,6 +91,7 @@ class Window:
         self.display.sync()
 
     def close(self):
+        from Xlib import X, protocol
         if self.window and self.process.poll() is None:
             event = protocol.event.ClientMessage(
                 window=self.window,
@@ -98,7 +109,7 @@ def record(bin_dir, folder, env, *args):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=False)
     command = [Path(bin_dir) / "wind_editor", *args, "--validate", "--frames", "600"]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as editor:
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=require_nested(env)) as editor:
         window = Window(editor)
         try:
             window.wait(lambda p: np.ptp(p) > 160 and np.max(p[500:520, 20:220]) > 180)
@@ -125,7 +136,7 @@ def record(bin_dir, folder, env, *args):
         raise RuntimeError("Window animation is inactive")
     Image.frombytes("RGB", (960, 540), frames[0]).save(folder / "first.png")
     Image.frombytes("RGB", (960, 540), frames[24]).save(folder / "middle.png")
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pixel_format", "rgb24",
+    subprocess.run(["ffmpeg", "-v", "error", "-hwaccel", "none", "-f", "rawvideo", "-pixel_format", "rgb24",
                     "-video_size", "960x540", "-framerate", "24", "-i", "-",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "17", folder / "window.mp4"],
                    input=b"".join(frames), check=True)

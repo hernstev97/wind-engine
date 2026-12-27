@@ -14,6 +14,8 @@ import time
 import numpy as np
 from PIL import Image
 
+from headless_window import isolate_window_tests, require_nested
+
 ROOT = Path(__file__).resolve().parents[1]
 SCENE = Path("examples/calibration/scene.json")
 VIEWS = Path("examples/calibration/views.json")
@@ -181,6 +183,8 @@ class Proof:
         self.binaries = {name: sha(self.bin / name) for name in ["rendercheck", "wind_editor", "worldctl"]}
 
     def invoke(self, tool, *args, expected=0, code="OK", timeout=15, env=None, label=None):
+        if tool == "wind_editor":
+            require_nested(env or self.env)
         command = [self.bin / tool, *args]
         # A contended lock means no device was opened. Keep every rejection
         # in the log. Never repeat a started render, slow sample or OOM.
@@ -291,7 +295,7 @@ class Proof:
         check(revisions[0] == revisions[2] != revisions[1], "CLI redo lost the stop command")
         command = [self.bin / "wind_editor", source, "--validate", "--frames", "600"]
         start = time.perf_counter_ns()
-        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        with subprocess.Popen(command, env=require_nested(self.env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True) as editor:
             window = Window(editor)
             try:
@@ -354,7 +358,7 @@ class Proof:
         command = [self.bin / "wind_editor", source, "--tick", "0", "--watch", "--validate",
                    "--out", folder]
         editor_start = time.perf_counter_ns()
-        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        with subprocess.Popen(command, env=require_nested(self.env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True) as editor:
             window = Window(editor)
             try:
@@ -512,6 +516,7 @@ def main():
     parser.add_argument("--clip", action="store_true")
     args = parser.parse_args()
     os.chdir(ROOT)
+    isolate_window_tests(args.out)
     proof = Proof(args.bin, args.out)
     proof.run(args.clip)
     print("Verified", proof.out)

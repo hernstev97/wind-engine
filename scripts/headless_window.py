@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Run a swapchain test in private gamescope Xwayland, or audit a display-free command."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import struct
+import subprocess as sp
+import sys
+import tempfile
+
+GAMESCOPE = Path("/usr/bin/gamescope")
+LAVAPIPE = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
+
+
+def without_display(source):
+    env = source.copy()
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "XDG_SESSION_TYPE",
+                "SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER", "DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY",
+                "WIND_NESTED_X11", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
+        env.pop(key, None)
+    return env
+
+
+def require_nested(env):
+    """Check the actual X listener before spawning any window, even for imported helpers."""
+    name = env.get("DISPLAY", "")
+    if not re.fullmatch(r":[0-9]+", name) or env.get("WAYLAND_DISPLAY") or env.get("WAYLAND_SOCKET"):
+        raise RuntimeError("Need a private gamescope X11 display")
+    with socket.socket(socket.AF_UNIX) as peer:
+        peer.settimeout(2)
+        peer.connect("/tmp/.X11-unix/X" + name[1:])
+        pid = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+    process = Path("/proc") / str(pid)
+    args = (process / "cmdline").read_bytes().split(b"\0")
+    if (not (process / "exe").samefile(GAMESCOPE) or args[1:3] != [b"--backend", b"headless"]
+            or env.get("SDL_VIDEO_DRIVER") != "x11"):
+        raise RuntimeError("Refusing to start a window outside gamescope --backend headless")
+    return env
+
+
+class Desktop:
+    """Observe the host only. Keep other applications' IDs and captions out of the report."""
+
+    def __init__(self):
+        self.x = self.model = None
+        self.sources = []
+        self.nonempty = set()
+        if os.environ.get("DISPLAY"):
+            from Xlib import X, display
+            self.x = display.Display()
+            self.root = self.x.screen().root
+            self.clients = self.x.intern_atom("_NET_CLIENT_LIST")
+            self.root.change_attributes(event_mask=X.SubstructureNotifyMask)
+            self.sources.append("X11")
+        if os.environ.get("WAYLAND_DISPLAY"):
+            if "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", ""):
+                raise RuntimeError("No Wayland window-list observer for this desktop")
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QGuiApplication
+            from PySide6.QtQml import QQmlComponent, QQmlEngine
+            # A model only, no QWindow, visible surface, KWin script or keyboard grab.
+            self.app = QGuiApplication.instance() or QGuiApplication(["audit", "-platform", "wayland"])
+            self.engine = QQmlEngine()
+            self.component = QQmlComponent(self.engine)
+            self.component.setData(b"import org.kde.taskmanager as Tasks\n"
+                                   b"Tasks.TasksModel {groupMode: Tasks.TasksModel.GroupDisabled}", QUrl())
+            self.model = self.component.create()
+            if self.model is None:
+                raise RuntimeError(self.component.errorString())
+            self.pid = next(k for k, v in self.model.roleNames().items() if v.data() == b"AppPid")
+            self.sources.append("KWin/Wayland")
+            self.app.sync()
+        self.before = self.windows()
+        self.seen = set()
+        self.samples = 0
+        self.peak = {source: 0 for source in self.sources}
+        if self.model is not None:
+            # Also observe clients created and removed between two periodic samples.
+            self.model.rowsInserted.connect(self.inserted)
+            self.model.dataChanged.connect(self.updated)
+
+    def wayland_clients(self, start, stop):
+        found = set()
+        if stop > start:
+            self.nonempty.add("KWin/Wayland")
+        for row in range(start, stop):
+            index = self.model.index(row, 0)
+            if str(index.data()).startswith("Wind Engine"):
+                found.add(("KWin/Wayland", index.data(self.pid)))
+        return found
+
+    def inserted(self, parent, first, last):
+        self.seen.update(self.wayland_clients(first, last+1) - self.before)
+
+    def updated(self, first, last, roles):
+        self.seen.update(self.wayland_clients(first.row(), last.row()+1) - self.before)
+
+    def windows(self):
+        found = set()
+        if self.x:
+            from Xlib import X, error
+            names = self.root.get_full_property(self.clients, X.AnyPropertyType)
+            clients = set(map(int, names.value)) if names else {w.id for w in self.root.query_tree().children}
+            if clients:
+                self.nonempty.add("X11")
+            while self.x.pending_events():
+                event = self.x.next_event()
+                if event.type == X.MapNotify:
+                    clients.add(event.window.id)
+            for xid in clients:
+                try:
+                    win = self.x.create_resource_object("window", xid)
+                    if (win.get_wm_name() or "").startswith("Wind Engine"):
+                        found.add(("X11", xid))
+                except error.BadWindow:
+                    continue
+        if self.model is not None:
+            self.app.processEvents()
+            found.update(self.wayland_clients(0, self.model.rowCount()))
+        return found
+
+    def sample(self):
+        current = self.windows()
+        self.seen.update(current - self.before)
+        for source in self.sources:
+            self.peak[source] = max(self.peak[source], sum(s == source for s, _ in current))
+        self.samples += 1
+        return current
+
+    def finish(self):
+        if self.model is not None:
+            self.app.sync()
+        during = self.samples
+        after = self.windows()
+        self.seen.update(after - self.before)
+        if self.model is not None:
+            self.model.rowsInserted.disconnect(self.inserted)
+            self.model.dataChanged.disconnect(self.updated)
+        if self.x:
+            self.x.close()
+        counts = {name: {"before": sum(s == name for s, _ in self.before),
+                         "during_max": self.peak[name], "after": sum(s == name for s, _ in after)}
+                  for name in self.sources}
+        return {"sources": self.sources, "during_samples": during, "wind_engine_windows": counts,
+                "nonempty_client_lists": sorted(self.nonempty),
+                "before": len(self.before), "after": len(after), "new_wind_windows": len(self.seen)}
+
+
+def child(command):
+    """gamescope does not propagate its primary child's exit code."""
+    env = dict(os.environ, SDL_VIDEO_DRIVER="x11", DISABLE_GAMESCOPE_WSI="1")
+    env.pop("VK_DRIVER_FILES", None)
+    if original := env.pop("WIND_VK_DRIVER_FILES", None):
+        env["VK_DRIVER_FILES"] = original
+    env.pop("WAYLAND_DISPLAY", None)
+    env.pop("WAYLAND_SOCKET", None)
+    env["WIND_NESTED_X11"] = env["DISPLAY"]
+    result = sp.run(command, env=require_nested(env))
+    (Path(env["XDG_RUNTIME_DIR"]) / "child.json").write_text(json.dumps({
+        "display": env["DISPLAY"], "exit": result.returncode, "verified_listener": True}))
+
+
+def run(command, report, *, native=False):
+    if not command:
+        raise ValueError("Missing test command after --")
+    if report and report.exists():
+        raise ValueError("Use a fresh audit path")
+    desktop = Desktop()
+    data = {"schema": 1, "backend": "native" if native else "gamescope --backend headless"}
+    with tempfile.TemporaryDirectory(prefix="wind-display-") as directory:
+        env = dict(without_display(os.environ), XDG_RUNTIME_DIR=directory, SDL_VIDEO_DRIVER="dummy")
+        if not native:
+            # Keep the compositor off the device under test. Restore the original
+            # Vulkan driver selection for SDL and rendercheck in child().
+            env["WIND_VK_DRIVER_FILES"] = env.get("VK_DRIVER_FILES", "")
+            if LAVAPIPE.is_file():
+                env["VK_DRIVER_FILES"] = str(LAVAPIPE)
+            env.pop("SDL_VIDEO_DRIVER")
+            command = [GAMESCOPE, "--backend", "headless", "-w", "1280", "-h", "720",
+                       "-W", "1280", "-H", "720", "--", sys.executable, "-B", Path(__file__).resolve(),
+                       "--child", *command]
+        process = sp.Popen(command, env=env, start_new_session=True)
+        try:
+            while True:
+                desktop.sample()
+                if desktop.seen:
+                    raise RuntimeError("A Wind Engine window appeared on the host")
+                try:
+                    code = process.wait(timeout=.025)
+                    break
+                except sp.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=4)
+                except sp.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+            data.update(desktop.finish(), launcher_exit=process.returncode)
+            receipt = Path(directory) / "child.json"
+            if not native and receipt.exists():
+                data["child"] = json.loads(receipt.read_text())
+            if report:
+                report.parent.mkdir(parents=True, exist_ok=True)
+                report.write_text(json.dumps(data, indent=2) + "\n")
+            print(json.dumps(data), file=sys.stderr)
+        if desktop.seen:
+            raise RuntimeError("Host window audit failed")
+        if not native:
+            if code or "child" not in data:
+                raise RuntimeError(f"gamescope failed (exit {code}) or missing child receipt")
+            code = data["child"]["exit"]
+        return code if code >= 0 else 128-code
+
+
+def isolate_window_tests(output):
+    """Re-enter legacy command-line tests once, preserving all arguments."""
+    if "WIND_NESTED_X11" in os.environ:
+        require_nested(os.environ)
+    else:
+        command = [sys.executable, "-B", *sys.argv]
+        if not any(arg == "--out" or arg.startswith("--out=") for arg in sys.argv):
+            command.extend(["--out", output])
+        raise SystemExit(run(command, output / "desktop.json"))
+
+
+def audit_native_tests(output):
+    """Only the observer keeps the host environment. The test inherits no display."""
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or os.environ.get("WAYLAND_SOCKET"):
+        raise SystemExit(run([sys.executable, "-B", *sys.argv], output / "desktop.json", native=True))
+
+
+def main():
+    if sys.argv[1:2] == ["--child"]:
+        child(sys.argv[2:])
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--native", action="store_true", help="remove all display connections, no gamescope")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    return run(args.command[1:] if args.command[:1] == ["--"] else args.command,
+               args.report, native=args.native)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(5)

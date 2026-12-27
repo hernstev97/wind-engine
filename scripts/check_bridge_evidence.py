@@ -14,6 +14,7 @@ from bench_editor import motion
 from bridge_bench import AREA, gameplay_result
 from bridge_pixels import VIEW, geometry
 from bridge_window import EXAMPLE, decode_clip
+from editor_layout import verify_traces
 from editor_window import changed, check, decoded, revision, safe_gpu, sha
 
 
@@ -111,6 +112,7 @@ def verify(root, binaries):
     check(set(tools) == {"wind_editor", "rendercheck", "worldctl", "ball_tests"} and
           all(sha(binaries/tool) == digest for tool, digest in tools.items()), "Different build")
     check("clip" in info and "gameplay" in info, "Full verification requires --clip --bench")
+    verify_traces(root, commands["commands"])
     verify_edits(root, info)
     verify_clip(root, info["clip"])
     rows = []

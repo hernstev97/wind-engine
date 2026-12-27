@@ -22,7 +22,7 @@ std::uint32_t mix(std::uint32_t below, std::uint32_t above, unsigned alpha) {
   return result;
 }
 
-void triangle(SDL_Surface& surface, std::span<std::uint32_t> pixels, const ImDrawCmd& cmd,
+void triangle(int width, int height, std::span<std::uint32_t> pixels, const ImDrawCmd& cmd,
               const ImDrawVert& a, const ImDrawVert& b, const ImDrawVert& c) {
   const auto* tex = cmd.TexRef._TexData;
   const auto area = edge(a.pos, b.pos, c.pos);
@@ -35,11 +35,9 @@ void triangle(SDL_Surface& surface, std::span<std::uint32_t> pixels, const ImDra
   const int top =
       std::max(0, static_cast<int>(std::max(clip.y, std::min({a.pos.y, b.pos.y, c.pos.y}))));
   const int right = std::min(
-      surface.w,
-      static_cast<int>(std::ceil(std::min(clip.z, std::max({a.pos.x, b.pos.x, c.pos.x})))));
+      width, static_cast<int>(std::ceil(std::min(clip.z, std::max({a.pos.x, b.pos.x, c.pos.x})))));
   const int bottom = std::min(
-      surface.h,
-      static_cast<int>(std::ceil(std::min(clip.w, std::max({a.pos.y, b.pos.y, c.pos.y})))));
+      height, static_cast<int>(std::ceil(std::min(clip.w, std::max({a.pos.y, b.pos.y, c.pos.y})))));
   const auto opacity = [](ImU32 col) { return static_cast<float>(col >> 24U); };
   for (int y = top; y < bottom; ++y) {
     for (int x = left; x < right; ++x) {
@@ -60,7 +58,7 @@ void triangle(SDL_Surface& surface, std::span<std::uint32_t> pixels, const ImDra
       const auto alpha =
           std::min(255U, static_cast<unsigned>(i * opacity(a.col) + j * opacity(b.col) +
                                                k * opacity(c.col)));
-      auto& pixel = pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(surface.w) +
+      auto& pixel = pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
                            static_cast<std::size_t>(x)];
       pixel = mix(pixel, a.col, alpha * coverage / 255);
     }
@@ -68,22 +66,43 @@ void triangle(SDL_Surface& surface, std::span<std::uint32_t> pixels, const ImDra
 }
 } // namespace
 
-world::Status software_frame(SDL_Window* window, std::span<const std::uint32_t> frozen) {
-  auto* surface = SDL_GetWindowSurface(window);
-  if (!surface || frozen.size() !=
-                      static_cast<std::size_t>(surface->w) * static_cast<std::size_t>(surface->h)) {
-    return {5, "PAUSE_SURFACE", SDL_GetError(), {}, {}};
+world::Status software_frame(SDL_Window* window, std::uint32_t rows,
+                             std::span<const std::uint32_t> frozen,
+                             std::vector<std::uint32_t>& pixels) {
+  auto* surface = window ? SDL_GetWindowSurface(window) : nullptr;
+  const auto stride = rows * 16 / 9;
+  const int width = surface ? surface->w : static_cast<int>(stride);
+  const int height = surface ? surface->h : static_cast<int>(rows);
+  if ((window && !surface) || width <= 0 || height <= 0 ||
+      frozen.size() != static_cast<std::size_t>(stride) * rows) {
+    return {5, "PAUSE_SURFACE", "Invalid frozen image or client dimensions", {}, {}};
   }
-  std::vector<std::uint32_t> pixels(frozen.begin(), frozen.end());
+  if (static_cast<unsigned>(width) == stride && static_cast<unsigned>(height) == rows) {
+    pixels.assign(frozen.begin(), frozen.end());
+  } else {
+    // Match the presenter's nearest-neighbour blit after a window resize.
+    const auto w = static_cast<std::size_t>(width);
+    const auto h = static_cast<std::size_t>(height);
+    pixels.resize(w * h);
+    for (std::size_t y = 0; y < h; ++y) {
+      const auto line = ((2 * y + 1) * rows / (2 * h)) * stride;
+      for (std::size_t x = 0; x < w; ++x) {
+        pixels[y * w + x] = frozen[line + (2 * x + 1) * stride / (2 * w)];
+      }
+    }
+  }
   for (const auto* list : ImGui::GetDrawData()->CmdLists) {
     for (const auto& cmd : list->CmdBuffer) {
       const auto* indices = list->IdxBuffer.Data + cmd.IdxOffset;
       const auto* vertices = list->VtxBuffer.Data + cmd.VtxOffset;
       for (unsigned i = 0; i + 2 < cmd.ElemCount; i += 3) {
-        triangle(*surface, pixels, cmd, vertices[indices[i]], vertices[indices[i + 1]],
+        triangle(width, height, pixels, cmd, vertices[indices[i]], vertices[indices[i + 1]],
                  vertices[indices[i + 2]]);
       }
     }
+  }
+  if (!surface) {
+    return {};
   }
   if (!SDL_ConvertPixels(surface->w, surface->h, SDL_PIXELFORMAT_RGBA32, pixels.data(),
                          4 * surface->w, surface->format, surface->pixels, surface->pitch) ||

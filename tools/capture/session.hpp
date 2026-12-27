@@ -32,13 +32,13 @@ inline constexpr std::uint32_t scene_changed = 1U;
 struct Arguments {
   fs::path scene{"examples/calibration/scene.json"};
   fs::path views, ipc, presets, asset;
-  fs::path output, inputs, shader;
+  fs::path output, inputs, shader, script, video;
   render::Options gpu;
   render::Effects effects;
   render::TerrainEffects terrain;
   std::optional<std::uint64_t> tick;
   std::uint64_t frames{};
-  bool bench{}, watch{}, verify_motion{}, freeze{}, shadows{true};
+  bool headless{}, bench{}, watch{}, verify_motion{}, freeze{}, shadows{true};
 };
 
 inline void require(Status status) {
@@ -48,6 +48,8 @@ inline void require(Status status) {
 }
 
 enum class Issue : std::uint8_t { input, scene, shader, scan, asset, count };
+
+class Script;
 
 struct Session {
   explicit Session(Editor* ui) : editor(ui) {}
@@ -79,7 +81,7 @@ struct Session {
   [[nodiscard]] Status apply(std::string_view command, bool temporary = false);
   [[nodiscard]] Status input(const Input& event);
   [[nodiscard]] Status request(std::string_view packet);
-  void poll_channel();
+  void poll_channel(Script* script);
   void feedback(const Status& status, Issue issue = Issue::input);
   void reserve_id();
   void sync_ui();
@@ -101,7 +103,8 @@ struct Session {
   [[nodiscard]] Json report(const Status& status) const;
   [[nodiscard]] Json execute(std::span<char*> args);
   void capture(render::Renderer& renderer, std::size_t view, bool save);
-  void window_loop(render::Renderer& renderer, std::optional<platform::GpuLock>& lock);
+  void window_loop(render::Renderer& renderer, std::optional<platform::GpuLock>& lock,
+                   Script* script);
   void offscreen(render::Renderer& renderer);
 };
 

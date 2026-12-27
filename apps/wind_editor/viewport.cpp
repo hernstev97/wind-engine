@@ -125,6 +125,7 @@ void Controls::viewport() {
   const bool right = dragging(ImGuiMouseButton_Right);
   const bool middle = dragging(ImGuiMouseButton_Middle);
   if (!base_ && io.MouseWheel != 0 && (io.KeyCtrl || io.KeyShift) && panel_ == Panel::brush) {
+    layout_.gesture = "brush_wheel";
     const auto steps = static_cast<int>(std::lround(io.MouseWheel * 100));
     if (io.KeyCtrl) {
       radius_ = std::clamp(radius_ + steps * 2, 1000, 12000);

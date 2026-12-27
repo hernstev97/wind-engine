@@ -236,8 +236,9 @@ else:
 
 
 if __name__ == "__main__":
-    # CTest invokes this file directly. Discovery already finds both modules.
+    # CTest invokes this file directly. Discovery already finds these modules.
     from test_offline_acceptance import OfflineAcceptance
     from test_offline_visual import OfflineVisual
+    from test_headless import Headless
 
     unittest.main()

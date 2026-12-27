@@ -2,6 +2,7 @@
 
 #include "failure.hpp"
 #include "fingerprint.hpp"
+#include "staging.hpp"
 
 #include <algorithm>
 #include <array>
@@ -34,45 +35,6 @@ static_assert(sizeof(float) == 4 && std::endian::native == std::endian::little);
 [[noreturn]] void reject(int exit_code, std::string code, std::string context) {
   throw Failure{{exit_code, std::move(code), std::move(context), {}, {}}};
 }
-
-class PendingDirectory {
-public:
-  explicit PendingDirectory(const fs::path& output) {
-    if (output.empty() || output.filename().empty() || fs::exists(output)) {
-      reject(2, "OUTPUT_EXISTS", "Use a fresh capture directory");
-    }
-    const auto parent = output.parent_path();
-    if (!parent.empty()) {
-      fs::create_directories(parent);
-    }
-    auto name = (parent / ".wind-frame-XXXXXX").string();
-    if (!mkdtemp(name.data())) {
-      reject(5, "WRITE_FAILED", "Could not create capture staging directory");
-    }
-    path_ = name;
-  }
-  ~PendingDirectory() {
-    if (!path_.empty()) {
-      std::error_code ignored;
-      fs::remove_all(path_, ignored);
-    }
-  }
-  PendingDirectory(const PendingDirectory&) = delete;
-  PendingDirectory& operator=(const PendingDirectory&) = delete;
-  PendingDirectory(PendingDirectory&&) = delete;
-  PendingDirectory& operator=(PendingDirectory&&) = delete;
-  [[nodiscard]] const fs::path& path() const {
-    return path_;
-  }
-
-  void publish(const fs::path& output) {
-    fs::rename(path_, output);
-    path_.clear();
-  }
-
-private:
-  fs::path path_;
-};
 
 RGB rgb(std::uint32_t value) {
   return {static_cast<unsigned char>(value), static_cast<unsigned char>(value >> 8U),
@@ -134,9 +96,12 @@ std::string write_bytes(const fs::path& path, std::span<const std::byte> bytes) 
   return hash.result();
 }
 
-template <class Sample> std::string write_png(const fs::path& path, Sample sample) {
-  Bytes input(pixels * 3);
-  for (std::size_t i = 0; i < pixels; ++i) {
+template <class Sample>
+std::string write_png(const fs::path& path, Sample sample, unsigned cols = width,
+                      unsigned rows = height) {
+  const auto count = static_cast<std::size_t>(cols) * rows;
+  Bytes input(count * 3);
+  for (std::size_t i = 0; i < count; ++i) {
     const auto color = sample(i);
     std::copy(color.begin(), color.end(), input.data() + 3 * i);
   }
@@ -156,7 +121,7 @@ template <class Sample> std::string write_png(const fs::path& path, Sample sampl
     compression.lazymatching = 0;
   }
   Bytes encoded;
-  if (const auto error = lodepng::encode(encoded, input, width, height, state)) {
+  if (const auto error = lodepng::encode(encoded, input, cols, rows, state)) {
     reject(3, "PNG_ENCODE", lodepng_error_text(error));
   }
   auto hash = write_bytes(path, std::as_bytes(std::span(encoded)));
@@ -166,7 +131,7 @@ template <class Sample> std::string write_png(const fs::path& path, Sample sampl
   if (const auto error = lodepng::decode(decoded, w, h, path.string(), LCT_RGB, 8)) {
     reject(3, "PNG_DECODE", lodepng_error_text(error));
   }
-  if (w != width || h != height || decoded != input) {
+  if (w != cols || h != rows || decoded != input) {
     reject(3, "PNG_MISMATCH", path.filename().string());
   }
   return hash;
@@ -307,6 +272,24 @@ Json write_view(const fs::path& folder, const Shot& shot) {
           {"hashes", hashes}};
 }
 } // namespace
+
+Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
+                        std::span<const std::uint32_t> rgba, const render::Readback* scene) {
+  const auto cols = rows * 16 / 9;
+  if (rgba.size() != static_cast<std::size_t>(cols) * rows ||
+      (scene && (scene->ids.size() != rgba.size() || scene->depth_m.size() != rgba.size()))) {
+    reject(3, "OFFSCREEN_SIZE", "Mismatched editor attachments");
+  }
+  Json hashes;
+  hashes["rgb.png"] =
+      write_png(folder / "rgb.png", [&](std::size_t i) { return rgb(rgba[i]); }, cols, rows);
+  if (scene) {
+    hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(scene->ids)));
+    hashes["depth.f32.bin"] =
+        write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(scene->depth_m)));
+  }
+  return hashes;
+}
 
 std::string binary_hash() {
   std::ifstream input("/proc/self/exe", std::ios::binary);
