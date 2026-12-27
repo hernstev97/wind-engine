@@ -327,7 +327,19 @@ void stacked_surfaces() {
           "missed upper mesh");
   require(std::abs(checked(simulation->sample(lower)).position.z + 0.5F) < 0.003F,
           "missed lower mesh at identical XY");
+  require(!checked(simulation->sample(upper)).active && !checked(simulation->sample(lower)).active,
+          "support removal requires sleeping neighbors");
+#if __has_feature(address_sanitizer)
+  const auto before_remove = heap_allocations;
+#endif
   checked(simulation->remove(surface));
+#if __has_feature(address_sanitizer)
+  const auto allocations = heap_allocations - before_remove;
+  std::cout << "Heap allocations removing support with two sleepers: " << allocations << '\n';
+  require(allocations == 0, "heap allocation waking sleeping neighbors");
+#endif
+  require(checked(simulation->sample(upper)).active && checked(simulation->sample(lower)).active,
+          "did not wake all supported bodies");
   for (int i = 0; i < 10; ++i) {
     checked(simulation->step());
   }

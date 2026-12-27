@@ -376,6 +376,20 @@ void terrain_profiles() {
 }
 
 void volumetric_queries() {
+  // The unnormalized ray lands exactly on the common edge at t = 1.
+  // Independently rounded barycentric tests used to miss both outer samples.
+  TerrainChunkMesh quad;
+  quad.positions = {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}};
+  quad.triangles = {{{0, 1, 2}, 1}, {{0, 2, 3}, 2}};
+  for (const float delta : {-0.125F, 0.0F, 0.125F}) {
+    const auto hit = quad.raycast({5 + delta, 2 + delta, 5}, {-5, -2, -5}, 8);
+    expect(hit && std::abs(hit->distance - std::sqrt(54.0F)) < 1e-6F &&
+               std::abs(hit->position.x - delta) < 1e-6F &&
+               std::abs(hit->position.y - delta) < 1e-6F && hit->position.z == 0,
+           "missing shared diagonal");
+  }
+  expect(!quad.raycast({1.00001F, 1, 2}, {0, 0, -1}, 4), "edge tolerance enlarged quad");
+
   TerrainChunkMesh slope;
   slope.positions = {{-17, -17, 1.402F}, {-16, -17, 1.854F}, {-16, -16, 2}};
   slope.triangles = {{{0, 1, 2}, 1}};

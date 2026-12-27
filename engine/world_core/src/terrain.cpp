@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -169,24 +170,37 @@ std::optional<Hit> TerrainChunkMesh::raycast(Vec3 origin, Vec3 direction,
     if (std::max({i, j, k}) >= positions.size()) {
       continue;
     }
-    const auto a = widen(positions[i]);
-    const auto ab = difference(widen(positions[j]), a);
-    const auto ac = difference(widen(positions[k]), a);
-    const auto p = cross(ray, ac);
-    const double det = dot(ab, p);
-    if (std::abs(det) < 1e-12) {
+    // Signed edge functions in ray space. Reversing a common edge negates the
+    // exact same products, unlike independently rounded u + v <= 1 tests.
+    const auto a = difference(widen(positions[i]), widen(origin));
+    const auto b = difference(widen(positions[j]), widen(origin));
+    const auto c = difference(widen(positions[k]), widen(origin));
+    const double wa = dot(cross(b, c), ray);
+    const double wb = dot(cross(c, a), ray);
+    const double wc = dot(cross(a, b), ray);
+    const double det = wa + wb + wc;
+    constexpr double roundoff = 16.0 * std::numeric_limits<double>::epsilon();
+    const double tolerance = roundoff * std::abs(det);
+    if ((std::min({wa, wb, wc}) < -tolerance && std::max({wa, wb, wc}) > tolerance) ||
+        std::abs(det) < 1e-12) {
       continue;
     }
-    const auto offset = difference(widen(origin), a);
-    const auto q = cross(offset, ab);
-    const double u = dot(offset, p) / det;
-    const double v = dot(ray, q) / det;
-    const double distance = dot(ac, q) / det;
-    if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && distance >= 0.0 && distance <= closest) {
+    const auto ab = difference(b, a);
+    const auto ac = difference(c, a);
+    const auto normal = cross(ab, ac);
+    const double divisor = dot(normal, ray);
+    if (std::abs(divisor) < 1e-12) {
+      continue;
+    }
+    const double distance = dot(normal, a) / divisor;
+    if (distance >= 0.0 && distance <= closest) {
       closest = distance;
-      const auto position =
-          narrow({a.x + u * ab.x + v * ac.x, a.y + u * ab.y + v * ac.y, a.z + u * ab.z + v * ac.z});
-      hit = Hit{position, narrow(normalized(cross(ab, ac))), static_cast<float>(distance), id,
+      const auto base = widen(positions[i]);
+      const double u = wb / det;
+      const double v = wc / det;
+      const auto position = narrow({base.x + u * ab.x + v * ac.x, base.y + u * ab.y + v * ac.y,
+                                    base.z + u * ab.z + v * ac.z});
+      hit = Hit{position, narrow(normalized(normal)), static_cast<float>(distance), id,
                 face.material_id};
     }
   }

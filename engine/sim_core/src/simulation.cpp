@@ -9,6 +9,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -223,7 +224,20 @@ struct Simulation::Impl final : Simulation {
     auto bounds = api.GetTransformedShape(id).GetWorldSpaceBounds();
     bounds.ExpandBy(
         JPH::Vec3::sReplicate(physics.GetPhysicsSettings().mSpeculativeContactDistance));
-    api.ActivateBodiesInAABox(bounds, {}, JPH::SpecifiedObjectLayerFilter{moving});
+    // Query first, then acquire body write locks. The broad phase visits each
+    // body at most once and cannot contain more than the configured capacity.
+    struct Neighbors final : JPH::CollideShapeBodyCollector {
+      std::array<JPH::BodyID, body_capacity> ids;
+      std::size_t count{};
+      void AddHit(const JPH::BodyID& hit) override {
+        ids.at(count++) = hit;
+      }
+    } neighbors;
+    physics.GetBroadPhaseQuery().CollideAABox(bounds, neighbors, {},
+                                              JPH::SpecifiedObjectLayerFilter{moving});
+    if (neighbors.count != 0) {
+      api.ActivateBodies(neighbors.ids.data(), static_cast<int>(neighbors.count));
+    }
   }
 
   [[nodiscard]] Result<BodyHandle> install_terrain(const world::TerrainChunkMesh& mesh,
