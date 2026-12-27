@@ -33,7 +33,7 @@ constexpr std::uint32_t shader_changed = 2U, scan_changed = 4U, model_changed = 
 ShaderResult compile(const fs::path& source) {
   // A private anonymous file transports the complete validated module together
   // with the reflected interface signature. Never form a shell command from a path.
-  const ShaderResult failure{{2, "SHADER_COMPILE", "No validated Slang generation", {}, {}}, {}};
+  ShaderResult failure{{2, "SHADER_COMPILE", "No validated Slang generation", {}, {}}, {}};
   const ResultFile output{open("/tmp", O_TMPFILE | O_RDWR | O_CLOEXEC, 0600)};
   if (output.descriptor < 0) {
     return failure;
@@ -64,7 +64,7 @@ ShaderResult compile(const fs::path& source) {
     return failure;
   }
   const auto size = lseek(output.descriptor, 0, SEEK_END);
-  if (size <= 0 || size > 16 * 1024 * 1024 || size % 4 != 0) {
+  if (size <= 0 || size > off_t{16} * 1024 * 1024 || size % 4 != 0) {
     return failure;
   }
   struct Header {

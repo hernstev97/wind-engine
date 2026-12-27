@@ -90,7 +90,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
         if (visible != snapshot) {
           throw Failure{{3, "STALE_VIEW", "Resume before capturing a changed draft", {}, {}}};
         }
-        shots.push_back(std::move(frozen));
+        shots.push_back(std::exchange(frozen, {}));
       }
       std::this_thread::sleep_until(now + std::chrono::milliseconds(25));
     } else {

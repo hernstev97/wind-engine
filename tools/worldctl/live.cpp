@@ -112,7 +112,7 @@ world::Status live(std::string_view endpoint, std::span<const std::string_view> 
         return result;
       }
     } catch (const Json::exception&) {
-      // Invalid responses cannot be mistaken for an accepted transaction.
+      return {5, "IPC_PROTOCOL", "Malformed editor acknowledgement", {}, {}};
     }
   }
   return {5, "IPC_PROTOCOL", "No valid editor acknowledgement", {}, {}};

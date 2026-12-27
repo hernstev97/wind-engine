@@ -185,7 +185,7 @@ void texture(const std::string& png, render::LiveAsset& model) {
               h <= 4096,
           "Expected PNG within 4096 x 4096", "INVALID_TEXTURE");
   state.decoder.read_text_chunks = 0;
-  state.decoder.zlibsettings.max_output_size = std::size_t{144} << 20;
+  state.decoder.zlibsettings.max_output_size = std::size_t{144} << 20U;
   require(!lodepng::decode(model.rgba, w, h, state, data, png.size()) &&
               model.rgba.size() == std::size_t{4} * w * h,
           "Could not decode PNG", "INVALID_TEXTURE");
@@ -208,9 +208,9 @@ ModelResult load_asset(const fs::path& directory) noexcept try {
     require(files.value(name, "") == assets::digest(bytes), name, "ASSET_HASH");
     return bytes;
   };
-  const auto gltf = verified("model.gltf", 1U << 20);
-  const auto raw = verified("model.bin", 16U << 20);
-  const auto png = verified("color.png", 64U << 20);
+  const auto gltf = verified("model.gltf", 1U << 20U);
+  const auto raw = verified("model.bin", 16U << 20U);
+  const auto png = verified("color.png", 64U << 20U);
   auto model = std::make_shared<render::LiveAsset>();
   decode(gltf, raw, *model);
   texture(png, *model);

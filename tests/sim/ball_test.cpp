@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -29,75 +31,8 @@ void check(bool valid, std::string_view reason) {
 Vec3 sub(Vec3 a, Vec3 b) {
   return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
-Vec3 cross(Vec3 a, Vec3 b) {
-  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-float dot(Vec3 a, Vec3 b) {
-  return a.x * b.x + a.y * b.y + a.z * b.z;
-}
 float length(Vec3 p) {
-  return std::sqrt(dot(p, p));
-}
-
-// Independent distance oracle. Unlike a vertical ray this handles the actual
-// closest point on an edge, at a vertex or on the neighbouring inclined face.
-float distance(Vec3 p, const std::array<Vec3, 3>& triangle) {
-  const auto normal = cross(sub(triangle[1], triangle[0]), sub(triangle[2], triangle[0]));
-  float best = std::numeric_limits<float>::max();
-  bool inside = true;
-  for (std::size_t edge = 0; edge < 3; ++edge) {
-    const auto offset = sub(p, triangle[edge]);
-    const auto axis = sub(triangle[(edge + 1) % 3], triangle[edge]);
-    inside &= dot(cross(axis, offset), normal) >= 0;
-    const auto t = std::clamp(dot(axis, offset) / dot(axis, axis), 0.0F, 1.0F);
-    best = std::min(best, length(sub(offset, {axis.x * t, axis.y * t, axis.z * t})));
-  }
-  return inside ? std::abs(dot(normal, sub(p, triangle.front()))) / length(normal) : best;
-}
-
-struct Group {
-  Vec3 low, high;
-  std::vector<std::array<Vec3, 3>> faces;
-};
-
-// Coarse 3D bounding boxes keep the exhaustive oracle inexpensive under ASan.
-std::vector<Group> group(const Snapshot& snapshot) {
-  std::vector<Group> groups;
-  for (const auto& mesh : snapshot.chunks) {
-    for (const auto& face : mesh->triangles) {
-      const auto [i, j, k] = face.indices;
-      const std::array vertices{mesh->positions.at(i), mesh->positions.at(j),
-                                mesh->positions.at(k)};
-      if (groups.empty() || groups.back().faces.size() == 32) {
-        groups.push_back({vertices[0], vertices[0], {}});
-      }
-      auto& batch = groups.back();
-      for (const auto& point : vertices) {
-        auto& a = batch.low;
-        auto& b = batch.high;
-        a = {std::min(a.x, point.x), std::min(a.y, point.y), std::min(a.z, point.z)};
-        b = {std::max(b.x, point.x), std::max(b.y, point.y), std::max(b.z, point.z)};
-      }
-      batch.faces.push_back(vertices);
-    }
-  }
-  return groups;
-}
-
-float contact_error(std::span<const Group> groups, Vec3 p) {
-  float nearest = 1.0F;
-  for (const auto& batch : groups) {
-    const auto a = batch.low;
-    const auto b = batch.high;
-    if (p.x < a.x - nearest || p.x > b.x + nearest || p.y < a.y - nearest || p.y > b.y + nearest ||
-        p.z < a.z - nearest || p.z > b.z + nearest) {
-      continue;
-    }
-    for (const auto& face : batch.faces) {
-      nearest = std::min(nearest, distance(p, face));
-    }
-  }
-  return 1000.0F * std::abs(nearest - BallRun::radius_m);
+  return std::hypot(p.x, p.y, p.z);
 }
 
 Track roll(const Snapshot& scene, bool offset = false) {
@@ -128,15 +63,10 @@ Track roll(const Snapshot& scene, bool offset = false) {
 }
 
 bool measure(const Snapshot& scene, const Track& poses, unsigned minimum) {
-  const auto faces = group(scene);
-  float peak = 0;
-  unsigned contacts = 0;
-  for (const auto& pose : poses) {
-    if (pose.contact) {
-      peak = std::max(peak, contact_error(faces, pose.body.position));
-      ++contacts;
-    }
-  }
+  const auto report = wind::sim::diagnose_contacts(scene, poses);
+  check(static_cast<bool>(report), "Cannot inspect contact points");
+  const auto peak = report.value.peak_mm;
+  const auto contacts = report.value.count;
   const auto& end = poses.back().body;
   std::cout << "tick=" << end.tick << " contacts=" << contacts << " peak_mm=" << peak
             << " end_m=" << end.position.x << ',' << end.position.y << ',' << end.position.z
@@ -147,9 +77,59 @@ bool measure(const Snapshot& scene, const Track& poses, unsigned minimum) {
         "Inactive trajectory");
   return peak <= 5.0F;
 }
+void reproduce(const std::filesystem::path& file) {
+  using Json = nlohmann::json;
+  std::ifstream input(file);
+  const auto data = Json::parse(input);
+  wind::world::World world;
+  check(static_cast<bool>(world.load(data.at("runtime").dump())), "Cannot load reproduction");
+  const auto scene = world.snapshot();
+  check(data.at("world_hash") == scene->world_hash && data.at("cameras").size() == 3,
+        "Wrong world or cameras");
+  const auto focus = data.at("motion_tick").get<std::uint32_t>();
+  check(focus <= 36000, "Tick limit");
+  const auto begin = focus > 30 ? focus - 30 : 0;
+  const auto launch =
+      std::ranges::find(scene->placements, "jolt-ball", &wind::world::Placement::prefab);
+  BallRun run;
+  check(launch != scene->placements.end() && run.start(*scene, launch->position) &&
+            run.advance(begin),
+        "Cannot replay");
+  std::vector<wind::sim::BallPose> track;
+  check(data.at("samples").size() == focus + 31 - begin, "Missing ticks");
+  for (const auto& point : data.at("samples")) {
+    if (!track.empty()) {
+      check(static_cast<bool>(run.advance(1)), "Replay stopped");
+    }
+    const auto result = run.sample();
+    check(static_cast<bool>(result), "Missing pose");
+    const auto& state = result.value;
+    track.push_back(state);
+    const auto p = state.body.position;
+    const auto q = state.rotation;
+    check(point.at("tick") == state.body.tick && point.at("contact") == state.contact &&
+              point.at("position_m") == Json::array({p.x, p.y, p.z}) &&
+              point.at("rotation_xyzw") == Json::array({q.x, q.y, q.z, q.w}),
+          "Pose drift");
+    if (state.body.tick == focus) {
+      check(point == data.at("displayed"), "Replay differs from displayed tick");
+    }
+  }
+  const auto diagnostic = wind::sim::diagnose_contacts(*scene, track);
+  check(diagnostic && data.at("contacts") == diagnostic.value.count &&
+            data.at("peak_mm") == diagnostic.value.peak_mm &&
+            data.at("peak_tick") == diagnostic.value.peak_tick,
+        "Contact drift");
+  std::cout << "tick=" << focus << " exact_poses=" << track.size()
+            << " peak_mm=" << diagnostic.value.peak_mm << '\n';
+}
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
+  if (argc == 3 && std::string_view(argv[1]) == "--repro") {
+    reproduce(argv[2]);
+    return 0;
+  }
   check(argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--offset-50mm"),
         "Expected example directory");
   const std::filesystem::path root(argv[1]);
@@ -176,4 +156,7 @@ int main(int argc, char** argv) {
   check(world.snapshot()->world_hash == first->world_hash && roll(*world.snapshot()) == a,
         "Undo did not reproduce every pose");
   std::cout << "bank_shift_m=" << shift << " lake_shift_m=" << delta << " matching_ticks=300\n";
+} catch (...) {
+  std::cerr << "Invalid or incomplete simulation input\n";
+  return 2;
 }

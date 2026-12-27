@@ -153,8 +153,7 @@ public:
 
   [[nodiscard]] Status paused_frame(std::span<const std::uint32_t> pixels) noexcept override {
     try {
-      ImGui::GetIO().BackendFlags |=
-          ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+      set_software_backend(true);
       frame();
       return wind::editor::software_frame(window_.get(), pixels);
     } catch (const std::bad_alloc&) {
@@ -166,8 +165,7 @@ public:
 
   void resume() noexcept override {
     SDL_DestroyWindowSurface(window_.get());
-    ImGui::GetIO().BackendFlags &=
-        ~(ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset);
+    set_software_backend(false);
   }
 
   [[nodiscard]] Status overlay(VkCommandBuffer cmd) noexcept override {
@@ -202,6 +200,15 @@ public:
   }
 
 private:
+  static void set_software_backend(bool active) {
+    constexpr auto capabilities = static_cast<unsigned>(ImGuiBackendFlags_RendererHasTextures) |
+                                  static_cast<unsigned>(ImGuiBackendFlags_RendererHasVtxOffset);
+    auto& flags = ImGui::GetIO().BackendFlags;
+    const auto current = static_cast<unsigned>(flags);
+    flags =
+        static_cast<ImGuiBackendFlags>(active ? current | capabilities : current & ~capabilities);
+  }
+
   void frame() {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();

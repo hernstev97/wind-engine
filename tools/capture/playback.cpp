@@ -33,6 +33,13 @@ world::Status Playback::advance(std::uint32_t ticks) {
   if (!has_ball()) {
     return {};
   }
+  if (pose.body.tick < 300 && pose.body.tick + ticks > 300) {
+    const auto until = 300U - static_cast<std::uint32_t>(pose.body.tick);
+    if (auto status = advance(until); !status) {
+      return status;
+    }
+    ticks -= until;
+  }
   if (auto result = run_.advance(ticks); !result) {
     return problem(result);
   }
@@ -41,6 +48,9 @@ world::Status Playback::advance(std::uint32_t ticks) {
     return problem(sampled.status);
   }
   pose = sampled.value;
+  if (pose.body.tick == 300) {
+    at_300 = pose;
+  }
   return {};
 }
 

@@ -60,7 +60,8 @@ void triangle(SDL_Surface& surface, std::span<std::uint32_t> pixels, const ImDra
       const auto alpha =
           std::min(255U, static_cast<unsigned>(i * opacity(a.col) + j * opacity(b.col) +
                                                k * opacity(c.col)));
-      auto& pixel = pixels[static_cast<std::size_t>(y * surface.w + x)];
+      auto& pixel = pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(surface.w) +
+                           static_cast<std::size_t>(x)];
       pixel = mix(pixel, a.col, alpha * coverage / 255);
     }
   }
@@ -69,7 +70,8 @@ void triangle(SDL_Surface& surface, std::span<std::uint32_t> pixels, const ImDra
 
 world::Status software_frame(SDL_Window* window, std::span<const std::uint32_t> frozen) {
   auto* surface = SDL_GetWindowSurface(window);
-  if (!surface || frozen.size() != static_cast<std::size_t>(surface->w * surface->h)) {
+  if (!surface || frozen.size() !=
+                      static_cast<std::size_t>(surface->w) * static_cast<std::size_t>(surface->h)) {
     return {5, "PAUSE_SURFACE", SDL_GetError(), {}, {}};
   }
   std::vector<std::uint32_t> pixels(frozen.begin(), frozen.end());

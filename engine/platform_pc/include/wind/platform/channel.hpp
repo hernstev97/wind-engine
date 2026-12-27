@@ -11,7 +11,7 @@
 
 namespace wind::platform {
 
-inline constexpr std::size_t packet_limit = 64 * 1024;
+inline constexpr std::size_t packet_limit = std::size_t{64} * 1024;
 
 // Explicit local endpoint, polled by the owner at frame boundaries. One packet
 // per connection, so a client that sends a partial command cannot block the UI.

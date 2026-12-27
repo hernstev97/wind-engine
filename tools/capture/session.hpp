@@ -65,7 +65,7 @@ struct Session {
   std::size_t draft_view{};
   bool paused{}, dirty{};
   std::string file_state, last_command, diagnostic, notice;
-  std::string next_id;
+  std::string next_id, repro_path;
   std::uint64_t sequence{};
   platform::Channel channel;
   platform::Watcher watcher;
@@ -73,6 +73,7 @@ struct Session {
   std::array<std::string, static_cast<std::size_t>(Issue::count)> errors{};
   [[nodiscard]] std::shared_ptr<const world::Snapshot> design() const;
   [[nodiscard]] Status save();
+  [[nodiscard]] Status repro();
   [[nodiscard]] Status save_view(std::size_t index);
   [[nodiscard]] Status apply(std::string_view command, bool temporary = false);
   [[nodiscard]] Status input(const Input& event);

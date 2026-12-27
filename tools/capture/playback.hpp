@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <wind/render/renderer.hpp>
 #include <wind/sim/ball.hpp>
 
@@ -19,6 +20,7 @@ public:
 
   std::uint32_t id{};
   sim::BallPose pose{};
+  std::optional<sim::BallPose> at_300;
 
 private:
   sim::BallRun run_;

@@ -1,0 +1,87 @@
+#include "session.hpp"
+
+#include <algorithm>
+#include <array>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace wind::capture {
+namespace {
+
+Json sample(const sim::BallPose& pose) {
+  const auto p = pose.body.position;
+  const auto q = pose.rotation;
+  return {{"tick", pose.body.tick},
+          {"position_m", {p.x, p.y, p.z}},
+          {"rotation_xyzw", {q.x, q.y, q.z, q.w}},
+          {"contact", pose.contact}};
+}
+} // namespace
+
+Status Session::repro() {
+  std::string source;
+  if (auto status = world->serialize(source); !status) {
+    return status;
+  }
+  const auto scene = world->snapshot();
+  Json data{{"schema", 1},
+            {"runtime", Json::parse(source)},
+            {"draft_hash", design()->world_hash},
+            {"world_hash", scene->world_hash},
+            {"motion_tick", motion_tick},
+            {"selected", selected},
+            {"cameras", Json::array()},
+            {"samples", Json::array()},
+            {"last_input", last_command},
+            {"diagnostic", diagnostic}};
+  for (const auto& camera : cameras) {
+    data["cameras"].push_back(pose(camera));
+  }
+  if (preview.has_ball()) {
+    if (motion_tick > 36000) {
+      return {4, "SIMULATION_BUDGET", "Cannot seek beyond ten minutes", {}, {}};
+    }
+    const auto item = std::ranges::find(scene->placements, "jolt-ball", &world::Placement::prefab);
+    const auto begin = static_cast<std::uint32_t>(motion_tick > 30 ? motion_tick - 30 : 0);
+    sim::BallRun run;
+    if (item == scene->placements.end() || !run.start(*scene, item->position) ||
+        !run.advance(begin)) {
+      return {3, "REPRO_FAILED", "Could not reproduce launch", {}, {}};
+    }
+    std::vector<sim::BallPose> track;
+    for (auto tick = begin; tick <= motion_tick + 30; ++tick) {
+      if (tick != begin && !run.advance(1)) {
+        return {3, "REPRO_FAILED", "Could not reproduce tick", {}, {}};
+      }
+      const auto point = run.sample();
+      if (!point) {
+        return {3, "REPRO_FAILED", "No pose", {}, {}};
+      }
+      track.push_back(point.value);
+      data["samples"].push_back(sample(point.value));
+    }
+    const auto report = sim::diagnose_contacts(*scene, track);
+    if (!report) {
+      return {3, "REPRO_FAILED", "Cannot measure contacts", {}, {}};
+    }
+    data["displayed"] = sample(preview.pose);
+    data["contacts"] = report.value.count;
+    data["peak_mm"] = report.value.peak_mm;
+    data["peak_tick"] = report.value.peak_tick;
+  }
+  std::error_code ec;
+  fs::create_directories("runs", ec);
+  if (ec) {
+    return {5, "WRITE_FAILED", "Cannot create runs directory", {}, {}};
+  }
+  const auto file =
+      "runs/repro-" + std::to_string(Clock::now().time_since_epoch().count()) + ".json";
+  if (auto saved = world::save_atomic(file, data.dump(2) + "\n"); !saved) {
+    return saved;
+  }
+  repro_path = file;
+  notice = file;
+  return {};
+}
+} // namespace wind::capture
