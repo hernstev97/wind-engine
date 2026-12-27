@@ -341,7 +341,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if (capture) {
     view.features |= 64U;
   } else {
-    view.brush = frame.brush;
+    view.brush_x = frame.brush.x;
+    view.brush_y = frame.brush.y;
+    view.brush_radius = frame.brush.radius_m;
+    view.brush_tool = static_cast<std::uint32_t>(frame.brush.tool);
   }
   if (mesh_->ball.handle) {
     if (!(frame.ball.radius > 0)) {
