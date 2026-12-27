@@ -44,15 +44,6 @@ struct View {
   [[nodiscard]] Vec3 ray(ImVec2 point) const {
     return forward * focus + right * (point.x - middle.x) + up * (middle.y - point.y);
   }
-  [[nodiscard]] std::optional<ImVec2> project(Vec3 p) const {
-    const auto offset = p - eye;
-    const auto z = dot(offset, forward);
-    if (z <= render::near_m) {
-      return {};
-    }
-    const auto k = focus / z;
-    return ImVec2{middle.x + dot(offset, right) * k, middle.y - dot(offset, up) * k};
-  }
 };
 
 render::Camera navigate(const capture::State& state, const View& view, ImVec2 delta, float wheel,
@@ -83,29 +74,6 @@ render::Camera navigate(const capture::State& state, const View& view, ImVec2 de
     camera.eye.z = std::max(p.z, ground->position.z + 0.201F);
   }
   return camera.eye.z <= 99 ? camera : state.camera;
-}
-
-void outline(const View& view, const world::Hit& hit, float radius, ImU32 color) {
-  auto* painter = ImGui::GetBackgroundDrawList();
-  const auto n = hit.normal;
-  const auto p = hit.position;
-  std::optional<ImVec2> previous;
-  for (int i = 0; i <= 64; ++i) {
-    const float a = static_cast<float>(i) * std::numbers::pi_v<float> / 32;
-    const float x = radius * std::cos(a);
-    const float y = radius * std::sin(a);
-    const float z = std::abs(n.z) > .2F ? -(n.x * x + n.y * y) / n.z : 0;
-    const auto next = view.project(p + Vec3{x, y, z});
-    if (previous && next) {
-      painter->AddLine(*previous, *next, IM_COL32(0, 20, 20, 175), 4);
-      painter->AddLine(*previous, *next, color, 2);
-    }
-    previous = next;
-  }
-  if (const auto center = view.project(p)) {
-    painter->AddCircleFilled(*center, 5, IM_COL32(0, 20, 20, 220));
-    painter->AddCircleFilled(*center, 3, color);
-  }
 }
 
 int mm(float component) {
@@ -172,6 +140,7 @@ void Controls::stroke(Action action) {
 }
 
 void Controls::viewport() {
+  footprint_ = {};
   const auto& io = ImGui::GetIO();
   if (state_.paused || (io.WantCaptureMouse && !base_)) {
     return;
@@ -213,10 +182,11 @@ void Controls::viewport() {
     }
   }
   if (hit_) {
-    const auto color = lake_    ? IM_COL32(112, 210, 255, 255)
-                       : lower_ ? IM_COL32(255, 178, 99, 255)
-                                : IM_COL32(140, 255, 222, 255);
-    outline(view, *hit_, lake_ && level_ ? .45F : static_cast<float>(radius_) * .001F, color);
+    const auto tool = lake_    ? render::BrushTool::lake
+                      : lower_ ? render::BrushTool::lower
+                               : render::BrushTool::raise;
+    const auto radius = lake_ && level_ ? .45F : static_cast<float>(radius_) * .001F;
+    footprint_ = {hit_->position.x, hit_->position.y, radius, tool};
     if (!base_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
       base_ = state_.scene;
       id_ = state_.next_id;

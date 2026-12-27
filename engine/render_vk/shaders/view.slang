@@ -8,6 +8,7 @@ struct View {
     float farClip; uint drawCount; uint shadows; uint features;
     float3 towardLight; float shadowRadius;
     float travel; uint terrainFlags; float mirrorLevel; uint imageHeight;
+    float2 brushCenter; float brushRadius; uint brushTool;
 };
 [[vk::push_constant]] ConstantBuffer<View> camera;
 
