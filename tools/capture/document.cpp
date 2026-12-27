@@ -1,0 +1,339 @@
+#include "scan.hpp"
+#include "session.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fcntl.h>
+#include <iostream>
+#include <limits>
+#include <set>
+#include <sys/file.h>
+#include <unistd.h>
+
+namespace wind::capture {
+namespace {
+
+Status conflict() {
+  return {2, "REVISION_CONFLICT", "The draft or scene has changed", "/revision", {}};
+}
+
+Status running() {
+  return {3, "PLAY_ACTIVE", "Stop the preview before editing the draft", {}, {}};
+}
+
+Status invalid_request() {
+  return {2, "IPC_PROTOCOL", "Expected one status query or revision-guarded command", {}, {}};
+}
+
+struct Directory {
+  int fd;
+  ~Directory() {
+    if (fd >= 0) {
+      close(fd);
+    }
+  }
+};
+
+Json camera_file(const Cameras& views) {
+  Json data = {{"schema", 1}, {"metric_grid", views.front().metric_grid}, {"views", Json::array()}};
+  const auto point = [](world::Vec3 p) {
+    return Json::array({std::lround(1000 * p.x), std::lround(1000 * p.y), std::lround(1000 * p.z)});
+  };
+  for (const auto& view : views) {
+    data["views"].push_back({{"eye_mm", point(view.eye)},
+                             {"target_mm", point(view.target)},
+                             {"vertical_fov_deg", std::lround(view.vertical_fov_deg)}});
+  }
+  return data;
+}
+
+} // namespace
+
+std::shared_ptr<const world::Snapshot> Session::design() const {
+  return (draft ? draft : world)->snapshot();
+}
+
+void Session::reserve_id() {
+  do {
+    next_id = "editor-" + std::to_string(++sequence);
+  } while (world->has_command(next_id));
+}
+
+Status Session::load_scene() {
+  auto candidate = std::make_unique<world::World>(*world);
+  if (auto result = candidate->load_file(config.scene); !result) {
+    return result;
+  }
+  std::string source;
+  if (editor) {
+    require(candidate->serialize(source));
+    if (draft || brush || dirty) {
+      return conflict();
+    }
+  }
+  if (config.tick) {
+    auto replay = config.inputs.empty()
+                      ? candidate->replay(R"({"schema":1,"events":[]})", *config.tick)
+                      : candidate->replay_file(config.inputs, *config.tick);
+    if (!replay) {
+      return replay;
+    }
+  }
+  const auto scene = candidate->snapshot();
+  if (auto result = render::validate_placements(*scene); !result) {
+    return result;
+  }
+  if (config.watch && render::has_scan(*scene) &&
+      (invalid_source || (world->snapshot() && !render::has_scan(*world->snapshot())))) {
+    if (auto status = assets::verify(config.gpu.asset_root); !status) {
+      return status;
+    }
+  }
+  Playback next;
+  const auto seek = config.freeze ? 0 : scene->playing_ticks;
+  if (auto status = next.load(*scene, seek); !status) {
+    return status;
+  }
+  preview = std::move(next);
+  motion_tick = seek;
+  world.swap(candidate);
+  file_state = std::move(source);
+  last_command.clear();
+  if (editor) {
+    reserve_id();
+  }
+  return {};
+}
+
+Status Session::save() {
+  if (draft || brush) {
+    return conflict();
+  }
+  // Serialize against the same directory lock as worldctl, including the
+  // source check. A same-count external rewrite is a conflict too.
+  const auto parent = config.scene.has_parent_path() ? config.scene.parent_path() : ".";
+  const Directory directory{open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
+  if (directory.fd < 0 || flock(directory.fd, LOCK_EX | LOCK_NB) != 0) {
+    return {5, "WRITE_BUSY", "Cannot lock scene directory", {}, {}};
+  }
+  world::World current;
+  std::string found, bytes;
+  if (!current.load_file(config.scene) || !current.serialize(found) || found != file_state) {
+    return conflict();
+  }
+  if (auto status = world->serialize(bytes); !status) {
+    return status;
+  }
+  if (auto status = world::save_atomic(config.scene, bytes); !status) {
+    return status;
+  }
+  file_state = std::move(bytes);
+  dirty = false;
+  notice = "Gespeichert";
+  return {};
+}
+
+Status Session::save_view(std::size_t index) {
+  if (draft) {
+    return running();
+  }
+  auto next = presets;
+  next.at(index) = cameras.at(selected);
+  if (auto result = world::save_atomic(config.presets, camera_file(next).dump(2) + "\n"); !result) {
+    return result;
+  }
+  presets = cameras = next;
+  selected = index;
+  notice = "Kamera gespeichert";
+  return {};
+}
+
+Status Session::apply(std::string_view command, bool temporary) {
+  // Parsing, ID reservation, history movement and mesh rebuilding are exactly
+  // the same transaction used by the CLI. Never publish an invalid prefab.
+  auto candidate = std::make_unique<world::World>(*world);
+  auto status = candidate->apply(command);
+  if (!status) {
+    return status;
+  }
+  const auto decoded = Json::parse(command);
+  const auto& op = decoded.at("op");
+  if (draft) {
+    if (op != "stop") {
+      return running();
+    }
+    world = std::move(draft);
+    preview = std::move(draft_preview);
+    cameras = draft_cameras;
+    selected = draft_view;
+    motion_tick = draft_tick;
+    ++transitions;
+    reserve_id();
+    return status;
+  }
+  const auto snapshot = candidate->snapshot();
+  if (auto result = render::validate_placements(*snapshot); !result) {
+    return result;
+  }
+  if (temporary) {
+    brush = snapshot;
+    return status;
+  }
+  if (render::has_scan(*snapshot) && !render::has_scan(*world->snapshot())) {
+    if (auto result = assets::verify(config.gpu.asset_root); !result) {
+      return result;
+    }
+  }
+  Playback next;
+  const auto seek = config.freeze || op == "play" ? 0 : snapshot->playing_ticks;
+  if (auto result = next.load(*snapshot, seek); !result) {
+    return result;
+  }
+  if (op == "play") {
+    if (snapshot->revision == world::World::history_capacity) {
+      return {4, "HISTORY_BUDGET", "Preview needs room for Play and Stop", {}, status.op_id};
+    }
+    // A runtime start never consumes a draft history entry or its redo tail.
+    draft = std::move(world);
+    draft_preview = std::move(preview);
+    draft_cameras = cameras;
+    draft_view = selected;
+    draft_tick = motion_tick;
+    motion_tick = 0;
+  } else {
+    last_command = decoded.dump();
+    dirty = true;
+  }
+  world = std::move(candidate);
+  preview = std::move(next);
+  reserve_id();
+  return status;
+}
+
+Status Session::input(const Input& event) {
+  const auto control = [&](const char* op) {
+    brush.reset();
+    return apply(Json{{"schema", 1}, {"op", op}, {"id", next_id}}.dump());
+  };
+  switch (event.action) {
+  case Action::play_stop:
+    return control(world->snapshot()->playing ? "stop" : "play");
+  case Action::undo:
+    return control("undo");
+  case Action::redo:
+    return control("redo");
+  case Action::next_view:
+  case Action::set_view:
+    selected = event.action == Action::next_view ? (selected + 1) % cameras.size() : event.view;
+    cameras.at(selected) = presets.at(selected);
+    break;
+  case Action::save_view:
+    return save_view(event.view);
+  case Action::camera:
+    cameras.at(selected) = event.camera;
+    break;
+  case Action::toggle_shadows:
+    config.shadows = !config.shadows;
+    break;
+  case Action::toggle_gtao:
+    config.effects.gtao = !config.effects.gtao;
+    break;
+  case Action::save:
+    return save();
+  case Action::cancel:
+    brush.reset();
+    break;
+  case Action::preview:
+  case Action::commit:
+    brush.reset();
+    if (event.revision != design()->revision || event.base_hash != design()->world_hash) {
+      return conflict();
+    }
+    return apply(event.command, event.action == Action::preview);
+  default:
+    break;
+  }
+  return {};
+}
+
+Status Session::request(std::string_view packet) try {
+  if (packet.empty() || packet.find('\0') != std::string_view::npos) {
+    return invalid_request();
+  }
+  std::vector<std::set<std::string>> keys;
+  const auto data =
+      Json::parse(packet, [&](int depth, Json::parse_event_t event, const Json& value) {
+        if (depth > 20) {
+          throw Failure{invalid_request()};
+        }
+        if (event == Json::parse_event_t::object_start) {
+          keys.emplace_back();
+        } else if (event == Json::parse_event_t::object_end) {
+          keys.pop_back();
+        } else if (event == Json::parse_event_t::key &&
+                   !keys.back().insert(value.get<std::string>()).second) {
+          throw Failure{invalid_request()};
+        }
+        return true;
+      });
+  if (!data.is_object() || !data.at("schema").is_number_unsigned() || data.at("schema") != 1) {
+    return invalid_request();
+  }
+  if (data.size() == 2 && data.value("query", "") == "status") {
+    return {};
+  }
+  if (data.size() != 3 || !data.at("if_revision").is_number_unsigned() ||
+      data.contains("command") == data.contains("command_json")) {
+    return invalid_request();
+  }
+  if (data.at("if_revision") != design()->revision || brush) {
+    ++ipc_conflicts;
+    return conflict();
+  }
+  const auto command = data.contains("command") ? data.at("command").dump()
+                                                : data.at("command_json").get<std::string>();
+  auto status = apply(command);
+  if (status) {
+    ++ipc_changes;
+    notice = "IPC  " + status.op_id;
+  }
+  feedback(status);
+  return status;
+} catch (const Json::exception&) {
+  return invalid_request();
+} catch (const Failure& error) {
+  return error.status;
+}
+
+void Session::poll_channel() {
+  // Bound edits per frame. The precondition is checked immediately before
+  // every transaction, even if several packets were queued simultaneously.
+  for (int i = 0; i < 4; ++i) {
+    const auto packet = channel.receive();
+    if (!packet) {
+      break;
+    }
+    auto status = request(*packet);
+    auto response = report(status);
+    response["message"] = status.message;
+    response.erase("object_ids");
+    channel.reply(response.dump(-1, ' ', false, Json::error_handler_t::replace));
+  }
+}
+
+void Session::feedback(const Status& status) {
+  diagnostic = status ? "" : status.code;
+  if (!status) {
+    notice.clear();
+    std::cerr << status.code << " " << status.message << '\n';
+  }
+}
+
+void Session::sync_ui() {
+  editor->set_state({design(), cameras[selected], diagnostic, notice, next_id, selected,
+                     preview.pose.body.tick, world->snapshot()->playing, config.shadows,
+                     config.effects.gtao, paused, draft != nullptr, !config.ipc.empty(), dirty,
+                     preview.has_ball(),
+                     !preview.has_ball() && (config.frames || !config.output.empty())});
+}
+} // namespace wind::capture

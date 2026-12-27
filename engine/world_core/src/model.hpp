@@ -16,7 +16,7 @@
 namespace wind::world::detail {
 
 constexpr std::size_t max_file_size = std::size_t{4} * 1024 * 1024;
-constexpr std::size_t max_commands = 1024;
+constexpr std::size_t max_commands = World::history_capacity;
 constexpr std::uint64_t max_tick = 4'294'967'295ULL;
 
 struct Point {

@@ -1,5 +1,6 @@
 #include "application.hpp"
 #include "budget.hpp"
+#include "controls.hpp"
 #include "window_target.hpp"
 
 #include <SDL3/SDL.h>
@@ -19,7 +20,6 @@
 #include <utility>
 
 namespace {
-using wind::capture::Action;
 using wind::render::detail::Budget;
 using wind::world::Status;
 
@@ -54,12 +54,16 @@ Status overlay_error(VkResult result) {
 
 class Desktop final : public wind::capture::Editor, public wind::render::WindowTarget {
 public:
-  [[nodiscard]] Status open() noexcept override {
+  [[nodiscard]] Status open(std::uint32_t rows) noexcept override {
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+    if (SDL_getenv("DISPLAY")) {
+      SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "x11", SDL_HINT_DEFAULT);
+    }
     if (!SDL_Init(SDL_INIT_VIDEO)) {
       return {5, "SDL_VIDEO", SDL_GetError(), {}, {}};
     }
-    window_.reset(SDL_CreateWindow("Wind Engine", wind::render::width, wind::render::height,
-                                   SDL_WINDOW_VULKAN));
+    window_.reset(SDL_CreateWindow("Wind Engine", static_cast<int>(rows * 16 / 9),
+                                   static_cast<int>(rows), SDL_WINDOW_VULKAN));
     if (!window_) {
       return {5, "SDL_WINDOW", SDL_GetError(), {}, {}};
     }
@@ -68,18 +72,7 @@ public:
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
-    io.ConfigFlags = ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui::StyleColorsDark();
-    auto& style = ImGui::GetStyle();
-    style.WindowRounding = 10.0F;
-    style.WindowPadding = {12, 9};
-    style.FramePadding = {10, 5};
-    style.FrameRounding = 5.0F;
-    style.Colors[ImGuiCol_WindowBg] = {0.037F, 0.091F, 0.119F, 0.97F};
-    style.Colors[ImGuiCol_Border] = {0.29F, 0.44F, 0.49F, 0.6F};
-    style.Colors[ImGuiCol_Button] = {0.107F, 0.2F, 0.249F, 1};
-    style.Colors[ImGuiCol_ButtonHovered] = {0.16F, 0.33F, 0.36F, 1};
-    style.Colors[ImGuiCol_ButtonActive] = {0.19F, 0.43F, 0.42F, 1};
+    controls_.theme(rows);
     sdl_backend_ = ImGui_ImplSDL3_InitForVulkan(window_.get());
     if (!sdl_backend_) {
       return {5, "SDL_BACKEND", SDL_GetError(), {}, {}};
@@ -151,55 +144,36 @@ public:
   }
 
   void set_state(const wind::capture::State& state) noexcept override {
-    copy(revision_, state.revision);
-    copy(error_, state.error);
-    view_ = state.view;
-    playing_ = state.playing;
-    shadows_ = state.shadows;
-    gtao_ = state.gtao;
+    controls_.set_state(state);
   }
 
-  [[nodiscard]] Action poll() noexcept override {
-    SDL_Event event{};
-    while (SDL_PollEvent(&event)) {
-      ImGui_ImplSDL3_ProcessEvent(&event);
-      if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-        return Action::close;
-      }
-      if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat) {
-        continue;
-      }
-      switch (event.key.key) {
-      case SDLK_ESCAPE:
-        return Action::close;
-      case SDLK_SPACE:
-        pending_ = Action::play_stop;
-        break;
-      case SDLK_G:
-        pending_ = Action::toggle_gtao;
-        break;
-      case SDLK_C:
-        pending_ = Action::next_view;
-        break;
-      case SDLK_Z:
-        if ((event.key.mod & SDL_KMOD_CTRL) != 0) {
-          pending_ = (event.key.mod & SDL_KMOD_SHIFT) != 0 ? Action::redo : Action::undo;
-        }
-        break;
-      default:
-        break;
-      }
+  [[nodiscard]] wind::capture::Input poll() override {
+    return controls_.poll();
+  }
+
+  [[nodiscard]] Status paused_frame(std::span<const std::uint32_t> pixels) noexcept override {
+    try {
+      ImGui::GetIO().BackendFlags |=
+          ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset;
+      frame();
+      return wind::editor::software_frame(window_.get(), pixels);
+    } catch (const std::bad_alloc&) {
+      return {4, "OUT_OF_MEMORY", {}, {}, {}};
+    } catch (...) {
+      return {3, "PAUSE_DRAW", {}, {}, {}};
     }
-    return std::exchange(pending_, Action::none);
+  }
+
+  void resume() noexcept override {
+    SDL_DestroyWindowSurface(window_.get());
+    ImGui::GetIO().BackendFlags &=
+        ~(ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_RendererHasVtxOffset);
   }
 
   [[nodiscard]] Status overlay(VkCommandBuffer cmd) noexcept override {
     try {
       ImGui_ImplVulkan_NewFrame();
-      ImGui_ImplSDL3_NewFrame();
-      ImGui::NewFrame();
-      controls();
-      ImGui::Render();
+      frame();
       ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
       return {};
     } catch (const OverlayError& error) {
@@ -228,83 +202,17 @@ public:
   }
 
 private:
-  template <std::size_t N> static void copy(std::array<char, N>& field, std::string_view value) {
-    const auto n = std::min(value.size(), N - 1);
-    std::copy_n(value.begin(), n, field.begin());
-    field[n] = '\0';
-  }
-
-  void controls() {
-    constexpr auto flags =
-        static_cast<ImGuiWindowFlags>(static_cast<unsigned>(ImGuiWindowFlags_NoDecoration) |
-                                      static_cast<unsigned>(ImGuiWindowFlags_NoMove) |
-                                      static_cast<unsigned>(ImGuiWindowFlags_NoSavedSettings));
-    // Measure this frame's labels. Auto-fit initially hides new windows and uses
-    // the previous height for one frame when the error message is dismissed.
-    const auto& style = ImGui::GetStyle();
-    const auto measure = [](const char* text) { return ImGui::CalcTextSize(text).x; };
-    const auto* transport = playing_ ? "Stopp" : "Start";
-    const float line = ImGui::GetFrameHeight();
-    const auto width = measure("WIND") + measure(transport) + measure("Zurück") +
-                       measure("Wiederholen") + measure("Kamera") + measure("1 / 3") +
-                       measure("Schatten") + measure("GTAO") +
-                       2 * (line + style.ItemInnerSpacing.x) + style.ItemSpacing.x +
-                       8 * style.FramePadding.x + 4 * style.ItemSpacing.x + 36;
-    ImGui::SetNextWindowPos({14, 14});
-    ImGui::SetNextWindowSize({width + 2 * style.WindowPadding.x, line + 2 * style.WindowPadding.y});
-    ImGui::Begin("Werkzeuge", nullptr, flags);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored({0.52F, 0.96F, 0.87F, 1}, "WIND");
-    ImGui::SameLine(0, 18);
-    if (ImGui::Button(transport)) {
-      pending_ = Action::play_stop;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Zurück")) {
-      pending_ = Action::undo;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Wiederholen")) {
-      pending_ = Action::redo;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Kamera")) {
-      pending_ = Action::next_view;
-    }
-    ImGui::SameLine();
-    ImGui::Text("%zu / 3", view_ + 1);
-    ImGui::SameLine(0, 18);
-    if (ImGui::Checkbox("Schatten", &shadows_)) {
-      pending_ = Action::toggle_shadows;
-    }
-    ImGui::SameLine();
-    if (ImGui::Checkbox("GTAO", &gtao_)) {
-      pending_ = Action::toggle_gtao;
-    }
-    ImGui::End();
-    float status_width = measure("Szene  ") + measure(revision_.data());
-    float status_height = ImGui::GetTextLineHeight();
-    if (error_.front()) {
-      status_width = std::max(status_width, measure("Abgelehnt  ") + measure(error_.data()));
-      status_height += ImGui::GetTextLineHeightWithSpacing();
-    }
-    ImGui::SetNextWindowPos({14, ImGui::GetIO().DisplaySize.y - 14}, ImGuiCond_Always, {0, 1});
-    ImGui::SetNextWindowSize(
-        {status_width + 2 * style.WindowPadding.x, status_height + 2 * style.WindowPadding.y});
-    ImGui::Begin("Revision", nullptr, flags);
-    ImGui::Text("Szene  %s", revision_.data());
-    if (error_.front()) {
-      ImGui::TextColored({1, 0.58F, 0.24F, 1}, "Abgelehnt  %s", error_.data());
-    }
-    ImGui::End();
+  void frame() {
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    controls_.draw();
+    ImGui::Render();
   }
 
   std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window_{nullptr, SDL_DestroyWindow};
-  std::array<char, 48> revision_{}, error_{};
-  Action pending_{};
-  std::size_t view_{};
+  wind::editor::Controls controls_;
   VkFormat format_{};
-  bool sdl_backend_{}, playing_{}, shadows_{}, gtao_{};
+  bool sdl_backend_{};
 };
 } // namespace
 
