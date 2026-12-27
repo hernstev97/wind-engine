@@ -103,6 +103,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
         invalid("Expected solar elevation of 1..89 degrees");
       }
       config.effects.sun_elevation_deg = static_cast<float>(degrees);
+    } else if (key == "--live-asset") {
+      config.asset = value();
     } else if (key == "--asset-root") {
       config.gpu.asset_root = value();
     } else if (key == "--no-shadows") {
@@ -256,8 +258,8 @@ Cameras load_cameras(const fs::path& path) {
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = brush ? brush : world->snapshot();
-  const render::Frame frame{*snapshot,      cameras[view],  motion_tick,        config.shadows,
-                            config.effects, config.terrain, preview.transform()};
+  const render::Frame frame{*snapshot,      cameras[view],  motion_tick,         config.shadows,
+                            config.effects, config.terrain, preview.transform(), model};
   if (!save) {
     require(renderer.draw(frame));
     return;
@@ -283,7 +285,7 @@ void Session::offscreen(render::Renderer& renderer) {
     require(moved.load(*snapshot, advanced));
     render::Readback next;
     require(renderer.draw({*snapshot, cameras.front(), advanced, config.shadows, config.effects,
-                           config.terrain, moved.transform()},
+                           config.terrain, moved.transform(), model},
                           &next));
     const auto ticks = advanced - motion_tick;
     const auto a = preview.pose.body.position;
@@ -371,6 +373,11 @@ Json Session::report(const Status& status) const {
       {"shader_reloads", shader_reloads},
       {"shader_rejections", shader_rejections},
       {"asset_rejections", asset_rejections},
+      {"asset_reloads", asset_reloads},
+      {"asset_sha256", model ? model->manifest_hash : ""},
+      {"model_sha256", model ? model->mesh_hash : ""},
+      {"texture_sha256", model ? model->texture_hash : ""},
+      {"model_corners", model ? model->vertices.size() : 0U},
       {"shadows", config.shadows},
       {"gtao", config.effects.gtao},
       {"sky", config.effects.atmosphere},
@@ -411,6 +418,11 @@ Json Session::execute(std::span<char*> args) {
           {5, lock->busy() ? "GPU_BUSY" : "LOCK_ERROR", "Cannot acquire GPU lock", {}, {}}};
     }
     reloads.start(*this);
+    if (!config.asset.empty()) {
+      auto initial = load_asset(config.asset);
+      require(initial.status);
+      model = std::move(initial.model);
+    }
     require(load_scene());
     if (editor) {
       config.presets = config.scene.string() + ".views.json";
@@ -447,10 +459,16 @@ Json Session::execute(std::span<char*> args) {
     if (editor) {
       window_loop(renderer, lock);
     } else if (config.bench) {
-      performance = benchmark(
-          renderer, metrics,
-          {*world->snapshot(), cameras.front(), 0, config.shadows, config.effects, config.terrain},
-          config.gpu.validation);
+      performance = benchmark(renderer, metrics,
+                              {*world->snapshot(),
+                               cameras.front(),
+                               0,
+                               config.shadows,
+                               config.effects,
+                               config.terrain,
+                               {},
+                               model},
+                              config.gpu.validation);
     } else {
       offscreen(renderer);
     }

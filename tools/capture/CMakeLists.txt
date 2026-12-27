@@ -3,3 +3,11 @@ wind_target(wind_capture)
 target_include_directories(wind_capture PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(wind_capture PUBLIC render_vk PRIVATE sim_core wind_assets wind_png nlohmann_json::nlohmann_json)
 target_include_directories(wind_capture PRIVATE "${PROJECT_SOURCE_DIR}/engine/common")
+
+# Import workers own no Vulkan objects. Test the loader without device access.
+add_library(wind_live_assets STATIC asset.cpp)
+wind_target(wind_live_assets)
+target_include_directories(wind_live_assets PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/engine/render_vk/include"
+  PRIVATE "${PROJECT_SOURCE_DIR}/engine/common")
+target_link_libraries(wind_live_assets PUBLIC world_core PRIVATE wind_assets wind_png wind_json fastgltf::fastgltf)
+target_link_libraries(wind_capture PRIVATE wind_live_assets)

@@ -86,6 +86,6 @@ static_assert(sizeof(View) == 112);
 
 [[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count, bool relief);
 [[nodiscard]] Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan,
-                                bool water);
+                                bool water, const LiveAsset* model);
 inline constexpr float hub_height = 2.22F;
 } // namespace wind::render::detail

@@ -139,6 +139,8 @@ struct Output {
 
 // The main view and the reflected scene share material evaluation, lighting
 // and receiver bias. Only the main view samples the reflection texture.
+[[vk::binding(26,0)]] Texture2D<float4> modelColor;
+
 Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
@@ -152,6 +154,8 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
     } else if (input.id == 2) {
         mat.base = lake(input.world, input.wetnessOrDepth, mat.normal, mat.base);
         if (!enabled(8)) mat.normal = n;
+    } else if (input.tangent.w > 1.5) {
+        mat.base *= modelColor.Sample(linearSampler, input.uv).rgb;
     } else if (abs(input.tangent.w) > .5) {
         mat = scanMaterial(input.uv, n, input.tangent);
     }

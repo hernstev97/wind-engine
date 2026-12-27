@@ -91,6 +91,8 @@ struct Session {
   std::uint64_t motion_tick{}, reload_count{}, rejected_reloads{};
   std::size_t selected{};
   std::uint64_t shader_reloads{}, shader_rejections{}, asset_rejections{};
+  std::shared_ptr<const render::LiveAsset> model;
+  std::uint64_t asset_reloads{};
   bool invalid_source{};
 
   [[nodiscard]] Status load_scene();
