@@ -108,9 +108,15 @@ Wayland task list before, during and after the test. A new client fails the
 run. No host display is a valid CI environment and yields an empty source
 list. It does not constitute a measurement on a live desktop.
 
-The swapchain wrapper creates a private runtime directory, removes host
-display variables, starts gamescope with `--backend headless` and checks
-the X socket peer and compositor arguments before starting the child.
+The swapchain wrapper creates a private runtime directory and removes host
+display variables. Bubblewrap gives `gamescope --backend headless` and its
+children private mounts for X11 sockets and user runtime directories, plus
+a separate network namespace for abstract sockets. The GPU device and
+machine-wide lock remain shared. Before launching the test the wrapper
+checks all three boundaries, the X socket peer and the compositor arguments.
+The host observer stays outside. A new matching KWin title fails the test even
+for a startup entry. The audit distinguishes a window from a startup entry
+without recording the title, PID or another application's name.
 The compositor uses Mesa lavapipe when installed. The child restores the
 hardware driver selection and uses only the nested X11 display. A child
 receipt preserves the actual test exit code. On SIGINT, SIGTERM or SIGHUP
@@ -293,7 +299,8 @@ Run the [30-second visual preflight](anti-friction-rules.md#30-second-visual-pre
 on the saved pilot before any long benchmark or review package.
 
 Install NumPy, Pillow, python-xlib and FFmpeg with libx264 for the proof.
-Real swapchain tests need gamescope with a headless backend and Xwayland.
+Real swapchain tests need gamescope with a headless backend, Xwayland and
+bubblewrap with user and network namespace support.
 Auditing a KDE Wayland desktop requires PySide6 and the Plasma task manager
 QML module. Other Wayland desktops fail closed if the observer is unavailable.
 The native binary itself needs no display. Use distinct output directories.

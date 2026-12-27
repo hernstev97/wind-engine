@@ -15,6 +15,7 @@ import sys
 import tempfile
 
 GAMESCOPE = Path("/usr/bin/gamescope")
+BWRAP = Path("/usr/bin/bwrap")
 LAVAPIPE = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
 
 
@@ -22,9 +23,24 @@ def without_display(source):
     env = source.copy()
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY", "XDG_SESSION_TYPE",
                 "SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER", "DBUS_SESSION_BUS_ADDRESS", "GAMESCOPE_WAYLAND_DISPLAY",
-                "WIND_NESTED_X11", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
+                "WIND_NESTED_X11", "WIND_OUTER_DISPLAY_IDS", "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"):
         env.pop(key, None)
     return env
+
+
+def display_ids():
+    # X11 can also connect through an abstract Unix socket. A private mount
+    # alone cannot hide those sockets. They belong to the network namespace.
+    ids = {"network": os.stat("/proc/self/ns/net").st_ino}
+    for key, path in (("x11", "/tmp/.X11-unix"), ("runtime", "/run/user")):
+        ids[key] = os.stat(path).st_dev if os.path.isdir(path) else None
+    return ids
+
+
+def check_isolation(outer, inner):
+    if (not isinstance(outer, dict) or outer.keys() != inner.keys() or
+            any(inner[k] is None or outer[k] == inner[k] for k in inner)):
+        raise RuntimeError("Host display sockets are not isolated")
 
 
 def require_nested(env):
@@ -41,6 +57,7 @@ def require_nested(env):
     if (not (process / "exe").samefile(GAMESCOPE) or args[1:3] != [b"--backend", b"headless"]
             or env.get("SDL_VIDEO_DRIVER") != "x11"):
         raise RuntimeError("Refusing to start a window outside gamescope --backend headless")
+    check_isolation(json.loads(env.get("WIND_OUTER_DISPLAY_IDS", "{}")), display_ids())
     return env
 
 
@@ -51,6 +68,7 @@ class Desktop:
         self.x = self.model = None
         self.sources = []
         self.nonempty = set()
+        self.details = {}
         if os.environ.get("DISPLAY"):
             from Xlib import X, display
             self.x = display.Display()
@@ -73,7 +91,7 @@ class Desktop:
             self.model = self.component.create()
             if self.model is None:
                 raise RuntimeError(self.component.errorString())
-            self.pid = next(k for k, v in self.model.roleNames().items() if v.data() == b"AppPid")
+            self.roles = {v.data().decode(): k for k, v in self.model.roleNames().items()}
             self.sources.append("KWin/Wayland")
             self.app.sync()
         self.before = self.windows()
@@ -91,8 +109,24 @@ class Desktop:
             self.nonempty.add("KWin/Wayland")
         for row in range(start, stop):
             index = self.model.index(row, 0)
-            if str(index.data()).startswith("Wind Engine"):
-                found.add(("KWin/Wayland", index.data(self.pid)))
+            title = str(index.data())
+            if not title.startswith("Wind Engine"):
+                continue
+            pid = index.data(self.roles["AppPid"])
+            ids = index.data(self.roles["WinIdList"])
+            key = ("KWin/Wayland", tuple(map(str, ids)) if ids else pid)
+            found.add(key)
+            # Keep the conservative title gate even for startup notifications.
+            # A diagnostic must distinguish a window from a launch or rename
+            # without collecting the other application's identity or caption.
+            process = "unknown"
+            if isinstance(pid, int) and pid > 0:
+                with suppress(OSError):
+                    exe = (Path("/proc") / str(pid) / "exe").resolve(strict=True)
+                    process = "wind_editor" if exe.name == "wind_editor" else "other"
+            self.details[key] = {"exact_title": title == "Wind Engine", "process": process,
+                                 "window": bool(index.data(self.roles["IsWindow"])),
+                                 "startup": bool(index.data(self.roles["IsStartup"]))}
         return found
 
     def inserted(self, parent, first, last):
@@ -153,6 +187,7 @@ class Desktop:
                   for name in self.sources}
         return {"sources": self.sources, "during_samples": during, "wind_engine_windows": counts,
                 "nonempty_client_lists": sorted(self.nonempty),
+                "kwin_matches": list(self.details.values()),
                 "before": len(self.before), "after": len(after), "new_wind_windows": len(self.seen)}
 
 
@@ -167,7 +202,8 @@ def child(command):
     env["WIND_NESTED_X11"] = env["DISPLAY"]
     result = sp.run(command, env=require_nested(env))
     (Path(env["XDG_RUNTIME_DIR"]) / "child.json").write_text(json.dumps({
-        "display": env["DISPLAY"], "exit": result.returncode, "verified_listener": True}))
+        "display": env["DISPLAY"], "exit": result.returncode, "verified_listener": True,
+        "isolated_display_sockets": True}))
 
 
 @contextmanager
@@ -195,7 +231,7 @@ def run(command, report, *, native=False):
         raise ValueError("Use a fresh audit path")
     desktop = Desktop()
     data = {"schema": 1, "backend": "native" if native else "gamescope --backend headless"}
-    with cancellation() as interrupted, tempfile.TemporaryDirectory(prefix="wind-display-") as directory:
+    with cancellation() as interrupted, tempfile.TemporaryDirectory(prefix="wind-display-", dir="/tmp") as directory:
         env = dict(without_display(os.environ), XDG_RUNTIME_DIR=directory, SDL_VIDEO_DRIVER="dummy")
         if not native:
             # Keep the compositor off the device under test. Restore the original
@@ -204,7 +240,13 @@ def run(command, report, *, native=False):
             if LAVAPIPE.is_file():
                 env["VK_DRIVER_FILES"] = str(LAVAPIPE)
             env.pop("SDL_VIDEO_DRIVER")
-            command = [GAMESCOPE, "--backend", "headless", "-w", "1280", "-h", "720",
+            env["WIND_OUTER_DISPLAY_IDS"] = json.dumps(display_ids())
+            # Mask host display endpoints for the compositor and all descendants.
+            # Leave /dev and the machine-wide GPU lock on their original mounts.
+            command = [BWRAP, "--die-with-parent", "--unshare-net", "--bind", "/", "/",
+                       "--dev-bind", "/dev", "/dev", "--perms", "1777", "--tmpfs", "/tmp/.X11-unix",
+                       "--tmpfs", "/run/user", "--",
+                       GAMESCOPE, "--backend", "headless", "-w", "1280", "-h", "720",
                        "-W", "1280", "-H", "720", "--", sys.executable, "-B", Path(__file__).resolve(),
                        "--child", *command]
         process = sp.Popen(command, env=env, start_new_session=True)

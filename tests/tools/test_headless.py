@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/"scripts"))
 from editor_layout import inspect_layout, verify_traces
-from headless_window import require_nested, without_display
+from headless_window import Desktop, check_isolation, require_nested, without_display
 
 
 class Headless(unittest.TestCase):
@@ -86,6 +86,41 @@ class Headless(unittest.TestCase):
         env.update(DISPLAY=":999999999", WIND_NESTED_X11=":999999999")
         with self.assertRaises(OSError):
             require_nested(env)
+
+    def test_require_separate_abstract_x11_files_and_runtime_sockets(self):
+        outer = {"network": 1, "x11": 2, "runtime": 3}
+        inner = {"network": 4, "x11": 5, "runtime": 6}
+        check_isolation(outer, inner)
+        for key in outer:
+            for value in (outer[key], None):
+                with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                    check_isolation(outer, {**inner, key: value})
+        with self.assertRaises(RuntimeError):
+            check_isolation({}, inner)
+
+    def test_kwin_remembers_distinct_clients_without_private_titles(self):
+        # Two tasks from the same process, including a non-window startup item.
+        # Both must trip the title guard. Only anonymous details may be logged.
+        rows = [{None: "Wind Engine", "WinIdList": ["first"], "IsWindow": True},
+                {None: "Wind Engine private caption", "WinIdList": ["second"], "IsStartup": True},
+                {None: "Unrelated task"}]
+
+        class Tasks:
+            def index(self, row, column):
+                self.row = row
+                return self
+
+            def data(self, role=None):
+                return os.getpid() if role == "AppPid" else rows[self.row].get(role)
+
+        audit = Desktop.__new__(Desktop)
+        audit.model, audit.details, audit.nonempty = Tasks(), {}, set()
+        audit.roles = {key: key for key in ("AppPid", "WinIdList", "IsStartup", "IsWindow")}
+        found = audit.wayland_clients(0, len(rows))
+        self.assertEqual(len(found), 2)
+        self.assertEqual(list(audit.details.values()), [
+            {"exact_title": True, "window": True, "startup": False, "process": "other"},
+            {"exact_title": False, "window": False, "startup": True, "process": "other"}])
 
     def test_receipt_must_match_the_sent_input_and_frame(self):
         native = self.root/"native"
