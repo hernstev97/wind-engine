@@ -312,7 +312,8 @@ def verified_bundle(path, pin=None):
         require((root / "evidence/git-tree").read_text().strip() == data["git_tree"],
                 "stale supplemental evidence")
     measured = summary(root, files)
-    require(("pbr" in data) == ("pbr" in measured), "inconsistent PBR evidence")
+    for kind in ("pbr", "terrain"):
+        require((kind in data) == (kind in measured), f"inconsistent {kind} evidence")
     for key, value in measured.items():
         require(data[key] == value, f"inconsistent {key}")
     if {"phases", "git_head", "git_head_tree"} & data.keys():
@@ -489,8 +490,9 @@ def handoff(path, pin=None):
     ctests = sum(data["pbr"]["ctests"].values()) if "pbr" in data else 0
     if "evidence/cpu.json" in data["files"]:
         cpu = read(path.parent / "evidence/cpu.json")
-        require(cpu["status"] == "PASS" and cpu["exit_code"] == 0 and
-                all(cmd["exit"] == 0 for cmd in cpu["commands"]), "failed CPU evidence")
+        codes = [cpu["exit_code"], *(cmd["exit"] for cmd in cpu["commands"])]
+        require(cpu["status"] == "PASS" and all(type(code) is int and code == 0 for code in codes),
+                "failed CPU evidence")
         for preset in cpu["presets"].values():
             cases = preset["passed"]
             require(isinstance(cases, list) and all(isinstance(case, str) and case for case in cases)

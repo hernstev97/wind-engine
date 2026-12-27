@@ -141,6 +141,9 @@ class OfflineAcceptance(unittest.TestCase):
         self.cli("--handoff", self.path, exit_code=2)
         self.reseal(dict(data, git_head=self.command("git", "rev-parse", "HEAD")))
         self.assertIn("commit tree", self.cli("--handoff", self.path, exit_code=2).stderr)
+        self.reseal(dict(data, terrain={"changed_scene_pixels": 999999}))
+        for mode in ("--verify", "--handoff"):
+            self.assertIn("terrain", self.cli(mode, self.path, exit_code=2).stderr)
         data["phases"][-1]["exit_code"] = 4
         self.reseal(data)
         self.assertIn("phase", self.cli("--handoff", self.path, exit_code=2).stderr)
@@ -168,6 +171,16 @@ class OfflineAcceptance(unittest.TestCase):
         self.assertIn("reuse bench_capture", result.stderr)
         self.assertEqual(self.events.read_text().splitlines(), ["capture", "rebuild", "rebuild"])
         self.assertIn("2 CTest cases", self.cli("--handoff", self.path).stdout)
+
+        # A valid seal cannot turn a JSON boolean into a successful exit.
+        self.unlock()
+        cpu = self.bundle / "evidence/cpu.json"
+        data = json.loads(self.path.read_text())
+        for invalid in (dict(report, exit_code=False), dict(report, commands=[{"exit": False}])):
+            cpu.write_text(json.dumps(invalid))
+            data["files"]["evidence/cpu.json"] = digest(cpu)
+            self.reseal(data)
+            self.assertIn("failed CPU evidence", self.cli("--handoff", self.path, exit_code=2).stderr)
 
     def test_legacy_verify_compare_and_handoff(self):
         self.cli(*self.label)
