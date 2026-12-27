@@ -151,6 +151,10 @@ public:
     return controls_.poll();
   }
 
+  [[nodiscard]] wind::render::Footprint footprint() const noexcept override {
+    return controls_.footprint();
+  }
+
   [[nodiscard]] Status paused_frame(std::span<const std::uint32_t> pixels) noexcept override {
     try {
       set_software_backend(true);

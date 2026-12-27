@@ -340,6 +340,8 @@ void ScenePass::record(const Frame& frame, bool capture) {
   view.image_height = extent.height;
   if (capture) {
     view.features |= 64U;
+  } else {
+    view.brush = frame.brush;
   }
   if (mesh_->ball.handle) {
     if (!(frame.ball.radius > 0)) {

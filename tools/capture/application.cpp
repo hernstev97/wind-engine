@@ -258,8 +258,11 @@ Cameras load_cameras(const fs::path& path) {
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = brush ? brush : world->snapshot();
-  const render::Frame frame{*snapshot,      cameras[view],  motion_tick,         config.shadows,
-                            config.effects, config.terrain, preview.transform(), model};
+  const auto tool =
+      editor && !save && !snapshot->playing ? editor->footprint() : render::Footprint{};
+  const render::Frame frame{*snapshot,           cameras[view],  motion_tick,
+                            config.shadows,      config.effects, config.terrain,
+                            preview.transform(), model,          tool};
   if (!save) {
     require(renderer.draw(frame));
     return;

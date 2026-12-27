@@ -54,6 +54,7 @@ public:
   [[nodiscard]] virtual world::Status open(std::uint32_t rows) noexcept = 0;
   [[nodiscard]] virtual render::WindowTarget& target() noexcept = 0;
   [[nodiscard]] virtual Input poll() = 0;
+  [[nodiscard]] virtual render::Footprint footprint() const noexcept = 0;
   virtual void set_state(const State& state) noexcept = 0;
   [[nodiscard]] virtual world::Status
   paused_frame(std::span<const std::uint32_t> pixels) noexcept = 0;

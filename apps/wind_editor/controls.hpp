@@ -17,6 +17,9 @@ public:
   void theme(std::uint32_t rows);
   void set_state(const capture::State& state) noexcept;
   [[nodiscard]] capture::Input poll();
+  [[nodiscard]] render::Footprint footprint() const noexcept {
+    return footprint_;
+  }
   void draw();
 
 private:
@@ -42,6 +45,7 @@ private:
   float scale_{1};
   std::vector<Point> trail_;
   std::optional<world::Hit> hit_;
+  render::Footprint footprint_;
   std::shared_ptr<const world::Snapshot> base_, picked_;
   render::Camera picked_camera_{};
   ImVec2 picked_mouse_{};
