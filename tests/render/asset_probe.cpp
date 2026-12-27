@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     const auto& model = *loaded.model;
     const bool tall = std::string_view(name) != "short";
     check(model.vertices.size() == 180 && model.width == 256 && model.height == 128 &&
-              model.rgba.size() == 4 * 256 * 128 && model.metallic == .1F &&
+              model.rgba.size() == std::size_t{4} * 256 * 128 && model.metallic == .1F &&
               model.roughness == .5F && std::abs(model.high.z - (tall ? 4.59F : 2.14F)) < .001F &&
               std::abs(model.low.z + .5F) < .001F && model.high.y == .24F &&
               model.low.x == -1.69F && model.manifest_hash.size() == 64,

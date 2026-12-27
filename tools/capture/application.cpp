@@ -310,6 +310,11 @@ Json Session::report(const Status& status) const {
       objects[item.id] = render::object_id(item);
     }
   }
+  Json waypoint;
+  if (preview.at_300) {
+    const auto& p = preview.at_300->body.position;
+    waypoint = Json::array({p.x, p.y, p.z});
+  }
   Json usage = Json::array();
   for (std::size_t i = 0; i < reload_count && i < reload_usage.size(); ++i) {
     usage.push_back(reload_usage[i]);
@@ -334,6 +339,9 @@ Json Session::report(const Status& status) const {
       {"ipc_changes", ipc_changes},
       {"ipc_conflicts", ipc_conflicts},
       {"last_command", last_command},
+      {"repro", repro_path},
+      {"brush_preview", brush != nullptr},
+      {"ball_at_300_m", waypoint},
       {"diagnostic", diagnostic},
       {"dirty", dirty},
       {"elapsed_ms", elapsed.count()},

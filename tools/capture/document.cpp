@@ -238,6 +238,8 @@ Status Session::input(const Input& event) {
   case Action::toggle_gtao:
     config.effects.gtao = !config.effects.gtao;
     break;
+  case Action::repro:
+    return repro();
   case Action::save:
     return save();
   case Action::cancel:

@@ -102,7 +102,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     }
   }
   const auto elapsed = ms(started);
-  active(first.ids.size() == 1920U * 1080 && last.ids.size() == first.ids.size());
+  active(first.ids.size() == std::size_t{1920} * 1080 && last.ids.size() == first.ids.size());
   const auto visible = std::ranges::count(first.ids, id);
   const auto final_visible = std::ranges::count(last.ids, id);
   active(visible > 100 && final_visible > 100);

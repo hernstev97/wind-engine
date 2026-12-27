@@ -15,8 +15,11 @@ constexpr ImVec4 mint{0.47F, 0.94F, 0.8F, 1};
 constexpr ImVec4 muted{0.68F, 0.77F, 0.8F, 1};
 constexpr ImVec4 amber{1, 0.67F, 0.34F, 1};
 constexpr ImVec4 ink{0.035F, 0.14F, 0.14F, 1};
-constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+constexpr auto flags =
+    static_cast<ImGuiWindowFlags>(static_cast<unsigned>(ImGuiWindowFlags_NoDecoration) |
+                                  static_cast<unsigned>(ImGuiWindowFlags_NoMove) |
+                                  static_cast<unsigned>(ImGuiWindowFlags_NoSavedSettings) |
+                                  static_cast<unsigned>(ImGuiWindowFlags_NoNav));
 
 void logo(float scale) {
   const auto pos = ImGui::GetCursorScreenPos();
@@ -188,7 +191,8 @@ void Controls::tab(Panel panel) {
 
 void Controls::toolbar() {
   ImGui::SetNextWindowPos({14 * scale_, 14 * scale_});
-  ImGui::SetNextWindowSize({(compact_ ? 578 : 932) * scale_, (compact_ ? 44 : 47) * scale_});
+  ImGui::SetNextWindowSize(
+      {(compact_ ? 578.F : 932.F) * scale_, (compact_ ? 44.F : 47.F) * scale_});
   ImGui::Begin("Werkzeuge", nullptr, flags);
   if (!compact_) {
     logo(scale_);
@@ -335,7 +339,7 @@ void Controls::status() {
   const bool full = !compact_ || state_.paused;
   const float width = full ? 414 : 305;
   ImGui::SetNextWindowPos({14 * scale_, y}, ImGuiCond_Always, {0, 1});
-  ImGui::SetNextWindowSize({width * scale_, (failed ? 50 : 34) * scale_});
+  ImGui::SetNextWindowSize({width * scale_, (failed ? 50.F : 34.F) * scale_});
   ImGui::Begin("Revision", nullptr, flags);
   if (full) {
     ImGui::TextColored(state_.paused ? amber : mint, "%s",

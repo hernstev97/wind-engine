@@ -1,7 +1,7 @@
 include(Jolt.cmake)
 wind_add_jolt()
 
-add_library(sim_core STATIC src/simulation.cpp src/ball.cpp)
+add_library(sim_core STATIC src/simulation.cpp src/ball.cpp src/contact.cpp)
 wind_target(sim_core)
 target_include_directories(sim_core PUBLIC include)
 target_link_libraries(sim_core PUBLIC world_core PRIVATE Jolt::Jolt)
@@ -26,7 +26,7 @@ if(BUILD_TESTING)
   find_package(Threads REQUIRED)
   add_executable(ball_tests ../../tests/sim/ball_test.cpp)
   wind_target(ball_tests)
-  target_link_libraries(ball_tests PRIVATE sim_core)
+  target_link_libraries(ball_tests PRIVATE sim_core wind_json)
   set(ball_scene "${PROJECT_SOURCE_DIR}/examples/editor")
   add_test(NAME sim.ball COMMAND ball_tests "${ball_scene}")
   add_test(NAME sim.reject_offset COMMAND "${Python3_EXECUTABLE}"

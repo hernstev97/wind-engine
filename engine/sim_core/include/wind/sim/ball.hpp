@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <wind/sim/simulation.hpp>
 
 namespace wind::world {
@@ -19,6 +20,17 @@ struct BallPose {
   bool contact{};
   bool operator==(const BallPose&) const = default;
 };
+
+struct ContactReport {
+  std::uint32_t count{};
+  std::uint64_t peak_tick{};
+  float peak_mm{};
+};
+
+// Offline oracle, independent of Jolt's contact points and collision mesh.
+// Always compare sampled poses against the authored surface.
+[[nodiscard]] Result<ContactReport> diagnose_contacts(const world::Snapshot& source,
+                                                      std::span<const BallPose> poses) noexcept;
 
 class BallRun final {
 public:
