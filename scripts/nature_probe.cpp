@@ -1,10 +1,10 @@
 // CPU diagnostics. All data comes through the public simulation API.
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <numbers>
 #include <string_view>
 #include <wind/nature/bridge.hpp>
@@ -112,6 +112,17 @@ void check_finite(const MeadowView& view) {
   }
 }
 
+// Linux monotonic wall time, without pulling the calendar and formatting stack
+// into the standalone chart build.
+double monotonic_ms() {
+  timespec now{};
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+    std::perror("clock_gettime");
+    std::exit(5);
+  }
+  return static_cast<double>(now.tv_sec) * 1000 + static_cast<double>(now.tv_nsec) / 1e6;
+}
+
 void decay() {
   WindField wind;
   Meadow reference;
@@ -139,10 +150,9 @@ void decay() {
   std::size_t residuals = 0;
   std::size_t subnormals = 0;
   const auto measure = [&](Meadow& meadow) {
-    using Clock = std::chrono::steady_clock;
-    const auto start = Clock::now();
+    const double start = monotonic_ms();
     check(meadow.step(wind));
-    const auto elapsed = Clock::now() - start;
+    const double elapsed = monotonic_ms() - start;
     const auto view = meadow.read();
     check_finite(view);
     for (auto channel : {view.bend_x_m, view.bend_y_m, view.speed_x_m_s, view.speed_y_m_s}) {
@@ -151,7 +161,7 @@ void decay() {
         subnormals += std::fpclassify(value) == FP_SUBNORMAL ? 1U : 0U;
       }
     }
-    return std::chrono::duration<double, std::milli>(elapsed).count();
+    return elapsed;
   };
   constexpr std::size_t samples = 300;
   std::array<double, samples> baseline{};

@@ -160,8 +160,8 @@ def main():
         report.update(rows=rows, build_ms=(ready - start) * 1000, readback_ms=(end - readback) * 1000,
                       probe_ms=(end - ready) * 1000,
                       elapsed_ms=(end - start) * 1000)
-        if report["probe_ms"] >= 2000:
-            report.update(exit_code=4, error="diagnostics exceeded 2 s")
+        if report["elapsed_ms"] >= 2000:
+            report.update(exit_code=4, error="build and diagnostics exceeded 2 s")
         else:
             report.update(status="PASS", exit_code=0)
     except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:

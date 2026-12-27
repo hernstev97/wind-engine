@@ -56,8 +56,9 @@ python3 -m unittest discover -s tests/tools -v
   text privacy and active P95. After 3,600 calm ticks the excited grid must settle without
   nonfinite values, residuals or subnormals. Its P95 over 300 steps must stay within 2× an
   identical never-excited control. `--privacy-only` scans tracked and unignored text.
-* The simulation probe builds its helper once using Clang, then samples and checks the field,
-  front and six planks in under 2 s. `--check` rereads the three CSV/SVG pairs without rewriting.
+* The simulation probe samples and checks the field, front and six planks. The 2 s limit includes
+  any helper build with Clang. It reports sampling, encoding, file I/O and readback separately.
+  `--check` rereads the three CSV/SVG pairs without rewriting.
 * The diff needs NumPy and Pillow. Use PNG/WebP or linear Rec.709 EXR (OpenEXR Python bindings)
   and little-endian `.rgba16f.bin` (`--size 960x540`). RGB8 statistics cover all channels,
   using a fixed `(x/(1+x))^(1/2.2)` preview for HDR. The heatmap uses the largest channel error.
