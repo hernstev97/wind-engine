@@ -120,21 +120,37 @@ Status sample(const world::Snapshot& scene, std::span<const PathPoint> points, i
   return {};
 }
 
-} // namespace
+using Controls = std::array<PathPoint, max_controls>;
 
-nature::Status PathSpline::build(const world::Snapshot& scene, const world::Path& path,
-                                 PathOptions options) noexcept {
+bool decode_route(const world::Path& path, Controls& points) noexcept {
   if (path.points.size() > max_controls || !(path.width > 0 && path.width <= 32)) {
-    return invalid;
+    return false;
   }
-  std::array<PathPoint, max_controls> points{};
   for (std::size_t i = 0; i < path.points.size(); ++i) {
     const auto [x, y] = path.points[i];
     if (!(std::abs(x) <= 32 && std::abs(y) <= 32)) {
-      return invalid;
+      return false;
     }
     points[i] = {static_cast<int>(std::lround(x * 1000.0)),
                  static_cast<int>(std::lround(y * 1000.0))};
+  }
+  return true;
+}
+
+} // namespace
+
+bool PathSpline::matches_route(const world::Path& path) const noexcept {
+  Controls points{};
+  return !samples_.empty() && decode_route(path, points) &&
+         std::lround(path.width * 1000.0) == samples_.front().width_mm &&
+         std::ranges::equal(controls_, std::span(points).first(path.points.size()));
+}
+
+nature::Status PathSpline::build(const world::Snapshot& scene, const world::Path& path,
+                                 PathOptions options) noexcept {
+  Controls points{};
+  if (!decode_route(path, points)) {
+    return invalid;
   }
   return build(scene, std::span(points).first(path.points.size()),
                static_cast<int>(std::lround(path.width * 1000.0)), options);
@@ -155,6 +171,7 @@ nature::Status PathSpline::build(const world::Snapshot& scene, std::span<const P
     }
   }
   PathSpline candidate;
+  candidate.controls_.assign(points.begin(), points.end());
   if (auto result = sample(scene, points, width_mm, options, candidate.samples_); !result) {
     return result;
   }

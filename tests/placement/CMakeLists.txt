@@ -24,7 +24,32 @@ endif()
 placement_test(placement_jolt_tests jolt.cpp)
 target_link_libraries(placement_jolt_tests PRIVATE Jolt::Jolt)
 add_test(NAME placement.jolt COMMAND placement_jolt_tests)
+
+placement_test(meadow_bench meadow_bench.cpp)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(NAME placement.meadow_budget COMMAND meadow_bench)
+  set_tests_properties(placement.meadow_budget PROPERTIES RUN_SERIAL TRUE)
+endif()
+
+placement_test(meadow_packer_tests meadow_packer_tests.cpp)
+add_test(NAME placement.meadow COMMAND meadow_packer_tests acceptance)
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(NAME placement.meadow_all_rays COMMAND meadow_packer_tests all-rays)
+endif()
+add_test(NAME placement.meadow_replay COMMAND "${Python3_EXECUTABLE}"
+         "${CMAKE_CURRENT_SOURCE_DIR}/meadow_replay.py" "$<TARGET_FILE:meadow_packer_tests>")
+
+placement_test(meadow_allocations meadow_allocations.cpp)
+if(NOT WIND_SANITIZER STREQUAL "address,undefined")
+  foreach(symbol malloc calloc realloc aligned_alloc _Znwm _Znam _ZnwmSt11align_val_t _ZnamSt11align_val_t)
+    target_link_options(meadow_allocations PRIVATE "LINKER:--wrap=${symbol}")
+  endforeach()
+endif()
+add_test(NAME placement.meadow_allocations COMMAND meadow_allocations)
+
 add_test(NAME placement.cpu_links
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py"
           "$<TARGET_FILE:placement_core>" "$<TARGET_FILE:placement_tests>"
-          "$<TARGET_FILE:placement_bench>" "$<TARGET_FILE:placement_jolt_tests>")
+          "$<TARGET_FILE:placement_bench>" "$<TARGET_FILE:placement_jolt_tests>"
+          "$<TARGET_FILE:meadow_packer_tests>" "$<TARGET_FILE:meadow_bench>"
+          "$<TARGET_FILE:meadow_allocations>")

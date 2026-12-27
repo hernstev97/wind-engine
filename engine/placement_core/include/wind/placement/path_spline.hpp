@@ -68,6 +68,8 @@ public:
   // Bounded search for scatter passes. The closed exclusion radius includes the extra margin.
   [[nodiscard]] bool excludes_vegetation(std::int32_t x_mm, std::int32_t y_mm,
                                          std::uint32_t margin_mm = 0) const noexcept;
+  // Cached XY masks are reusable only for the same authored controls and width.
+  [[nodiscard]] bool matches_route(const world::Path& path) const noexcept;
 
 private:
   struct Node {
@@ -77,6 +79,7 @@ private:
   [[nodiscard]] nature::Status build_strip(const world::Snapshot& scene, PathOptions options);
   std::size_t index_segments(std::size_t first, std::size_t last);
   [[nodiscard]] double nearest(std::size_t node, double x, double y, double best_sq) const noexcept;
+  std::vector<PathPoint> controls_;
   std::vector<PathSample> samples_;
   PathStripMesh strip_;
   std::vector<BridgeSpan> crossings_;
