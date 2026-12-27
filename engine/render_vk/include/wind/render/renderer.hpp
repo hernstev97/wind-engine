@@ -101,6 +101,11 @@ inline constexpr std::uint32_t water_id = 2U;
 inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 
+struct ShaderModule {
+  std::string entry, signature;
+  std::vector<std::uint32_t> code;
+};
+
 class WindowTarget;
 
 class Renderer final {
@@ -116,8 +121,7 @@ public:
   [[nodiscard]] world::Status start(const platform::GpuLock& lock, const Options& options,
                                     Metrics& metrics, WindowTarget* window = nullptr) noexcept;
   [[nodiscard]] world::Status draw(const Frame& frame, Readback* capture = nullptr) noexcept;
-  [[nodiscard]] world::Status reload_composite(std::span<const std::uint32_t> code,
-                                               std::string_view signature) noexcept;
+  [[nodiscard]] world::Status reload_shaders(std::span<const ShaderModule> modules) noexcept;
   [[nodiscard]] world::Status shutdown() noexcept;
 
 private:

@@ -100,14 +100,13 @@ world::Status Renderer::draw(const Frame& frame, Readback* capture) noexcept {
   return run_checked([&] { impl_->draw(frame, capture); });
 }
 
-world::Status Renderer::reload_composite(std::span<const std::uint32_t> code,
-                                         std::string_view signature) noexcept {
+world::Status Renderer::reload_shaders(std::span<const ShaderModule> modules) noexcept {
   if (!impl_) {
     return {3, "NO_RENDERER", {}, {}, {}};
   }
   return run_checked([&] {
     const detail::Budget::Scope scope(impl_->gpu.budget);
-    impl_->pass.reload_composite(code, signature);
+    impl_->pass.reload_shaders(modules);
   });
 }
 

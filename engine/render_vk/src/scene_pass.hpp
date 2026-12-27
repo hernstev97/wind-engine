@@ -29,7 +29,7 @@ struct ScenePass final {
   ScenePass& operator=(ScenePass&&) = delete;
 
   void init(const Options& options);
-  void reload_composite(std::span<const std::uint32_t> code, std::string_view signature);
+  void reload_shaders(std::span<const ShaderModule> modules);
   void prepare(const Frame& frame, bool capture);
   void record(const Frame& frame, bool capture);
   void finish(Readback* output);
@@ -91,7 +91,8 @@ private:
   void bind_mesh(const Mesh& mesh) const;
   void pipelines();
   enum class Pass : std::uint8_t { shadow, reflection, scene };
-  void graphics_pipeline(Pass pass, VkPipeline& target) const;
+  void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},
+                         std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);
   void render_depth() const;
   void render_scene() const;

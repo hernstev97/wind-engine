@@ -198,24 +198,73 @@ VkPipeline ScenePass::compute_pipeline(const char* name,
   return result;
 }
 
-void ScenePass::reload_composite(std::span<const std::uint32_t> code, std::string_view signature) {
-  if (signature != spirv::composeMain_signature || code.empty() || code.front() != 0x07230203U) {
-    fail(2, "SHADER_LAYOUT", "composeMain: reflected SPIR-V interface changed");
+void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
+  // Reflection covers descriptors, strides, push constants, stage IO and
+  // workgroup sizes for *every* emitted entry, including unused passes.
+  constexpr std::array names{"composeMain", "gtaoMain",    "cullMain",
+                             "skyMain",     "projectMain", "vertexMain",
+                             "shadowMain",  "pixelMain",   "reflectionMain"};
+  constexpr std::array interfaces{
+      spirv::composeMain_signature, spirv::gtaoMain_signature,    spirv::cullMain_signature,
+      spirv::skyMain_signature,     spirv::projectMain_signature, spirv::vertexMain_signature,
+      spirv::shadowMain_signature,  spirv::pixelMain_signature,   spirv::reflectionMain_signature};
+  if (modules.size() != 1 && modules.size() != names.size()) {
+    fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
-  // Draw waits for its submission fence before returning to the editor loop.
-  // Compile and create the replacement before retiring the previous pipeline.
-  auto replacement = compute_pipeline("composeMain", code);
-  vkDestroyPipeline(gpu.handle, std::exchange(composite_, replacement), nullptr);
+  std::array<std::span<const std::uint32_t>, names.size()> code{};
+  for (std::size_t i = 0; i < modules.size(); ++i) {
+    const auto entry = std::ranges::find(modules, names[i], &ShaderModule::entry);
+    if (entry == modules.end() || entry->signature != interfaces[i] || entry->code.empty() ||
+        entry->code.front() != 0x07230203U) {
+      fail(2, "SHADER_LAYOUT", std::string(names[i]) + ": reflected SPIR-V interface changed");
+    }
+    code[i] = entry->code;
+  }
+  struct Swap {
+    VkDevice device;
+    std::array<VkPipeline, 8> handles{};
+    ~Swap() {
+      for (auto handle : handles) {
+        if (handle) {
+          vkDestroyPipeline(device, handle, nullptr);
+        }
+      }
+    }
+  } pending{gpu.handle};
+  auto& next = pending.handles;
+  const std::array targets{&composite_,  &ao_,  &cull_,  &sky_pipeline_,
+                           &projection_, &sun_, &shade_, &reflect_};
+  for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
+    next[i] = compute_pipeline(names[i], code[i]);
+  }
+  if (modules.size() > 1) {
+    graphics_pipeline(Pass::shadow, next[5], code[6], code[7]);
+    graphics_pipeline(Pass::scene, next[6], code[5], code[7]);
+    graphics_pipeline(Pass::reflection, next[7], code[5], code[8]);
+    sky_light_ = {};
+  }
+  // Draw has waited for the prior submission's fence. No calls that can
+  // fail below this point. On creation failure Swap owns only candidates.
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    if (next[i]) {
+      std::swap(*targets[i], next[i]);
+    }
+  }
 }
 
-void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target) const {
+void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
+                                  std::span<const std::uint32_t> vertex,
+                                  std::span<const std::uint32_t> fragment) const {
   const bool shadow_only = pass == Pass::shadow;
   const bool reflection = pass == Pass::reflection;
-  const auto code = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
-                                : std::span<const std::uint32_t>(spirv::vertexMain);
-  const Shader vs(gpu.handle, code);
-  const Shader fs(gpu.handle, reflection ? std::span<const std::uint32_t>(spirv::reflectionMain)
-                                         : std::span<const std::uint32_t>(spirv::pixelMain));
+  if (vertex.empty()) {
+    vertex = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
+                         : std::span<const std::uint32_t>(spirv::vertexMain);
+    fragment = reflection ? std::span<const std::uint32_t>(spirv::reflectionMain)
+                          : std::span<const std::uint32_t>(spirv::pixelMain);
+  }
+  const Shader vs(gpu.handle, vertex);
+  const Shader fs(gpu.handle, fragment);
   const std::array shaders{
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, shadow_only ? "shadowMain" : "vertexMain"),
       fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, reflection ? "reflectionMain" : "pixelMain")};
