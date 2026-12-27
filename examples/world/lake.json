@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "lake-01",
+  "op": "lake",
+  "center_mm": [0, 0],
+  "radius_mm": 7000,
+  "depth_mm": 1400,
+  "level_mm": -400,
+  "falloff": "smooth"
+}

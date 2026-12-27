@@ -17,7 +17,7 @@ Wind Engine is an **agent-first C++20 / Vulkan 1.3 3D game engine**. Every archi
    * Default robot geometry & pivots: `docs/agents/default-robot-spec.json`
 
 2. **Never commit personal data or local machine paths.**
-   * Zero real names, usernames, emails, absolute `/home/...` paths, tokens, or private logs in code, docs, comments, tests, or commit messages.
+   * Zero real names, usernames, emails, absolute user-directory paths, tokens, or private logs in code, docs, comments, tests, or commit messages.
    * Never commit unlicensed third-party assets or unverified binaries. Every external asset must have a manifest entry with license and SHA-256 hash.
 
 3. **Respect the strict CPU / GPU split.**

@@ -1,0 +1,148 @@
+{
+  "rendercheck": {
+    "command": [
+      "build/release/bin/rendercheck",
+      "--validate",
+      "--max-vram-mb",
+      "8",
+      "--out",
+      "runs/build/acceptance/rendercheck-partial"
+    ],
+    "exit": 4,
+    "stderr": "VRAM_CAP Local memory cap or 1 GiB headroom would be violated\n",
+    "output_published": false,
+    "stdout": {
+      "allocation_bytes": 4915200,
+      "budget_checks": 4,
+      "budget_source": "VK_EXT_memory_budget",
+      "camera_pose": {
+        "eye_m": [
+          4.800000190734863,
+          -9.600000381469727,
+          4.349999904632568
+        ],
+        "far_m": 100.0,
+        "near_m": 0.10000000149011612,
+        "target_m": [
+          0.0,
+          0.0,
+          1.899999976158142
+        ],
+        "vertical_fov_deg": 30.0
+      },
+      "changed_moving_pixels": 0,
+      "code": "VRAM_CAP",
+      "device": "NVIDIA GeForce RTX 4070 Ti",
+      "elapsed_ms": 142.704828,
+      "exit_code": 4,
+      "file": "examples/calibration/scene.json",
+      "frame_ms": 0.0,
+      "gpu_ms": 0.0,
+      "hashes": {},
+      "motion_sample_ticks": 0,
+      "motion_tick": 0,
+      "object_ids": {
+        "east": 1079210556,
+        "tower": 1422345314,
+        "west": 1793673646
+      },
+      "op_id": "",
+      "playing": true,
+      "pointer": "",
+      "presented_frames": 0,
+      "rejected_bytes": 2457600,
+      "rejected_reloads": 0,
+      "reload_vram_bytes": [],
+      "samples": 0,
+      "scene_reloads": 0,
+      "schema": 1,
+      "shadows": true,
+      "status": "error",
+      "sync_errors": 0,
+      "tick": 0,
+      "tip_displacement_m": 0.0,
+      "validate_sync": true,
+      "validation_errors": 0,
+      "validation_message_id": "",
+      "validation_warnings": 0,
+      "vram_budget_bytes": 8369012736,
+      "vram_cap_bytes": 8388608,
+      "vram_peak_bytes": 8585216,
+      "vram_used_bytes": 8585216,
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    }
+  },
+  "wind_editor": {
+    "command": [
+      "build/release/bin/wind_editor",
+      "--validate",
+      "--max-vram-mb",
+      "8",
+      "--out",
+      "runs/build/acceptance/wind_editor-partial"
+    ],
+    "exit": 4,
+    "stderr": "VRAM_CAP Local memory cap or 1 GiB headroom would be violated\n",
+    "output_published": false,
+    "stdout": {
+      "allocation_bytes": 4915200,
+      "budget_checks": 4,
+      "budget_source": "VK_EXT_memory_budget",
+      "camera_pose": {
+        "eye_m": [
+          4.800000190734863,
+          -9.600000381469727,
+          4.349999904632568
+        ],
+        "far_m": 100.0,
+        "near_m": 0.10000000149011612,
+        "target_m": [
+          0.0,
+          0.0,
+          1.899999976158142
+        ],
+        "vertical_fov_deg": 30.0
+      },
+      "changed_moving_pixels": 0,
+      "code": "VRAM_CAP",
+      "device": "NVIDIA GeForce RTX 4070 Ti",
+      "elapsed_ms": 200.29526,
+      "exit_code": 4,
+      "file": "examples/calibration/scene.json",
+      "frame_ms": 0.0,
+      "gpu_ms": 0.0,
+      "hashes": {},
+      "motion_sample_ticks": 0,
+      "motion_tick": 0,
+      "object_ids": {
+        "east": 1079210556,
+        "tower": 1422345314,
+        "west": 1793673646
+      },
+      "op_id": "",
+      "playing": true,
+      "pointer": "",
+      "presented_frames": 0,
+      "rejected_bytes": 2457600,
+      "rejected_reloads": 0,
+      "reload_vram_bytes": [],
+      "samples": 0,
+      "scene_reloads": 0,
+      "schema": 1,
+      "shadows": true,
+      "status": "error",
+      "sync_errors": 0,
+      "tick": 0,
+      "tip_displacement_m": 0.0,
+      "validate_sync": true,
+      "validation_errors": 0,
+      "validation_message_id": "",
+      "validation_warnings": 0,
+      "vram_budget_bytes": 8356888576,
+      "vram_cap_bytes": 8388608,
+      "vram_peak_bytes": 8585216,
+      "vram_used_bytes": 8585216,
+      "world_hash": "fnv1a64:a210e44f47d93f62"
+    }
+  }
+}

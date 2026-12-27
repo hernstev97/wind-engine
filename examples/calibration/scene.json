@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "commands": [
+    {"schema": 1, "id": "tower", "op": "place", "prefab": "rotor", "position_mm": [0, 0, 0]},
+    {"schema": 1, "id": "west", "op": "place", "prefab": "beacon", "position_mm": [-2350, -600, 0]},
+    {"schema": 1, "id": "east", "op": "place", "prefab": "marker", "position_mm": [2280, 350, 0]},
+    {"schema": 1, "id": "start", "op": "play"}
+  ]
+}

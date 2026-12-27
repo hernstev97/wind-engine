@@ -1,0 +1,716 @@
+{
+  "device": "NVIDIA GeForce RTX 4070 Ti",
+  "image_size": [
+    960,
+    540
+  ],
+  "views": 3,
+  "msaa": 4,
+  "budget_source": "VK_EXT_memory_budget",
+  "warmup_ms_excluded": 307.10781,
+  "validation_during_series": false,
+  "timing": "spawn through process exit, including write and LodePNG readback",
+  "scene_sha256": "d9854a1a6a0f9e3d548214074b10e231b1a1fb175e4e5282445fdcb9db965807",
+  "views_sha256": "19d0da4773bf680f5ebe6e483a4e604c9993b42385bbc5a28b98515507f46a67",
+  "binaries_sha256": {
+    "rendercheck": "0b8e030eedfad0dd32f748ff88777282a00a2d33d33f4cb620243ba9c8d2079f",
+    "wind_editor": "29b077d241842df7e93bdee82837763c2045ac18f293f1e0b88654c7f09a495a",
+    "worldctl": "b37ab2cf9139c3905b269a710cbe0ddebc79cc6d0f2b398a75e1ba6eae1d87d0"
+  },
+  "samples": [
+    {
+      "exit_code": 0,
+      "tick": 1,
+      "world_hash": "fnv1a64:b1295d3d285ae399",
+      "changed_moving_pixels": 4847,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8386183168,
+      "budget_checks": 22,
+      "wall_ms": 323.813054,
+      "gpu_ms": [
+        0.31884799999999996,
+        0.290016,
+        0.385856
+      ],
+      "rgb_sha256": [
+        "86baa6da1b3bd772d9ac302e884937916898fc54f5bf754672f71a5a0988eb66",
+        "07ae214f23c696cba50ca3250bed8d86e9a5cd9c0d0d5f892f36c27c14c1cd25",
+        "3b308e9f60dfc5346d5f29a6aa8075e34db5499367af736fb493c366642b464f"
+      ],
+      "report_sha256": "d27412df88291a1d313df488d5edf249a0ab100413525208a75b1ca8fd430f7a"
+    },
+    {
+      "exit_code": 0,
+      "tick": 2,
+      "world_hash": "fnv1a64:621dcbb3f4b44670",
+      "changed_moving_pixels": 4837,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8386510848,
+      "budget_checks": 22,
+      "wall_ms": 323.162516,
+      "gpu_ms": [
+        0.318976,
+        0.28620799999999996,
+        0.298656
+      ],
+      "rgb_sha256": [
+        "c47694230d8542148ea20da60b4d114bbdb10086956164b1b9dff860862469e4",
+        "8f7196ffb77670d3f54930a5635b8862c5c5842b52a3e9b1353acfb6f74bd329",
+        "32a42399b7fd2e9076f4f74fe189be0d3b63ebffea33ce831bab631fa92afb63"
+      ],
+      "report_sha256": "82f06edb730e05f76d0ba1aac72aaa60338fa4f0d86fa363134db032b08ce817"
+    },
+    {
+      "exit_code": 0,
+      "tick": 3,
+      "world_hash": "fnv1a64:6d65a9f5a0c2dd4f",
+      "changed_moving_pixels": 4836,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8386510848,
+      "budget_checks": 22,
+      "wall_ms": 324.147197,
+      "gpu_ms": [
+        0.41292799999999996,
+        0.285504,
+        0.30857599999999996
+      ],
+      "rgb_sha256": [
+        "dedc5d4aa6605d394541aae97fd914031f9b50a0317698a82907a17d170dbadc",
+        "8fa10899b730e2c5c277a7039f383a9c9c6dc05e77ecc12a54bbf8669a80b49e",
+        "1febff2e9e09307d6788d821590ff4beecb3b3518db05877be037048e5a7bbef"
+      ],
+      "report_sha256": "a2cecef3f18183ca5d603251befa0614cf8d169a8fff1c9a7a53121cc6427f1d"
+    },
+    {
+      "exit_code": 0,
+      "tick": 4,
+      "world_hash": "fnv1a64:f496cdf3093d61f6",
+      "changed_moving_pixels": 4851,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8290762752,
+      "budget_checks": 22,
+      "wall_ms": 309.668643,
+      "gpu_ms": [
+        0.34975999999999996,
+        0.29184,
+        0.312256
+      ],
+      "rgb_sha256": [
+        "973a27236bc3b082b80e913e15f58d7d15fb5070fd3032d685adc74628c87f18",
+        "63c389913fa7153186a1789569d5de1bd96800b93e10c717084f38d6771121bd",
+        "f92ab97f2665f353f74d79d7f7ae3849888a9b36aa475d84351c3f5a034fa586"
+      ],
+      "report_sha256": "2be0f896691af08fe050a05ea84f2a7fee04afce395036c1ea02d469849cefbb"
+    },
+    {
+      "exit_code": 0,
+      "tick": 5,
+      "world_hash": "fnv1a64:4abcb51aac7fb0bd",
+      "changed_moving_pixels": 4847,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8299806720,
+      "budget_checks": 22,
+      "wall_ms": 299.949085,
+      "gpu_ms": [
+        0.319648,
+        0.284288,
+        0.29231999999999997
+      ],
+      "rgb_sha256": [
+        "9bf7aa30cc12f64783df524d52c3b72a500bf1a7bccd47a1f345e40f6c48bec5",
+        "aca6b39756155d4584115de525e66de2b4bed256e08f82d8fe15a241cf94191f",
+        "0676798b094461b5ddd25af185cb1357ac5258140a45ad6352891e693fae85f5"
+      ],
+      "report_sha256": "a344549c507e33567a2f31aa72f1f757edf50aad09aa42668934f95fa2cde5ee"
+    },
+    {
+      "exit_code": 0,
+      "tick": 6,
+      "world_hash": "fnv1a64:42b798eb46eb32d4",
+      "changed_moving_pixels": 4844,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8299806720,
+      "budget_checks": 22,
+      "wall_ms": 309.004061,
+      "gpu_ms": [
+        0.319616,
+        0.290528,
+        0.292064
+      ],
+      "rgb_sha256": [
+        "85febf0d718e3f3e524b3ea981be019888bbd47149a0df7b55fe5b46664f658b",
+        "d39a69341dfee5c187fe06eb7f1ca962077e104596d9129b308367b9aed2596d",
+        "f4fb5bbbd13dafb0d1c2dc4cc2e72c7f08baa71596219d527158f21a1c023bbc"
+      ],
+      "report_sha256": "f9dce5b6bb3f7e628b3a7789a809daa715f8d457a56fef6c600f1993c8e1d617"
+    },
+    {
+      "exit_code": 0,
+      "tick": 7,
+      "world_hash": "fnv1a64:4abcf8bb793afa83",
+      "changed_moving_pixels": 4847,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8326021120,
+      "budget_checks": 22,
+      "wall_ms": 314.195266,
+      "gpu_ms": [
+        0.32716799999999996,
+        0.28499199999999997,
+        0.291296
+      ],
+      "rgb_sha256": [
+        "6c7df79dc6cdfb595a879b665432f3bb181160325404b9e2f45760cb69055cdd",
+        "3dea217ea56f048911cac61817fb0072b63514869a1ecc835c535a5daa2dc972",
+        "fc049fd8b869c0a6c259b340eda4c8b83f55d4b408b59a9a0b15ae87f65967a4"
+      ],
+      "report_sha256": "4bfb990160357653fc91083d2cb451d2d429d08ce52c228366de99b607767944"
+    },
+    {
+      "exit_code": 0,
+      "tick": 8,
+      "world_hash": "fnv1a64:ed5ec709db09804a",
+      "changed_moving_pixels": 4850,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8326545408,
+      "budget_checks": 22,
+      "wall_ms": 449.279984,
+      "gpu_ms": [
+        0.319872,
+        0.286528,
+        0.305728
+      ],
+      "rgb_sha256": [
+        "1b56ca7c5422cfce65389cbf104341d977dd49452408043b9561c163c54e86ed",
+        "f4728c360cf34fb188390665feda66d7282c499321c7fc88c7bec474a1f19472",
+        "cab80a87948a49529be6c41253ca6004c6cff0e5736cda88ede0d5d3a2ae6a34"
+      ],
+      "report_sha256": "faea379f66c2bdd83a11f2726298a5510ba58373f1f40f42aeed886dfb37a42f"
+    },
+    {
+      "exit_code": 0,
+      "tick": 9,
+      "world_hash": "fnv1a64:41acd9f12237c0a1",
+      "changed_moving_pixels": 4852,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8300986368,
+      "budget_checks": 22,
+      "wall_ms": 298.010714,
+      "gpu_ms": [
+        0.317952,
+        0.294336,
+        0.29968
+      ],
+      "rgb_sha256": [
+        "79e2885a4ea5e12fc023142a2afae190c8465d3877eb5bbd8ad56b8684db2dc0",
+        "d11c481e10e24fb460a00f54826937199ca9f760240108287a4702c0fce40e85",
+        "142dbf18f8ec4dbccb506f9ac44e37b9409dbdd047b48392cd9c7a58636558e5"
+      ],
+      "report_sha256": "487432ff1320b04958ff6562b11aa5d8617dc5257d216febc65336919e3c6c10"
+    },
+    {
+      "exit_code": 0,
+      "tick": 10,
+      "world_hash": "fnv1a64:2806b7c866cf18f7",
+      "changed_moving_pixels": 4839,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8300986368,
+      "budget_checks": 22,
+      "wall_ms": 316.417967,
+      "gpu_ms": [
+        0.316768,
+        0.287616,
+        0.296832
+      ],
+      "rgb_sha256": [
+        "e6dff28c48b3e641ab2d401db9da4b2a86f740bc1d90b7d36ed8b033e5143e1f",
+        "301c41e4e3ee2e08f7941e7d1e8a203f9395b10770ae7188d8c25a452e97573d",
+        "e6e4b22afb493ebc3720258b1e0d24cdd0fca7e786026595f37c657e0bcecfe7"
+      ],
+      "report_sha256": "51fe4fd15d0285ae1f9fc08f31908155ad48f21a59cfd22ea68e94e0555ace46"
+    },
+    {
+      "exit_code": 0,
+      "tick": 11,
+      "world_hash": "fnv1a64:a5f28b84bf15a738",
+      "changed_moving_pixels": 4846,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8302231552,
+      "budget_checks": 22,
+      "wall_ms": 306.224682,
+      "gpu_ms": [
+        0.316928,
+        0.284288,
+        0.29036799999999996
+      ],
+      "rgb_sha256": [
+        "23c09cb4750f473fa3a427b2075f87164fc39338c00449d5942c6d5b5e6fd7af",
+        "86fb4a87d75ca07e5ef46a2ab660fa278eea112ae2c655a3cc02437647563685",
+        "773fda6ee8237c1be34da5e8a33832b0adfc4ca509e2b0338436d2fa52023337"
+      ],
+      "report_sha256": "067677f6a8b3d977417426c9d8e45b462673f60707ca2e16830480aa51bd39a4"
+    },
+    {
+      "exit_code": 0,
+      "tick": 12,
+      "world_hash": "fnv1a64:865f7b7d1af252c1",
+      "changed_moving_pixels": 4847,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8302231552,
+      "budget_checks": 22,
+      "wall_ms": 305.3682,
+      "gpu_ms": [
+        0.32064,
+        0.28815999999999997,
+        0.290464
+      ],
+      "rgb_sha256": [
+        "1eeadde73c0c6bf07d19403d017c8b23942939763c6651708c07cabe824717e8",
+        "27906e19a5072eeb1c591ca1a6306cc92e4c444ec8a288965eab346741527a4b",
+        "2829328e3db38e2eb60f38184758ef8d1ebbafebc393051286efb73ff32e108c"
+      ],
+      "report_sha256": "25d4960c3b1a03d1d6779f4782a65b229f11a968c762eee5af141edc219c925c"
+    },
+    {
+      "exit_code": 0,
+      "tick": 13,
+      "world_hash": "fnv1a64:fc6d2db312c2436a",
+      "changed_moving_pixels": 4842,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8302231552,
+      "budget_checks": 22,
+      "wall_ms": 318.102627,
+      "gpu_ms": [
+        0.317824,
+        0.286016,
+        0.295744
+      ],
+      "rgb_sha256": [
+        "90898b5a2af8cd7a8e73ed774fcd93a4a5aac0c8a9ce7b46a85c6787223dd1b9",
+        "70b263984ccd35b6bb431dffa5b41afe1888905c3fe4f0b88ae3c977d9ded161",
+        "5c341c6c6bc4273a4a7533f5a70e485eaab4ab668d0984d9d945b8c7628976dd"
+      ],
+      "report_sha256": "5787b3d1ed82c3501d71f9cf259db0e84336ac26d5bc2c66f7be873cd4ccc80c"
+    },
+    {
+      "exit_code": 0,
+      "tick": 14,
+      "world_hash": "fnv1a64:6d606747a808fbeb",
+      "changed_moving_pixels": 4843,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8327266304,
+      "budget_checks": 22,
+      "wall_ms": 310.414358,
+      "gpu_ms": [
+        0.323328,
+        0.287328,
+        0.29247999999999996
+      ],
+      "rgb_sha256": [
+        "6a58d233d9c40267ebdd0e344ef2003fd8e201bf2c4a2bdaf841b7942b3fd35b",
+        "53a221d8913d4e64a164f54d0e5cb96efa008879debbe93a85b2270f09ee8763",
+        "bc2a40c86ba5783382e996c04996ba9b7e52a51d781b8ee27de8142a86eb0aa0"
+      ],
+      "report_sha256": "182c89b2271ac5d154bbac98e9ba8f43c1af9e007174cbe435c21db61456f7ed"
+    },
+    {
+      "exit_code": 0,
+      "tick": 15,
+      "world_hash": "fnv1a64:dccb02f43252c71c",
+      "changed_moving_pixels": 4850,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8302100480,
+      "budget_checks": 22,
+      "wall_ms": 327.444551,
+      "gpu_ms": [
+        0.32832,
+        0.325984,
+        0.292128
+      ],
+      "rgb_sha256": [
+        "5737d5b04385d2048d7f5e573d6dfb634c04d3938957eba368ff2926d18d9dd6",
+        "0e4d4e93fa3e0158a8baf81c71d671418bb69afd0cb27562d0f2392906ee335a",
+        "56138beba8da411fc810f27fd8b13715b110293e6b1ffcf656650482bb0d54fe"
+      ],
+      "report_sha256": "dbfc7855edd3ee7a8138691267f31a6b6dff8200d6e00757bda5c792265bd1e8"
+    },
+    {
+      "exit_code": 0,
+      "tick": 16,
+      "world_hash": "fnv1a64:e0bcf47f143bc0c5",
+      "changed_moving_pixels": 4837,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373403648,
+      "budget_checks": 22,
+      "wall_ms": 306.741692,
+      "gpu_ms": [
+        0.31839999999999996,
+        0.284512,
+        0.290848
+      ],
+      "rgb_sha256": [
+        "15827dfdd84eb02171d3d3046f50430b212b83909e20f19bc0273ad38f8ae94a",
+        "965adaf58b15916cf879d4f5d705c4a3d3aa7b7df809b8f1e136b7f124683e2f",
+        "1b20c69ad433b833dce7806f36a04d729b13a65778c0e2de7ba4212b92cf1629"
+      ],
+      "report_sha256": "43d8400361be57a1eb0bb96aebefde771eaf5bc3e3cc87a5ba29878534282c8f"
+    },
+    {
+      "exit_code": 0,
+      "tick": 17,
+      "world_hash": "fnv1a64:d4ad7e026bad703e",
+      "changed_moving_pixels": 4845,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373403648,
+      "budget_checks": 22,
+      "wall_ms": 302.344255,
+      "gpu_ms": [
+        0.31888,
+        0.283776,
+        0.294688
+      ],
+      "rgb_sha256": [
+        "a5f1246b7a04e4524176aec9c0aa8d33c7d913ff9551b66dd9fea86f358f7d94",
+        "4e1d1ca2b4370f7cc0814ffd3da3c42e8139a3a5e26f185992cd20673bc41d8e",
+        "68aa2253698269f3c4e1cc2f333da088139d45edff4939ee9a6d8511caa7c592"
+      ],
+      "report_sha256": "83fa187dad47c1b7083ea479263f13629207bf45212d6853b3a7b8c11bb1ae3e"
+    },
+    {
+      "exit_code": 0,
+      "tick": 18,
+      "world_hash": "fnv1a64:41af5cf6b13cd26f",
+      "changed_moving_pixels": 4851,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373403648,
+      "budget_checks": 22,
+      "wall_ms": 329.595144,
+      "gpu_ms": [
+        0.31872,
+        0.295072,
+        0.29552
+      ],
+      "rgb_sha256": [
+        "97a02f0776ed4a3d0680dc45eb4f6ca5a94d118b16d43b49c489dd5b0e799b11",
+        "d9de0ea7117d88d85a4345b1d281b785ee69d0e75a2ca026a524c060417c7a2a",
+        "fb331132a481dd32ec596e333f22f2d68b681b75abc5ac279c0022ea51be257f"
+      ],
+      "report_sha256": "8afbbc97ec940d781c73c65abdba0f718fd4a452df7d15b06fee5b2705ca821f"
+    },
+    {
+      "exit_code": 0,
+      "tick": 19,
+      "world_hash": "fnv1a64:8be20d04c3ecc890",
+      "changed_moving_pixels": 4838,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373534720,
+      "budget_checks": 22,
+      "wall_ms": 305.153861,
+      "gpu_ms": [
+        0.319584,
+        0.283808,
+        0.291008
+      ],
+      "rgb_sha256": [
+        "45eb0898ffac38c138af058134aa5b900ac0ec342cf1f99894489a8e0b217577",
+        "dfead12f2dcf23b8da40c9674db8f16086130622f20ddb62b4d23e235da2bad6",
+        "65117a233b8755d6aa807f70bda95bddc7a1c11d0cc7448f1f27838710982d43"
+      ],
+      "report_sha256": "b992b6da88947eaedaabfd865cf469c895cfa8c0f7d739c768eaf262afdd3803"
+    },
+    {
+      "exit_code": 0,
+      "tick": 20,
+      "world_hash": "fnv1a64:dcd11dcf7859a420",
+      "changed_moving_pixels": 4845,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373534720,
+      "budget_checks": 22,
+      "wall_ms": 311.439922,
+      "gpu_ms": [
+        0.32223999999999997,
+        0.288032,
+        0.337728
+      ],
+      "rgb_sha256": [
+        "d27b85bd04c21374a0726e7d936e91ddbd77e437908a6baba7743a6766c041eb",
+        "cb70faae5f8974fc78a6eb18cea4c20d1efd760f9bfd5fd036c7a0bb9d8d23c3",
+        "315b062ded5b2ecc3f24dc1a7b9eb4f9aea50b4e3e4797119a9c48769048c2db"
+      ],
+      "report_sha256": "8451b96298dd6fd8383c88b1cbbb5909529615077ed8c5a6a8b595b96e8d7b75"
+    },
+    {
+      "exit_code": 0,
+      "tick": 21,
+      "world_hash": "fnv1a64:33d07525e003acff",
+      "changed_moving_pixels": 4835,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8398700544,
+      "budget_checks": 22,
+      "wall_ms": 304.436045,
+      "gpu_ms": [
+        0.31779199999999996,
+        0.287072,
+        0.294784
+      ],
+      "rgb_sha256": [
+        "72997bf8f068385fa5a8a53af0d2d9ec978eb537b56aefa3d3ec4addd2622e6a",
+        "57fdae85a0674bcb12cf04078531b08a13c16384a60a000fb8ddb056e74b77ac",
+        "d06f9f9b6c74b83fe308f2b9c18a6e8dda4936c122ed942e6aa06b2d636d7a87"
+      ],
+      "report_sha256": "7fa9ef97ef1f9b1da282f9097b4ca0644d83348f0dc10cf650ae6aa780da7a87"
+    },
+    {
+      "exit_code": 0,
+      "tick": 22,
+      "world_hash": "fnv1a64:9d6c71ef69c9b592",
+      "changed_moving_pixels": 4842,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373534720,
+      "budget_checks": 22,
+      "wall_ms": 312.127143,
+      "gpu_ms": [
+        0.318432,
+        0.294656,
+        0.29968
+      ],
+      "rgb_sha256": [
+        "62f927f45744ee117ce4b2058b586884c7bb3627ffc9f7789db1d30f58233748",
+        "eba885a12b94095216ed995caaa7f25613a38444b3cbb40cba3bb1a7689a11d1",
+        "9335e58414aef86c4b255ecd004ffc67ba07b3b6393112c323afef0700391bff"
+      ],
+      "report_sha256": "92177f670550e66741f13e2344e2af9b84a118f5db360d3f056384f47d43e813"
+    },
+    {
+      "exit_code": 0,
+      "tick": 23,
+      "world_hash": "fnv1a64:ef9d3240b1282cc9",
+      "changed_moving_pixels": 4829,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373534720,
+      "budget_checks": 22,
+      "wall_ms": 308.569166,
+      "gpu_ms": [
+        0.315872,
+        0.292064,
+        0.29935999999999996
+      ],
+      "rgb_sha256": [
+        "59f195c7ddbee75ee25a9090df4f26ce85be3292e009e56b15eecf099ddefc38",
+        "9052a0cbf815ea419c8c9dde374852d2804244e4779a1212cd55b4365e78b9e8",
+        "e1372dcfada78b8c91cfc8ef544026b34c54685ef1b494fb30ccdbc1e14c5864"
+      ],
+      "report_sha256": "ef5ec924708ead34b1a64a24745c2f829da6094536ff05aa4dcf645f5c6c918e"
+    },
+    {
+      "exit_code": 0,
+      "tick": 24,
+      "world_hash": "fnv1a64:ae9d3692a0237484",
+      "changed_moving_pixels": 4847,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373534720,
+      "budget_checks": 22,
+      "wall_ms": 307.946571,
+      "gpu_ms": [
+        0.31657599999999997,
+        0.28460799999999997,
+        0.29526399999999997
+      ],
+      "rgb_sha256": [
+        "70e24bbae5f72096fb80af060989991bb056cee37a7c3d068cc5c9d176836bbf",
+        "be36e120017416a1a4d1c147d1e255089bfd721486303281a0bfd71fad7b721e",
+        "69c00105a27cb2b696d8daf0dbfd44f032624a16cddf1e9ee500da9463718539"
+      ],
+      "report_sha256": "c468487d13ed65c193c9fa8856617fb55d7af49c402757cd53c181f5806ac828"
+    },
+    {
+      "exit_code": 0,
+      "tick": 25,
+      "world_hash": "fnv1a64:2cc673731903bbb3",
+      "changed_moving_pixels": 4839,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373207040,
+      "budget_checks": 22,
+      "wall_ms": 311.396657,
+      "gpu_ms": [
+        0.31734399999999996,
+        0.284128,
+        0.29942399999999997
+      ],
+      "rgb_sha256": [
+        "a23516d9cf8a34a5652c3c26f36654fbdcb8f9be64adf62a380e23c537dcd306",
+        "7795efaf81df7f08d7b98112347ceb52d5797be25f351fb26cdee79462d9db90",
+        "3111552fdcb5555405d68a1830cef3de214824044e4e2d7cf818e0b21af92d02"
+      ],
+      "report_sha256": "658f28fb68909817aa6b7c9f31389ad5b56261b12dd2ce4bae782f2d8a0b9c0a"
+    },
+    {
+      "exit_code": 0,
+      "tick": 26,
+      "world_hash": "fnv1a64:4c6d0f8616effb66",
+      "changed_moving_pixels": 4855,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373207040,
+      "budget_checks": 22,
+      "wall_ms": 318.178594,
+      "gpu_ms": [
+        0.33008,
+        0.28559999999999997,
+        0.30403199999999997
+      ],
+      "rgb_sha256": [
+        "a7ee02843911a53441b8a597256418f1db168b79a0b75d1ff289222aa6833767",
+        "d445057b6d09858cf3934d5dff95f32637bc67d4a29c2ec31065c557f243758b",
+        "5183a69fcdeeaccc678af149e9de0799e0e6118a5b7e90477892adf9bf07d672"
+      ],
+      "report_sha256": "f206e3a5b024ee5ef2c98726159bcb9ed02811adb9e145f84cfff864abbbba2a"
+    },
+    {
+      "exit_code": 0,
+      "tick": 27,
+      "world_hash": "fnv1a64:2f2d883ae5ea11ed",
+      "changed_moving_pixels": 4851,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8373207040,
+      "budget_checks": 22,
+      "wall_ms": 356.407789,
+      "gpu_ms": [
+        0.337952,
+        0.292192,
+        0.290528
+      ],
+      "rgb_sha256": [
+        "06f15f88af85ab79a1aedbc70c37a356f3276973760f12f08471ecc6c6bc383d",
+        "e31d544e40a3eb5bb20fffd3ff46ae87630dafe93baf271942526a10fb080833",
+        "afff531b36f33100f54289620ee8cc8c5f76354f2a3362d663c890824a0d066f"
+      ],
+      "report_sha256": "fc9515fbf459702581587b148242adf98ae3285de13d4343bfb5525b57887b28"
+    },
+    {
+      "exit_code": 0,
+      "tick": 28,
+      "world_hash": "fnv1a64:65debeb3e61bd008",
+      "changed_moving_pixels": 4854,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8369012736,
+      "budget_checks": 22,
+      "wall_ms": 301.633946,
+      "gpu_ms": [
+        0.31673599999999996,
+        0.28499199999999997,
+        0.290144
+      ],
+      "rgb_sha256": [
+        "ac37ef72f781585ff84508ad584b317434ccedbf2cf753f62c0a4dc1ea15fdd3",
+        "38c7ef2c458e9b7025f0e4b03a95d923cbaaef5648f6b166ea1613f7f0443e5d",
+        "45beec2e53f74a75c59273103625166a250d7931c04a88da8b924562e3fee5e4"
+      ],
+      "report_sha256": "1330cb8564f07a61ac298b00aca9cf76edf709f72e43ea26b70ba5ee9dca2115"
+    },
+    {
+      "exit_code": 0,
+      "tick": 29,
+      "world_hash": "fnv1a64:d18cc89d07baa787",
+      "changed_moving_pixels": 4857,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8369340416,
+      "budget_checks": 22,
+      "wall_ms": 315.732295,
+      "gpu_ms": [
+        0.31734399999999996,
+        0.286112,
+        0.292992
+      ],
+      "rgb_sha256": [
+        "f975d560f69ec6f51b287c1b9f6618ec8e63018197c94ec2b822982d4d109064",
+        "547af42f3c7d79be8e3e1efe13f41819fb727d7ebfb605daa1f1d7a72e4b644c",
+        "6efbd1723c875e24d697c5ff313a1b1c67dca7f8fc04e42d910f5863f082dc16"
+      ],
+      "report_sha256": "cc26147e7ed6b3fe379a1efb85c3c5fe2c194daa5324163e31b5f838859f0197"
+    },
+    {
+      "exit_code": 0,
+      "tick": 30,
+      "world_hash": "fnv1a64:ce8f5866d8181299",
+      "changed_moving_pixels": 4840,
+      "tip_displacement_m": 0.12955740094184875,
+      "vram_used_bytes": 105119744,
+      "vram_peak_bytes": 105119744,
+      "vram_budget_bytes": 8369340416,
+      "budget_checks": 22,
+      "wall_ms": 307.283505,
+      "gpu_ms": [
+        0.383552,
+        0.287296,
+        0.29391999999999996
+      ],
+      "rgb_sha256": [
+        "ee9b8f7d654675aa8eaf18871f33c595f8e61a5b1f07c7668815e6e0a6f11e4b",
+        "a9b59e5d023115fdf6bddf3d31296d7bb7064ae0ba782413ec51089b175b4b0d",
+        "e727575ad1a667243c07cd61cff431698b68755770e8513bef286b0a0e650b39"
+      ],
+      "report_sha256": "31f8d78e1bcb6ef1adba33dc8c1d71a8bd70bb29bcb854c60aff0210c22c46e9"
+    }
+  ],
+  "nearest_rank_p95_ms": 356.407789,
+  "limit_ms_exclusive": 2000,
+  "peak_bytes": 105119744,
+  "minimum_headroom_bytes": 8185643008
+}

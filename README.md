@@ -18,6 +18,42 @@ Currently in **Phase 0 (14-Day Vertical Spike)** — proving the core architectu
 
 See [docs/human/roadmap.md](docs/human/roadmap.md) for the phase plan and exit criteria.
 
+## Run the foundation on Linux
+
+The first milestone includes the world command processor, Jolt simulation,
+an SDL3 calibration window and three-view Vulkan captures. Run commands from
+the repository root. Start with Clang and its format/tidy tools, CMake 3.25+,
+Ninja, sccache, mold, binutils and Python 3.12+.
+
+```sh
+python3 scripts/setup_deps.py --cpu-only
+cmake --preset cpu-only
+cmake --build --preset cpu-only -j 12
+ctest --preset cpu-only
+build/cpu-only/bin/worldctl validate examples/calibration/scene.json
+```
+
+For graphics, add the SDL platform development packages, `spirv-val`, a
+Vulkan 1.3 loader and a hardware driver. Explicit setup verifies and caches
+the pinned Slang release and Khronos validation layer. Builds run offline.
+
+```sh
+python3 scripts/setup_deps.py
+cmake --preset release
+cmake --build --preset release -j 12
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+build/release/bin/rendercheck capture examples/calibration/scene.json --tick 0 --validate --verify-motion
+build/release/bin/wind_editor examples/calibration/scene.json --watch --validate
+```
+
+Close the editor before running another GPU command. See the
+[capture guide](docs/agents/rendercheck.md) for the buffer formats, proof
+scripts and benchmark procedure. The [world guide](docs/agents/world-data.md)
+shows apply, undo, redo, save and replay. See the
+[dependency guide](docs/agents/dependencies.md) for host and license details.
+The [WIND-1 results](reports/wind-1/README.md) include before and after images,
+per-run timings, validation diagnostics and the two independent reviews.
+
 ## Documentation
 
 Wind Engine maintains two dedicated documentation tracks:

@@ -1,0 +1,73 @@
+#pragma once
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include <wind/render/renderer.hpp>
+
+namespace wind::render::detail {
+using world::Vec3;
+
+inline Vec3 operator+(Vec3 a, Vec3 b) {
+  return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+inline Vec3 operator-(Vec3 a, Vec3 b) {
+  return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+inline Vec3 operator*(Vec3 a, float b) {
+  return {a.x * b, a.y * b, a.z * b};
+}
+inline float dot(Vec3 a, Vec3 b) {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+inline Vec3 cross(Vec3 a, Vec3 b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+inline Vec3 unit(Vec3 a) {
+  return a * (1.0F / std::sqrt(dot(a, a)));
+}
+
+struct Surface {
+  Vec3 rgb;
+  float roughness;
+};
+
+struct Vertex {
+  Vec3 position;
+  Vec3 normal;
+  Surface surface;
+  std::uint32_t object_id;
+  Vec3 pivot;
+  float moving;
+};
+
+struct Draw {
+  Vec3 center;
+  float radius;
+  std::uint32_t first, count, pad0, pad1;
+};
+static_assert(sizeof(Draw) == 32);
+
+struct Geometry {
+  std::vector<Vertex> vertices;
+  std::vector<Draw> draws;
+};
+
+struct View {
+  Vec3 eye;
+  float angle;
+  Vec3 right;
+  float scale_x;
+  Vec3 up;
+  float scale_y;
+  Vec3 forward;
+  float near_clip;
+  float far_clip;
+  std::uint32_t draw_count, shadows, padding;
+};
+static_assert(sizeof(View) == 80);
+
+[[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count);
+[[nodiscard]] Geometry geometry(const world::Snapshot& snapshot);
+inline constexpr std::uint32_t terrain_id = 1U;
+inline constexpr float hub_height = 2.22F;
+} // namespace wind::render::detail

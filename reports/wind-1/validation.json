@@ -1,0 +1,1408 @@
+{
+  "before": {
+    "allocation_bytes": 84606976,
+    "budget_checks": 22,
+    "budget_source": "VK_EXT_memory_budget",
+    "camera_pose": {
+      "eye_m": [
+        4.800000190734863,
+        -9.600000381469727,
+        4.349999904632568
+      ],
+      "far_m": 100.0,
+      "near_m": 0.10000000149011612,
+      "target_m": [
+        0.0,
+        0.0,
+        1.899999976158142
+      ],
+      "vertical_fov_deg": 30.0
+    },
+    "changed_moving_pixels": 4866,
+    "code": "OK",
+    "device": "NVIDIA GeForce RTX 4070 Ti",
+    "elapsed_ms": 309.024402,
+    "exit_code": 0,
+    "file": "runs/acceptance/scene.json",
+    "frame_ms": 8.118007,
+    "gpu_ms": 0.320608,
+    "hashes": {
+      "albedo.png": "fnv1a64:a0c39233b8994018",
+      "binary": "fnv1a64:55a92647889d4a31",
+      "depth.f32.bin": "fnv1a64:f84742e5113f0a5f",
+      "depth.png": "fnv1a64:7d6b469adc6e91fd",
+      "id.png": "fnv1a64:674aabc080497053",
+      "id.u32.bin": "fnv1a64:7e7797dad778988b",
+      "lighting.png": "fnv1a64:4862ba151ae6c249",
+      "normal.png": "fnv1a64:92110329ca39d6b2",
+      "rgb.png": "fnv1a64:702888c0c5b94a04",
+      "roughness.png": "fnv1a64:ef3b1367a87a6aa7"
+    },
+    "motion_sample_ticks": 3,
+    "motion_tick": 0,
+    "object_ids": {
+      "east": 1079210556,
+      "tower": 1422345314,
+      "west": 1793673646
+    },
+    "op_id": "",
+    "output": "runs/acceptance/before",
+    "playing": true,
+    "pointer": "",
+    "presented_frames": 0,
+    "rejected_bytes": 0,
+    "rejected_reloads": 0,
+    "reload_vram_bytes": [],
+    "samples": 4,
+    "scene_reloads": 0,
+    "schema": 1,
+    "shadows": true,
+    "status": "ok",
+    "sync_errors": 0,
+    "tick": 0,
+    "tip_displacement_m": 0.12955740094184875,
+    "validate_sync": true,
+    "validation_errors": 0,
+    "validation_message_id": "",
+    "validation_warnings": 0,
+    "views": [
+      {
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "depth_range_m": [
+          9.00751781463623,
+          52.811153411865234
+        ],
+        "frame_ms": 8.118007,
+        "gpu_ms": 0.320608,
+        "hashes": {
+          "albedo.png": "fnv1a64:a0c39233b8994018",
+          "depth.f32.bin": "fnv1a64:f84742e5113f0a5f",
+          "depth.png": "fnv1a64:7d6b469adc6e91fd",
+          "id.png": "fnv1a64:674aabc080497053",
+          "id.u32.bin": "fnv1a64:7e7797dad778988b",
+          "lighting.png": "fnv1a64:4862ba151ae6c249",
+          "normal.png": "fnv1a64:92110329ca39d6b2",
+          "rgb.png": "fnv1a64:702888c0c5b94a04",
+          "roughness.png": "fnv1a64:ef3b1367a87a6aa7"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 340434,
+          "1079210556": 4359,
+          "1422345314": 24362,
+          "1793673646": 4277,
+          "3569828962": 10459
+        },
+        "width": 960
+      },
+      {
+        "camera_pose": {
+          "eye_m": [
+            -6.199999809265137,
+            -7.0,
+            3.799999952316284
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 38.0
+        },
+        "depth_range_m": [
+          7.096673011779785,
+          52.924171447753906
+        ],
+        "frame_ms": 1.218563,
+        "gpu_ms": 0.29024,
+        "hashes": {
+          "albedo.png": "fnv1a64:64de849da7ecd1a",
+          "depth.f32.bin": "fnv1a64:4a55bb7299b3bff6",
+          "depth.png": "fnv1a64:be3e19d34f379e94",
+          "id.png": "fnv1a64:27d2686367753203",
+          "id.u32.bin": "fnv1a64:cdf6697119f9ad62",
+          "lighting.png": "fnv1a64:e048ca08fe32cada",
+          "normal.png": "fnv1a64:abcb00b71b60452d",
+          "rgb.png": "fnv1a64:7c0c91a86745f588",
+          "roughness.png": "fnv1a64:b42494f95d3e7876"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 306422,
+          "1079210556": 2102,
+          "1422345314": 20455,
+          "1793673646": 6167,
+          "3569828962": 7524
+        },
+        "width": 960
+      },
+      {
+        "camera_pose": {
+          "eye_m": [
+            1.2999999523162842,
+            -7.199999809265137,
+            8.350000381469727
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.5
+          ],
+          "vertical_fov_deg": 38.0
+        },
+        "depth_range_m": [
+          8.09521198272705,
+          19.319046020507812
+        ],
+        "frame_ms": 1.37449,
+        "gpu_ms": 0.29552,
+        "hashes": {
+          "albedo.png": "fnv1a64:9792edb6e9ba1198",
+          "depth.f32.bin": "fnv1a64:896da7ae941ce859",
+          "depth.png": "fnv1a64:863babcb722740e0",
+          "id.png": "fnv1a64:2b4c16638ba2ef16",
+          "id.u32.bin": "fnv1a64:5b72b455824b11d9",
+          "lighting.png": "fnv1a64:ce996edd01de6037",
+          "normal.png": "fnv1a64:aebfad891a757345",
+          "rgb.png": "fnv1a64:18b0ad5dd1eff6c1",
+          "roughness.png": "fnv1a64:437426b4c1e382c9"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 483738,
+          "1079210556": 2786,
+          "1422345314": 21163,
+          "1793673646": 3316,
+          "3569828962": 7397
+        },
+        "width": 960
+      }
+    ],
+    "vram_budget_bytes": 8400273408,
+    "vram_cap_bytes": 4294967296,
+    "vram_peak_bytes": 105119744,
+    "vram_used_bytes": 105119744,
+    "world_hash": "fnv1a64:a210e44f47d93f62"
+  },
+  "editor": {
+    "allocation_bytes": 91089920,
+    "budget_checks": 59,
+    "budget_source": "VK_EXT_memory_budget",
+    "camera_pose": {
+      "eye_m": [
+        4.800000190734863,
+        -9.600000381469727,
+        4.349999904632568
+      ],
+      "far_m": 100.0,
+      "near_m": 0.10000000149011612,
+      "target_m": [
+        0.0,
+        0.0,
+        1.899999976158142
+      ],
+      "vertical_fov_deg": 30.0
+    },
+    "changed_moving_pixels": 0,
+    "code": "OK",
+    "device": "NVIDIA GeForce RTX 4070 Ti",
+    "elapsed_ms": 608.872661,
+    "exit_code": 0,
+    "file": "runs/acceptance/scene.json",
+    "frame_ms": 17.385779,
+    "gpu_ms": 0.312896,
+    "hashes": {
+      "albedo.png": "fnv1a64:6947023215320ccb",
+      "binary": "fnv1a64:dac3620c03656720",
+      "depth.f32.bin": "fnv1a64:1f80ec2f4b15122a",
+      "depth.png": "fnv1a64:1c22ba6dd7c2645e",
+      "id.png": "fnv1a64:eb132e4a5e6b2b84",
+      "id.u32.bin": "fnv1a64:d2fe703331341f7b",
+      "lighting.png": "fnv1a64:9771d72f4e2175b7",
+      "normal.png": "fnv1a64:ddbdcd6b7f138b72",
+      "rgb.png": "fnv1a64:1bf441ac364aaa22",
+      "roughness.png": "fnv1a64:86de2b2283722047",
+      "window.png": "fnv1a64:1bf441ac364aaa22"
+    },
+    "motion_sample_ticks": 0,
+    "motion_tick": 0,
+    "object_ids": {
+      "east": 1079210556,
+      "tower": 1422345314,
+      "west": 1793673646
+    },
+    "op_id": "",
+    "output": "runs/acceptance/editor",
+    "playing": true,
+    "pointer": "",
+    "presented_frames": 19,
+    "rejected_bytes": 0,
+    "rejected_reloads": 2,
+    "reload_vram_bytes": [
+      117964800
+    ],
+    "samples": 4,
+    "scene_reloads": 1,
+    "schema": 1,
+    "shadows": true,
+    "status": "ok",
+    "sync_errors": 0,
+    "tick": 0,
+    "tip_displacement_m": 0.0,
+    "validate_sync": true,
+    "validation_errors": 0,
+    "validation_message_id": "",
+    "validation_warnings": 0,
+    "views": [
+      {
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "depth_range_m": [
+          9.00751781463623,
+          52.811153411865234
+        ],
+        "frame_ms": 17.385779,
+        "gpu_ms": 0.312896,
+        "hashes": {
+          "albedo.png": "fnv1a64:6947023215320ccb",
+          "depth.f32.bin": "fnv1a64:1f80ec2f4b15122a",
+          "depth.png": "fnv1a64:1c22ba6dd7c2645e",
+          "id.png": "fnv1a64:eb132e4a5e6b2b84",
+          "id.u32.bin": "fnv1a64:d2fe703331341f7b",
+          "lighting.png": "fnv1a64:9771d72f4e2175b7",
+          "normal.png": "fnv1a64:ddbdcd6b7f138b72",
+          "rgb.png": "fnv1a64:1bf441ac364aaa22",
+          "roughness.png": "fnv1a64:86de2b2283722047",
+          "window.png": "fnv1a64:1bf441ac364aaa22"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 342438,
+          "1079210556": 2355,
+          "1422345314": 24362,
+          "1793673646": 4277,
+          "3569828962": 10459
+        },
+        "width": 960
+      }
+    ],
+    "vram_budget_bytes": 8376287232,
+    "vram_cap_bytes": 4294967296,
+    "vram_peak_bytes": 117964800,
+    "vram_used_bytes": 117964800,
+    "world_hash": "fnv1a64:2e0a398705ede5d9"
+  },
+  "after": {
+    "allocation_bytes": 84606976,
+    "budget_checks": 22,
+    "budget_source": "VK_EXT_memory_budget",
+    "camera_pose": {
+      "eye_m": [
+        4.800000190734863,
+        -9.600000381469727,
+        4.349999904632568
+      ],
+      "far_m": 100.0,
+      "near_m": 0.10000000149011612,
+      "target_m": [
+        0.0,
+        0.0,
+        1.899999976158142
+      ],
+      "vertical_fov_deg": 30.0
+    },
+    "changed_moving_pixels": 4866,
+    "code": "OK",
+    "device": "NVIDIA GeForce RTX 4070 Ti",
+    "elapsed_ms": 325.866315,
+    "exit_code": 0,
+    "file": "runs/acceptance/scene.json",
+    "frame_ms": 8.521416,
+    "gpu_ms": 0.31900799999999996,
+    "hashes": {
+      "albedo.png": "fnv1a64:6947023215320ccb",
+      "binary": "fnv1a64:55a92647889d4a31",
+      "depth.f32.bin": "fnv1a64:1f80ec2f4b15122a",
+      "depth.png": "fnv1a64:1c22ba6dd7c2645e",
+      "id.png": "fnv1a64:eb132e4a5e6b2b84",
+      "id.u32.bin": "fnv1a64:d2fe703331341f7b",
+      "lighting.png": "fnv1a64:9771d72f4e2175b7",
+      "normal.png": "fnv1a64:ddbdcd6b7f138b72",
+      "rgb.png": "fnv1a64:1bf441ac364aaa22",
+      "roughness.png": "fnv1a64:86de2b2283722047"
+    },
+    "motion_sample_ticks": 3,
+    "motion_tick": 0,
+    "object_ids": {
+      "east": 1079210556,
+      "tower": 1422345314,
+      "west": 1793673646
+    },
+    "op_id": "",
+    "output": "runs/acceptance/after",
+    "playing": true,
+    "pointer": "",
+    "presented_frames": 0,
+    "rejected_bytes": 0,
+    "rejected_reloads": 0,
+    "reload_vram_bytes": [],
+    "samples": 4,
+    "scene_reloads": 0,
+    "schema": 1,
+    "shadows": true,
+    "status": "ok",
+    "sync_errors": 0,
+    "tick": 0,
+    "tip_displacement_m": 0.12955740094184875,
+    "validate_sync": true,
+    "validation_errors": 0,
+    "validation_message_id": "",
+    "validation_warnings": 0,
+    "views": [
+      {
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "depth_range_m": [
+          9.00751781463623,
+          52.811153411865234
+        ],
+        "frame_ms": 8.521416,
+        "gpu_ms": 0.31900799999999996,
+        "hashes": {
+          "albedo.png": "fnv1a64:6947023215320ccb",
+          "depth.f32.bin": "fnv1a64:1f80ec2f4b15122a",
+          "depth.png": "fnv1a64:1c22ba6dd7c2645e",
+          "id.png": "fnv1a64:eb132e4a5e6b2b84",
+          "id.u32.bin": "fnv1a64:d2fe703331341f7b",
+          "lighting.png": "fnv1a64:9771d72f4e2175b7",
+          "normal.png": "fnv1a64:ddbdcd6b7f138b72",
+          "rgb.png": "fnv1a64:1bf441ac364aaa22",
+          "roughness.png": "fnv1a64:86de2b2283722047"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 342438,
+          "1079210556": 2355,
+          "1422345314": 24362,
+          "1793673646": 4277,
+          "3569828962": 10459
+        },
+        "width": 960
+      },
+      {
+        "camera_pose": {
+          "eye_m": [
+            -6.199999809265137,
+            -7.0,
+            3.799999952316284
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 38.0
+        },
+        "depth_range_m": [
+          7.096673011779785,
+          52.924171447753906
+        ],
+        "frame_ms": 1.320109,
+        "gpu_ms": 0.29328,
+        "hashes": {
+          "albedo.png": "fnv1a64:f56d2df81b132ed8",
+          "depth.f32.bin": "fnv1a64:f7afb97fdf7940a5",
+          "depth.png": "fnv1a64:bb44a3589f64e722",
+          "id.png": "fnv1a64:96fd34d828112c3f",
+          "id.u32.bin": "fnv1a64:786838edbb3e67ba",
+          "lighting.png": "fnv1a64:5cfe9419e569df5d",
+          "normal.png": "fnv1a64:54e839bdb52e463a",
+          "rgb.png": "fnv1a64:d39d68a5cd771e78",
+          "roughness.png": "fnv1a64:5841495ee42e7319"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 305157,
+          "1079210556": 3367,
+          "1422345314": 20455,
+          "1793673646": 6167,
+          "3569828962": 7524
+        },
+        "width": 960
+      },
+      {
+        "camera_pose": {
+          "eye_m": [
+            1.2999999523162842,
+            -7.199999809265137,
+            8.350000381469727
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.5
+          ],
+          "vertical_fov_deg": 38.0
+        },
+        "depth_range_m": [
+          8.09521198272705,
+          19.319046020507812
+        ],
+        "frame_ms": 1.703289,
+        "gpu_ms": 0.367008,
+        "hashes": {
+          "albedo.png": "fnv1a64:1003a24ec082fcbb",
+          "depth.f32.bin": "fnv1a64:921992e27a3a32aa",
+          "depth.png": "fnv1a64:eea5c407a932d09b",
+          "id.png": "fnv1a64:aafa8a06b5b2ac61",
+          "id.u32.bin": "fnv1a64:6081f57535357169",
+          "lighting.png": "fnv1a64:c64ccd91a06a47dd",
+          "normal.png": "fnv1a64:870fc11b96cef01c",
+          "rgb.png": "fnv1a64:7d1de6f239347e98",
+          "roughness.png": "fnv1a64:2aae11085b5fbee5"
+        },
+        "height": 540,
+        "visible_draws": 8,
+        "visible_pixels": {
+          "1": 484529,
+          "1079210556": 1995,
+          "1422345314": 21163,
+          "1793673646": 3316,
+          "3569828962": 7397
+        },
+        "width": 960
+      }
+    ],
+    "vram_budget_bytes": 8353677312,
+    "vram_cap_bytes": 4294967296,
+    "vram_peak_bytes": 105119744,
+    "vram_used_bytes": 105119744,
+    "world_hash": "fnv1a64:2e0a398705ede5d9"
+  },
+  "negative": {
+    "CAMERA_DUPLICATE": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INVALID_INPUT",
+        "device": "",
+        "elapsed_ms": 0.550495,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "INVALID_INPUT Duplicate camera field\n"
+    },
+    "CAMERA_NUL": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INVALID_INPUT",
+        "device": "",
+        "elapsed_ms": 0.388105,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "INVALID_INPUT Unexpected NUL in camera configuration\n"
+    },
+    "CAMERA_SIZE": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INVALID_INPUT",
+        "device": "",
+        "elapsed_ms": 0.336183,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "INVALID_INPUT Oversized camera configuration\n"
+    },
+    "CAMERA_UNSIGNED": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INVALID_INPUT",
+        "device": "",
+        "elapsed_ms": 0.429573,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "INVALID_INPUT Invalid camera integer\n"
+    },
+    "CAMERA_VERTICAL": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INVALID_INPUT",
+        "device": "",
+        "elapsed_ms": 0.391893,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "INVALID_INPUT Camera must have a nonvertical view direction\n"
+    },
+    "GPU_BUSY": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "GPU_BUSY",
+        "device": "",
+        "elapsed_ms": 0.088497,
+        "exit_code": 5,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {},
+        "op_id": "",
+        "playing": false,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": ""
+      },
+      "stderr": "GPU_BUSY Cannot acquire GPU lock\n"
+    },
+    "INACTIVE_MOTION": {
+      "stdout": {
+        "allocation_bytes": 84606976,
+        "budget_checks": 22,
+        "budget_source": "VK_EXT_memory_budget",
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INACTIVE_MOTION",
+        "device": "NVIDIA GeForce RTX 4070 Ti",
+        "elapsed_ms": 137.987461,
+        "exit_code": 3,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 7.181435,
+        "gpu_ms": 0.32284799999999997,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 4,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 8375107584,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 105119744,
+        "vram_used_bytes": 105119744,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "INACTIVE_MOTION Rotor has no visible pixel displacement\n"
+    },
+    "INVALID_INPUT": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INVALID_INPUT",
+        "device": "",
+        "elapsed_ms": 0.036408,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {},
+        "op_id": "",
+        "playing": false,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": ""
+      },
+      "stderr": "INVALID_INPUT Invalid integer or out of range\n"
+    },
+    "OCCLUDED": {
+      "stdout": {
+        "allocation_bytes": 84606976,
+        "budget_checks": 22,
+        "budget_source": "VK_EXT_memory_budget",
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INACTIVE_MOTION",
+        "device": "NVIDIA GeForce RTX 4070 Ti",
+        "elapsed_ms": 132.470633,
+        "exit_code": 3,
+        "file": "runs/acceptance/hidden.json",
+        "frame_ms": 7.171307,
+        "gpu_ms": 0.27932799999999997,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 4,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 8375107584,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 105119744,
+        "vram_used_bytes": 105119744,
+        "world_hash": "fnv1a64:d172ca43fa9d9335"
+      },
+      "stderr": "INACTIVE_MOTION Rotor has no visible pixel displacement\n"
+    },
+    "OUTPUT_EXISTS": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "vertical_fov_deg": 0.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "OUTPUT_EXISTS",
+        "device": "",
+        "elapsed_ms": 0.043719,
+        "exit_code": 2,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {},
+        "op_id": "",
+        "playing": false,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": ""
+      },
+      "stderr": "OUTPUT_EXISTS Use a fresh output directory\n"
+    },
+    "STOPPED": {
+      "stdout": {
+        "allocation_bytes": 84606976,
+        "budget_checks": 22,
+        "budget_source": "VK_EXT_memory_budget",
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "INACTIVE_MOTION",
+        "device": "NVIDIA GeForce RTX 4070 Ti",
+        "elapsed_ms": 132.365935,
+        "exit_code": 3,
+        "file": "runs/acceptance/stopped.json",
+        "frame_ms": 7.662182,
+        "gpu_ms": 0.331136,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": false,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 4,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 8375107584,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 105119744,
+        "vram_used_bytes": 105119744,
+        "world_hash": "fnv1a64:db4001f12f7ed573"
+      },
+      "stderr": "INACTIVE_MOTION Rotor has no visible pixel displacement\n"
+    },
+    "SYNC_HAZARD": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 2,
+        "budget_source": "VK_EXT_memory_budget",
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "SYNC_HAZARD",
+        "device": "NVIDIA GeForce RTX 4070 Ti",
+        "elapsed_ms": 122.357765,
+        "exit_code": 3,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 1,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": true,
+        "validation_errors": 1,
+        "validation_message_id": "SYNC-HAZARD-WRITE-AFTER-WRITE",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 8379301888,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 196608,
+        "vram_used_bytes": 196608,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "vkCmdFillBuffer(): WRITE_AFTER_WRITE hazard detected. vkCmdFillBuffer writes to dstBuffer VkBuffer 0x50000000005, which was previously written by another vkCmdFillBuffer command. \nNo sufficient synchronization is present to ensure that a write (VK_ACCESS_2_TRANSFER_WRITE_BIT) at VK_PIPELINE_STAGE_2_CLEAR_BIT does not conflict with a prior write of the same type at the same stage.\nBuffer access region: {\n  offset = 0\n  size = 4096\n}\n\nSYNC_HAZARD SYNC-HAZARD-WRITE-AFTER-WRITE\n"
+    },
+    "VALIDATION_MISSING": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 0,
+        "budget_source": "unavailable",
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "VALIDATION_MISSING",
+        "device": "",
+        "elapsed_ms": 1.451745,
+        "exit_code": 5,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 0,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": false,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 0,
+        "vram_cap_bytes": 4294967296,
+        "vram_peak_bytes": 0,
+        "vram_used_bytes": 0,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "VALIDATION_MISSING Set VK_LAYER_PATH to the pinned explicit_layer.d directory\n"
+    },
+    "VRAM_CAP": {
+      "stdout": {
+        "allocation_bytes": 0,
+        "budget_checks": 2,
+        "budget_source": "VK_EXT_memory_budget",
+        "camera_pose": {
+          "eye_m": [
+            4.800000190734863,
+            -9.600000381469727,
+            4.349999904632568
+          ],
+          "far_m": 100.0,
+          "near_m": 0.10000000149011612,
+          "target_m": [
+            0.0,
+            0.0,
+            1.899999976158142
+          ],
+          "vertical_fov_deg": 30.0
+        },
+        "changed_moving_pixels": 0,
+        "code": "VRAM_CAP",
+        "device": "NVIDIA GeForce RTX 4070 Ti",
+        "elapsed_ms": 122.86582,
+        "exit_code": 4,
+        "file": "examples/calibration/scene.json",
+        "frame_ms": 0.0,
+        "gpu_ms": 0.0,
+        "hashes": {},
+        "motion_sample_ticks": 0,
+        "motion_tick": 0,
+        "object_ids": {
+          "east": 1079210556,
+          "tower": 1422345314,
+          "west": 1793673646
+        },
+        "op_id": "",
+        "playing": true,
+        "pointer": "",
+        "presented_frames": 0,
+        "rejected_bytes": 2457600,
+        "rejected_reloads": 0,
+        "reload_vram_bytes": [],
+        "samples": 0,
+        "scene_reloads": 0,
+        "schema": 1,
+        "shadows": true,
+        "status": "error",
+        "sync_errors": 0,
+        "tick": 0,
+        "tip_displacement_m": 0.0,
+        "validate_sync": true,
+        "validation_errors": 0,
+        "validation_message_id": "",
+        "validation_warnings": 0,
+        "vram_budget_bytes": 8379301888,
+        "vram_cap_bytes": 1048576,
+        "vram_peak_bytes": 196608,
+        "vram_used_bytes": 196608,
+        "world_hash": "fnv1a64:a210e44f47d93f62"
+      },
+      "stderr": "VRAM_CAP Local memory cap or 1 GiB headroom would be violated\n"
+    }
+  }
+}

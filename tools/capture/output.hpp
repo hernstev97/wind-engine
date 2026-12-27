@@ -1,0 +1,35 @@
+#pragma once
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <nlohmann/json.hpp>
+#include <span>
+#include <string>
+#include <vector>
+#include <wind/render/renderer.hpp>
+
+namespace wind::capture {
+using Json = nlohmann::json;
+
+struct Shot {
+  render::Camera camera;
+  render::Readback image;
+  double frame_ms{}, gpu_ms{};
+  std::uint32_t visible_draws{};
+};
+
+struct Motion {
+  std::size_t changed_pixels{};
+  float tip_displacement_m{};
+  std::uint64_t interval_ticks{};
+};
+
+[[nodiscard]] Motion compare(const render::Readback& first, const render::Readback& second,
+                             std::uint64_t ticks);
+[[nodiscard]] std::string binary_hash();
+[[nodiscard]] Json pose(const render::Camera& camera);
+[[nodiscard]] Json write_capture(const std::filesystem::path& output, std::span<const Shot> views,
+                                 Json report, std::chrono::steady_clock::time_point start);
+} // namespace wind::capture

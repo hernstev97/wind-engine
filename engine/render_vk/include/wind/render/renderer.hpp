@@ -1,0 +1,89 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+#include <wind/platform/gpu_lock.hpp>
+#include <wind/world/world.hpp>
+
+namespace wind::render {
+
+inline constexpr std::uint32_t width = 960;
+inline constexpr std::uint32_t height = 540;
+inline constexpr std::size_t pixels = std::size_t{width} * height;
+inline constexpr float near_m = 0.1F;
+inline constexpr float far_m = 100.0F;
+inline constexpr std::uint64_t mib = 1024ULL * 1024ULL;
+inline constexpr std::uint64_t max_local_bytes = 4096 * mib;
+inline constexpr std::uint64_t reserve_bytes = 1024 * mib;
+
+struct Camera {
+  world::Vec3 eye;
+  world::Vec3 target;
+  float vertical_fov_deg{};
+};
+
+struct Options {
+  std::uint64_t cap_bytes{max_local_bytes};
+  bool validation{};
+  bool test_sync_hazard{};
+};
+
+struct Metrics {
+  std::string device;
+  std::string validation_message;
+  std::uint64_t vram_used_bytes{}, vram_budget_bytes{}, allocation_bytes{}, peak_bytes{};
+  std::uint64_t rejected_bytes{};
+  std::uint32_t validation_errors{}, validation_warnings{}, sync_errors{}, budget_checks{};
+  std::uint32_t visible_draws{}, presented_frames{}, samples{};
+  double frame_ms{}, gpu_ms{};
+  bool memory_budget_ext{}, validate_sync{};
+};
+
+struct Frame {
+  const world::Snapshot& snapshot;
+  Camera camera;
+  std::uint64_t motion_tick{};
+  bool shadows{true};
+};
+
+// Owned host copies survive the next frame and GPU shutdown. All attachments share one draw.
+struct Readback {
+  std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting;
+  std::vector<float> depth_m;
+  std::vector<std::uint32_t> presented_rgba;
+};
+
+// Stable per-placement IDs, with a separate high bit for independently moving parts.
+[[nodiscard]] std::uint32_t object_id(const world::Placement& item);
+[[nodiscard]] world::Status validate_placements(const world::Snapshot& snapshot) noexcept;
+inline constexpr std::uint32_t moving_bit = 0x80000000U;
+inline constexpr float blade_radius = 1.65F;
+inline constexpr unsigned revolution_ticks = 240;
+
+class WindowTarget;
+
+class Renderer final {
+public:
+  Renderer() noexcept;
+  ~Renderer();
+  Renderer(const Renderer&) = delete;
+  Renderer& operator=(const Renderer&) = delete;
+  Renderer(Renderer&&) = delete;
+  Renderer& operator=(Renderer&&) = delete;
+
+  // Keep the lock, metrics and optional window alive until shutdown completes.
+  [[nodiscard]] world::Status start(const platform::GpuLock& lock, const Options& options,
+                                    Metrics& metrics, WindowTarget* window = nullptr) noexcept;
+  [[nodiscard]] world::Status draw(const Frame& frame, Readback* capture = nullptr) noexcept;
+  [[nodiscard]] world::Status shutdown() noexcept;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+} // namespace wind::render

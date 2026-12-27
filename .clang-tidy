@@ -15,6 +15,6 @@ Checks: >
   readability-braces-around-statements,
   readability-const-return-type
 WarningsAsErrors: '*'
-HeaderFilterRegex: '^(include|src)/'
+HeaderFilterRegex: '^(include|src)/|(^|/)(engine|apps|tools|tests)/'
 FormatStyle: file
 ...

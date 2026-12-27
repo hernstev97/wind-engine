@@ -1,0 +1,54 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {"major": 3, "minor": 25, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "environment": {
+        "SCCACHE_DIR": "${sourceDir}/.cache/sccache",
+        "SCCACHE_CACHE_SIZE": "8G"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_C_COMPILER_LAUNCHER": "sccache",
+        "CMAKE_CXX_COMPILER_LAUNCHER": "sccache",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION": false,
+        "CMAKE_UNITY_BUILD": false,
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
+        "BUILD_TESTING": true
+      }
+    },
+    {"name": "debug-asan", "inherits": "base", "cacheVariables": {"WIND_SANITIZER": "address,undefined"}},
+    {"name": "debug-tsan", "inherits": "base", "cacheVariables": {"WIND_SANITIZER": "thread"}},
+    {"name": "release", "inherits": "base", "cacheVariables": {"CMAKE_BUILD_TYPE": "Release"}},
+    {"name": "cpu-only", "inherits": "base", "cacheVariables": {"WIND_GRAPHICS": false}}
+  ],
+  "buildPresets": [
+    {"name": "debug-asan", "configurePreset": "debug-asan"},
+    {"name": "debug-tsan", "configurePreset": "debug-tsan"},
+    {"name": "release", "configurePreset": "release"},
+    {"name": "cpu-only", "configurePreset": "cpu-only"}
+  ],
+  "testPresets": [
+    {
+      "name": "checks",
+      "hidden": true,
+      "output": {"outputOnFailure": true},
+      "execution": {"noTestsAction": "error", "stopOnFailure": false},
+      "environment": {
+        "ASAN_OPTIONS": "halt_on_error=1:detect_leaks=1",
+        "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1",
+        "TSAN_OPTIONS": "halt_on_error=1"
+      }
+    },
+    {"name": "debug-asan", "configurePreset": "debug-asan", "inherits": "checks"},
+    {"name": "debug-tsan", "configurePreset": "debug-tsan", "inherits": "checks"},
+    {"name": "release", "configurePreset": "release", "inherits": "checks"},
+    {"name": "cpu-only", "configurePreset": "cpu-only", "inherits": "checks"}
+  ]
+}
