@@ -133,7 +133,7 @@ def record(proof, name, seconds, prepare, actions):
     save(folder/"sampling.json", evidence)
     check(max(errors) < 70 and np.percentile(errors, 95) < 1000/RATE,
           f"Capture fell behind at frame {errors.index(max(errors))}: {max(errors):.2f} ms")
-    if name == "window":
+    if name in ("window", "basin"):
         # The red cap must visibly roll across the slope. Ignore the HUD and beacon.
         path = []
         for frame in frames[2*RATE:round(6.7*RATE)]:
@@ -155,6 +155,12 @@ def draft(_proof, folder):
     return (scene,)
 
 
+def playback(w, at):
+    at(1.54, "play", lambda: w.click(127, 37), lambda d: d["playing"] and d["ball_tick"] > 0)
+    at(6.74, "roll", lambda: None, lambda d: d["ball_at_300_m"] is not None)
+    at(6.94, "stop", lambda: w.shortcut("space"), lambda d: not d["playing"])
+
+
 def sculpt(app, folder, at):
     w = app.window
     line = [(472+i*3, 308-round(.67*i)) for i in range(15)]
@@ -162,14 +168,35 @@ def sculpt(app, folder, at):
     at(.38, "raise", lambda: w.drag(line, delay=.057), lambda d: d["revision"] == 7)
     bank = app.state()
     save(folder/"stroke.json", json.loads(bank["last_command"]))
-    at(1.54, "play", lambda: w.click(127, 37), lambda d: d["playing"] and d["ball_tick"] > 0)
-    at(6.74, "roll", lambda: None, lambda d: d["ball_at_300_m"] is not None)
-    at(6.94, "stop", lambda: w.shortcut("space"), lambda d: not d["playing"])
+    playback(w, at)
     at(7.23, "ipc", lambda: app.command(EXAMPLE/"island.json", 7), lambda d: d["ipc_changes"] == 1)
     at(8.13, "undo", lambda: w.shortcut("Control_L", "z"),
        lambda d: d["world_hash"] == bank["world_hash"] and d["revision"] == 9)
     at(8.64, "pause", lambda: w.click(853, 38), lambda d: d["gpu_paused"])
     at(9.30, "resume", lambda: w.click(853, 38), lambda d: d["gpu_resumes"] == 1)
+
+
+def bank_draft(proof, folder):
+    scene = folder/"scene.json"
+    proof.run("worldctl", "apply", EXAMPLE/"scene.json", proof.out/"window-recording/stroke.json",
+              "--out", scene)
+    return (scene,)
+
+
+def excavate(app, folder, at):
+    # Match the first recording's camera, stroke and playback interval.
+    w = app.window
+    bank = app.state()
+    at(.20, "bank", lambda: w.click(150, 94), lambda d: d["revision"] == 7)
+    at(.46, "brush", lambda: w.pointer(530, 305), lambda d: d["brush_visible"])
+    at(.88, "lake", lambda: w.click(530, 305), lambda d: d["revision"] == 8)
+    basin = app.state()
+    save(folder/"lake.json", json.loads(basin["last_command"]))
+    playback(w, at)
+    at(7.75, "undo", lambda: w.shortcut("Control_L", "z"),
+       lambda d: d["world_hash"] == bank["world_hash"] and d["revision"] == 9)
+    at(8.82, "redo", lambda: w.shortcut("Control_L", "y"),
+       lambda d: d["world_hash"] == basin["world_hash"] and d["revision"] == 10)
 
 
 def model(proof, folder):
@@ -211,4 +238,5 @@ def reloads(app, folder, at):
 
 def clips(proof):
     record(proof, "window", 10, draft, sculpt)
+    record(proof, "basin", 10, bank_draft, excavate)
     record(proof, "reload", 10, model, reloads)

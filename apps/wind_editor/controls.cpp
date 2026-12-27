@@ -35,15 +35,23 @@ void logo(float scale) {
   ImGui::Dummy({25 * scale, 30 * scale});
 }
 
+void right_label(const char* label, ImVec4 color) {
+  ImGui::SameLine();
+  const float edge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+  ImGui::SetCursorPosX(edge - ImGui::CalcTextSize(label).x);
+  ImGui::TextColored(color, "%s", label);
+}
+
+void camera_hint(const char* gesture, const char* action) {
+  ImGui::TextColored(muted, "%s", gesture);
+  right_label(action, muted);
+}
+
 void meter(const char* name, int& value, int minimum, int maximum) {
   ImGui::TextUnformatted(name);
-  ImGui::SameLine();
-  const auto width = ImGui::GetContentRegionAvail().x;
-  const auto cursor = ImGui::GetCursorPosX();
   char label[32]{};
   std::snprintf(label, sizeof(label), "%.2f m", value * 0.001);
-  ImGui::SetCursorPosX(cursor + width - ImGui::CalcTextSize(label).x);
-  ImGui::TextColored(mint, "%s", label);
+  right_label(label, mint);
   ImGui::PushID(name);
   ImGui::SetNextItemWidth(-1);
   ImGui::SliderInt("##slider", &value, minimum, maximum, "",
@@ -274,34 +282,37 @@ void Controls::tools() {
     return;
   }
   ImGui::SetNextWindowPos({14 * scale_, 71 * scale_});
-  const auto rows = panel_ == Panel::camera     ? 209
+  const auto width = panel_ == Panel::camera ? 216.F : 198.F;
+  const auto rows = panel_ == Panel::camera     ? 176
                     : panel_ == Panel::lighting ? 120
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
-  ImGui::SetNextWindowSize({198 * scale_, static_cast<float>(rows) * scale_});
+  ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
   ImGui::Begin("Optionen", nullptr, flags);
   if (panel_ == Panel::camera) {
     ImGui::BeginDisabled(state_.paused);
     ImGui::TextColored(muted, "KAMERAS");
+    const auto content = ImGui::GetContentRegionAvail().x;
+    const auto slot = (content - 2 * ImGui::GetStyle().ItemSpacing.x) / 3;
     for (std::size_t i = 0; i < 3; ++i) {
       if (i) {
         ImGui::SameLine();
       }
-      if (button(std::to_string(i + 1).c_str(), 56, i == state_.view)) {
+      if (button(std::to_string(i + 1).c_str(), slot / scale_, i == state_.view)) {
         send(Action::set_view);
         pending_.view = i;
       }
     }
     ImGui::BeginDisabled(state_.preview);
-    if (button("Ansicht speichern", 178)) {
+    if (button("Ansicht speichern", content / scale_)) {
       send(Action::save_view);
       pending_.view = state_.view;
     }
     ImGui::EndDisabled();
     ImGui::Separator();
-    ImGui::TextColored(muted, "Rechts ziehen   Drehen");
-    ImGui::TextColored(muted, "Mitte ziehen     Schwenk");
-    ImGui::TextColored(muted, "Mausrad           Zoom");
+    camera_hint("Rechts ziehen", "Drehen");
+    camera_hint("Mitte ziehen", "Schwenken");
+    camera_hint("Mausrad", "Zoomen");
     ImGui::EndDisabled();
   } else if (panel_ == Panel::lighting) {
     ImGui::BeginDisabled(state_.paused);

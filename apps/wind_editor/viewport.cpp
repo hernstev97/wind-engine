@@ -147,8 +147,13 @@ void Controls::viewport() {
   }
   const View view(state_.camera, io.DisplaySize);
   const auto mouse = io.MousePos;
-  const bool right = ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0);
-  const bool middle = ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0);
+  // The press can supply a new client position. Its delta is movement
+  // before the drag, especially after focus changes or coalesced motion.
+  const auto dragging = [](ImGuiMouseButton button) {
+    return ImGui::IsMouseDragging(button, 0) && !ImGui::IsMouseClicked(button);
+  };
+  const bool right = dragging(ImGuiMouseButton_Right);
+  const bool middle = dragging(ImGuiMouseButton_Middle);
   if (!base_ && io.MouseWheel != 0 && (io.KeyCtrl || io.KeyShift) && panel_ == Panel::brush) {
     const auto steps = static_cast<int>(std::lround(io.MouseWheel * 100));
     if (io.KeyCtrl) {
