@@ -270,7 +270,7 @@ void Device::init(const Options& options, WindowTarget* window) {
   const auto fence_info = info<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
   check(vkCreateFence(handle, &fence_info, nullptr, &fence), "Create fence");
   auto queries = info<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
-  queries.queryCount = 7;
+  queries.queryCount = Metrics::pass_count + 1;
   queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
   check(vkCreateQueryPool(handle, &queries, nullptr, &times), "Create timestamp queries");
   validate();
@@ -337,7 +337,7 @@ void Device::submit(VkSemaphore acquired, VkSemaphore finished) const {
 void Device::wait() const {
   check(vkWaitForFences(handle, 1, &fence, VK_TRUE, std::numeric_limits<std::uint64_t>::max()),
         "Wait for frame");
-  std::array<std::uint64_t, 7> stamps{};
+  std::array<std::uint64_t, Metrics::pass_count + 1> stamps{};
   check(vkGetQueryPoolResults(handle, times, 0, stamps.size(), sizeof(stamps), stamps.data(),
                               sizeof(std::uint64_t),
                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),

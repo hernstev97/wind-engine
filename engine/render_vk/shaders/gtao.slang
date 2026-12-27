@@ -64,7 +64,7 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
 }
 
 [shader("compute")]
-[numthreads(8,8,1)]
+[numthreads(16,8,1)]
 void gtaoMain(uint2 at : SV_DispatchThreadID) {
     if (any(at >= imageSize())) return;
     float value = 1;

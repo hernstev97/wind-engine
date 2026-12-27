@@ -59,7 +59,7 @@ static_assert(sizeof(Draw) == 32);
 struct Geometry {
   std::vector<Vertex> vertices;
   std::vector<Draw> draws;
-  std::uint32_t caster_vertices{};
+  std::uint32_t caster_vertices{}, caster_draws{};
   bool relief{};
   std::optional<float> mirror_level;
 };

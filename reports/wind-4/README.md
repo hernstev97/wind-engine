@@ -152,6 +152,12 @@ build/release/bin/ball_tests --repro runs/wind4/editor/design/repro.json
 
 Die Spielmessung simuliert pro Frame einen echten 60-Hz-Schritt über sechs
 vorbereitete Läufe. Der Editor bindet die Simulation an die monotone Uhr.
+Die sieben GPU-Abschnitte stehen für jedes Messbild unter `passes_ms`.
+Die Prüfung summiert diese Zeiten und vergleicht sie mit dem direkt
+gemessenen Gesamtwert. Das Wasserbudget umfasst Spiegelung und Wasserfläche,
+die Nachbearbeitung GTAO und Bildausgabe. `gameplay/summary.json` nennt die
+Überschreitungen je Abschnitt unter `over_pass_budget_ms`.
+
 Für den [gemeinsamen Review-Stand](../../README.md#acceptance-and-review)
 `git write-tree` vor dem Lauf als `runs/wind4/git-tree` sichern und
 `scripts/acceptance_bundle.py` mit `--terrain --evidence runs/wind4`
