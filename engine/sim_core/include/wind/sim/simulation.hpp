@@ -41,6 +41,11 @@ class BodyHandle {
 };
 
 // Meters, meters per second and completed physics ticks. Safe to retain after teardown.
+struct Rotation {
+  float x{}, y{}, z{}, w{1};
+  bool operator==(const Rotation&) const = default;
+};
+
 struct BodyState {
   world::Vec3 position;
   world::Vec3 velocity;
@@ -56,7 +61,11 @@ public:
   // Phase 0 includes the four terrain chunks in the overall body budget.
   static constexpr std::uint32_t body_capacity = 128;
   static constexpr std::uint32_t terrain_capacity = 4;
-  [[nodiscard]] static Result<std::unique_ptr<Simulation>> create() noexcept;
+  // Both modes publish at 60 Hz. Fine contacts subdivide the collision solve
+  // within the tick for a rolling body on a densely triangulated surface.
+  enum class Contacts : std::uint8_t { standard, fine };
+  [[nodiscard]] static Result<std::unique_ptr<Simulation>>
+  create(Contacts mode = Contacts::standard) noexcept;
   virtual ~Simulation() = default;
 
   [[nodiscard]] virtual Result<BodyHandle>
@@ -69,6 +78,7 @@ public:
                                                       float radius_m) noexcept = 0;
   [[nodiscard]] virtual Status remove(const BodyHandle& handle) noexcept = 0;
   [[nodiscard]] virtual Result<BodyState> sample(const BodyHandle& handle) const noexcept = 0;
+  [[nodiscard]] virtual Result<Rotation> rotation(const BodyHandle& handle) const noexcept = 0;
   // Live rolling contact diagnostic, in radians per second about world axes.
   [[nodiscard]] virtual Result<world::Vec3>
   angular_velocity(const BodyHandle& handle) const noexcept = 0;

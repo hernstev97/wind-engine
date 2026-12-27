@@ -1,0 +1,1 @@
+{"schema":1,"id":"basin","op":"lake","center_mm":[1800,-580],"radius_mm":3500,"depth_mm":1500,"water_level_mm":-220,"wet_band_mm":350,"falloff":"smooth"}

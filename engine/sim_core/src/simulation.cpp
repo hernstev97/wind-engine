@@ -161,13 +161,22 @@ struct Simulation::Impl final : Simulation {
   std::uint64_t tick{};
   bool invalid{};
 
-  Impl() {
+  int collision_steps{1};
+
+  explicit Impl(Contacts mode) {
     physics.Init(body_capacity, 0, pairs, contacts, layers.map, broad_filter, layers.pairs);
     physics.SetGravity({0, 0, -9.81F});
     auto settings = physics.GetPhysicsSettings();
     // At 0.5 m radius, sweep as soon as one tick traverses the 2 cm contact margin.
     settings.mLinearCastThreshold = 0.04F;
     settings.mPenetrationSlop = 0.002F;
+    if (mode == Contacts::fine) {
+      collision_steps = 4;
+      // The usual 20 mm speculative margin admits false contacts several
+      // triangles ahead. Keep both that margin and CCD slop below 5 mm.
+      settings.mSpeculativeContactDistance = .003F;
+      settings.mPenetrationSlop = .0005F;
+    }
     physics.SetPhysicsSettings(settings);
   }
 
@@ -368,6 +377,18 @@ struct Simulation::Impl final : Simulation {
         {vector(api.GetPosition(id)), vector(api.GetLinearVelocity(id)), tick, api.IsActive(id)}};
   }
 
+  [[nodiscard]] Result<Rotation> rotation(const BodyHandle& handle) const noexcept override {
+    if (invalid) {
+      return {{}, failed};
+    }
+    const auto id = resolve(handle);
+    if (id.IsInvalid()) {
+      return {{}, stale};
+    }
+    const auto q = physics.GetBodyInterface().GetRotation(id);
+    return {{q.GetX(), q.GetY(), q.GetZ(), q.GetW()}};
+  }
+
   [[nodiscard]] Result<world::Vec3>
   angular_velocity(const BodyHandle& handle) const noexcept override {
     if (invalid) {
@@ -395,7 +416,7 @@ struct Simulation::Impl final : Simulation {
 
   [[nodiscard]] Status step() noexcept override try {
     const UsePool scope(pool);
-    if (invalid || physics.Update(1.0F / ticks_per_second, 1, &scratch, &jobs) !=
+    if (invalid || physics.Update(1.0F / ticks_per_second, collision_steps, &scratch, &jobs) !=
                        JPH::EPhysicsUpdateError::None) {
       invalid = true;
       return failed;
@@ -408,10 +429,10 @@ struct Simulation::Impl final : Simulation {
   }
 };
 
-Result<std::unique_ptr<Simulation>> Simulation::create() noexcept try {
+Result<std::unique_ptr<Simulation>> Simulation::create(Contacts mode) noexcept try {
   // Function-local initialization serializes the first concurrent users of Jolt.
   static const Registry registry;
-  return {std::make_unique<Impl>()};
+  return {std::make_unique<Impl>(mode)};
 } catch (...) {
   return {{}, {Error::initialization, "Failed to initialize physics"}};
 }
