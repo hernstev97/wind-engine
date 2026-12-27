@@ -9,13 +9,46 @@ import sys
 
 import numpy as np
 
-from bench_editor import verify_gameplay
+from bench_editor import verify_gameplay, visible
 from editor_window import POND, changed, check, decoded, exact, revision, safe_gpu, sha
 from terrain_pixels import planes
 
 
 def load(path):
     return json.loads(path.read_text())
+
+
+def camera_help(image):
+    # Check all three right-aligned hints, including the longer "Schwenken".
+    # Leave room between the last ink pixel and the panel edge at 230.
+    scale = image.shape[0]/540
+    for y, width in ((185, 39), (206, 62), (227, 39)):
+        text = image[round((y-9)*scale):round((y+9)*scale), round(135*scale):round(228*scale)]
+        _, ink = np.nonzero(text.min(axis=2) > 110)
+        check(len(ink) >= 75*scale**2 and np.ptp(ink) >= width*scale and
+              213 <= 135 + ink.max()/scale <= 221, "Missing or clipped camera hint")
+
+
+def finish_views(design):
+    views = design/"finish-views.json"
+    records = {}
+    for label in ("bank", "basin", "undo-basin"):
+        folder = design/(label+".scene-tick300")
+        report = load(folder/"report.json")
+        safe_gpu(report)
+        check(report["ball_tick"] == report["tick"] == report["motion_tick"] == 300
+              and report["ball_position_m"] == report["ball_at_300_m"] and report["playing"]
+              and report["ball_contact"] and report["ball_id"] == (report["object_ids"]["ball"] | 1 << 31)
+              and len(report["views"]) == 3, "Missing ball contact at tick 300")
+        records[label] = {"end_m": report["ball_position_m"], "world_hash": report["world_hash"],
+                          "views": visible(folder, report, views)}
+    first, second, restored = records.values()
+    check(first == restored, "Undo failed to restore endpoint, object IDs, depth or pixels")
+    offsets = [math.dist(a["ball_center"], b["ball_center"])
+               for a, b in zip(first["views"], second["views"], strict=True)]
+    check(min(offsets) >= 30 and first["world_hash"] != second["world_hash"],
+          "Indistinguishable endpoints")
+    return {"tracks": records, "separation_px": offsets}
 
 
 def edit(before, after):
@@ -38,7 +71,8 @@ def edit(before, after):
 
 
 def clips(root):
-    for name in ("window", "reload"):
+    rolls = {}
+    for name in ("window", "basin", "reload"):
         file = root/(name+".mp4")
         receipt = load(root/(name+"-recording")/"receipt.json")
         check(sha(file) == receipt["sha256"], "Stale recording")
@@ -48,21 +82,35 @@ def clips(root):
         check(stream["codec_name"] == "h264" and stream["avg_frame_rate"] == "30/1"
               and (stream["width"], stream["height"]) == (1280, 720)
               and int(stream["nb_read_frames"]) == len(receipt["samples"]) == 300 and
-              len({s["raw_sha256"] for s in receipt["samples"]}) >= (120 if name == "window" else 10),
+              len({s["raw_sha256"] for s in receipt["samples"]}) >= (10 if name == "reload" else 120),
               "Missing frames or inactive clip")
         for index, sample in enumerate(receipt["samples"]):
             observed = (sum(sample["read_ns"])/2-receipt["start_ns"])/1e6
             check(abs(observed-index*1000/30) < 70, "Non-real-time samples")
         states = {e["label"]: e["state"] for e in receipt["events"]}
+        if name != "reload":
+            check(states["roll"]["ball_tick"] >= 300 and
+                  np.ptp(np.array(receipt["red_cap_centers_from_frame_60"])[:, 0]) > 160,
+                  "No visible rolling ball")
+            rolls[name] = states
         if name == "window":
-            check(states["roll"]["ball_tick"] >= 300 and states["ipc"]["ipc_changes"] == 1 and
+            check(states["ipc"]["ipc_changes"] == 1 and
                   states["undo"]["world_hash"] == states["raise"]["world_hash"] and
                   states["pause"]["gpu_paused"] and states["resume"]["gpu_resumes"] == 1,
                   "Incomplete live sequence")
+        elif name == "basin":
+            check(revision(states["bank"]) == revision(rolls["window"]["raise"]) and
+                  json.loads(states["lake"]["last_command"])["op"] == "lake" and
+                  states["undo"]["world_hash"] == states["bank"]["world_hash"] and
+                  states["redo"]["world_hash"] == states["lake"]["world_hash"],
+                  "Basin clip lost the original stroke or its history")
         else:
             check(states["restore shader"]["shader_reloads"] == 3 and
                   states["restore model"]["asset_reloads"] == 3 and
                   states["descriptor"]["diagnostic"] == "SHADER_LAYOUT", "Missing live reload")
+    first, second = (sample["roll"] for sample in rolls.values())
+    check(first["camera_pose"] == second["camera_pose"] and
+          math.dist(first["ball_at_300_m"], second["ball_at_300_m"]) >= 1, "Unmatched roll clips")
 
 
 def verify(root, binaries=None):
@@ -111,13 +159,21 @@ def verify(root, binaries=None):
     cycles = load(design/"cycles.json")
     check(len(cycles) == 10 and all(c["before"] == c["after"] and
           c["camera_before"] == c["camera_after"] != c["during"] for c in cycles), "Draft drift")
-    tracks = []
-    for label in ("bank", "basin", "undo-basin"):
-        report = load(design/(label+".scene-tick300")/"report.json")
-        check(report["ball_tick"] == 300 and report["playing"], "Different trajectory tick")
-        tracks.append(report["ball_position_m"])
-    check(tracks[0] == tracks[2] and math.dist(*tracks[:2]) == info["design"]["delta_m"] >= 1,
-          "Trajectory mismatch")
+    camera_help(decoded(design/"camera-saved.png"))
+    check(sha(design/"finish-views.json") == info["example_sha256"]["finish-views.json"],
+          "Unregistered endpoint cameras")
+    endpoints = finish_views(design)
+    tracks = [value["end_m"] for value in endpoints["tracks"].values()]
+    check(endpoints == load(design/"endpoints.json") and
+          tracks == [info["design"][name] for name in ("bank", "basin", "undo")] and
+          math.dist(*tracks[:2]) == info["design"]["delta_m"] >= 1, "Trajectory mismatch")
+    contacts = design/"contacts"
+    replay = load(contacts/"result.json")
+    check(replay in commands["commands"] and replay["exit"] == 0 and
+          "matching_ticks=300" in replay["stdout"] and
+          sha(contacts/"scene.json") == info["example_sha256"]["scene.json"] and
+          all(sha(contacts/f"{name}.json") == sha(design/f"{name}.command.json")
+              for name in ("bank", "basin")), "Contact replay differs from mouse input")
     for good, bad in (("window-scene", "broken-scene"), ("window-shader", "broken-syntax"),
                       ("window-shader", "broken-layout"), ("window-shader", "resumed-shader"),
                       ("window-blue", "broken-gltf"), ("window-blue", "broken-binary"),

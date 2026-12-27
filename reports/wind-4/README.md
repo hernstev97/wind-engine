@@ -27,8 +27,10 @@ für Bildvergleiche.
    Oberfläche. Beim Loslassen wird der gesamte Strich zu einem Befehl.
 2. **Play** drücken und die Kugel fünf Sekunden bis Tick 300 verfolgen.
    **Stopp** bringt die gespeicherte Ansicht und den Entwurf zurück.
-3. **See → Mulde** wählen. Mit 3,60 m Tiefe am linken Ufer des vorhandenen Sees
-   klicken und erneut **Play** drücken. Die Kugel nimmt einen anderen Weg.
+3. **See → Mulde** wählen. Mit 3,60 m Tiefe knapp rechts unterhalb des
+   Strichendes klicken, etwa bei 55 % Breite und 56 % Höhe. In der
+   Startansicht mit 1280 × 720 entspricht das etwa (707, 407). Wieder
+   **Play** drücken. Die Kugel nimmt einen anderen Weg.
 4. **Stopp**, dann **Strg+Z**. Die erste Bahn ist wieder da. **Strg+Y**
    bringt die Mulde zurück. **See → Pegel** ändert den Wasserstand des
    angeklickten Beckens, ohne seinen Boden weiter abzusenken.
@@ -151,7 +153,9 @@ build/release/bin/ball_tests --repro runs/wind4/editor/design/repro.json
 | Im Ergebnisordner | Nachweis |
 | --- | --- |
 | `commands.json`, `editor.json` | Binärdatei-Hashes, Programme, Exitcodes, echte Eingaben und Ergebnisse |
-| `window.mp4`, `reload.mp4` | Je zehn Sekunden unveränderte Client-Pixel in Echtzeit, mit separaten Zeitstempeln und FFprobe-Daten in `*-recording/receipt.json` |
+| `window.mp4`, `basin.mp4` | Zwei Echtzeitläufe mit identischem Pinselstrich, gleicher Kamera und Play bei 1,54 s. Der erste zeigt auch IPC, Undo und GPU-Pause. Der zweite ergänzt die Mulde, Undo und Redo. |
+| `reload.mp4` | Zehn Sekunden Live-Änderungen und Fehlerfälle. Für alle drei Clips liegen Zeitstempel und FFprobe-Daten in `*-recording/receipt.json`. |
+| `design/endpoints.json` | Drei feste Kameras je Bahn und nach Undo bei Tick 300. Die Prüfung liest die sichtbaren Kugelpixel und Tiefen zurück und vergleicht nach Undo alle Bilddateien bytegenau. Die Kontaktprüfung der Mausbefehle liegt in `design/contacts/result.json`. |
 | `design/` | Pinseltransaktionen und unabhängige CLI-Wiederholung, zehn Play/Stopp-Wechsel, F9, Kameras, Licht und neue Fensterinstanz |
 | `ipc/`, `replacement/`, `close/` | Monotone Uhr, unabhängige PNG-Dekodierung, GPU-Sperre, zwei gleichzeitige Clients, ersetzte Historie und Schutz ungespeicherter Änderungen |
 | `reload/`, `differences/` | Gültige und defekte Szenen, Shader und Modelle sowie Pixel-, Tiefen- und ID-Vergleiche |

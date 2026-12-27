@@ -27,8 +27,8 @@ def motion(report):
           and report["motion_sample_ticks"] == 30, "Inactive Jolt motion")
 
 
-def visible(folder, report):
-    poses = json.loads(VIEW_FILE.read_text())["views"]
+def visible(folder, report, view_file=VIEW_FILE):
+    poses = json.loads(view_file.read_text())["views"]
     receipts = []
     for index, (view, pose) in enumerate(zip(report["views"], poses, strict=True)):
         where = folder/f"view-{index}"
@@ -64,6 +64,7 @@ def visible(folder, report):
             image = decoded(where/f"{stem}.png")
             check(image.shape == (540, 960, 3) and np.ptp(image) > 20, "Empty debug attachment")
         receipts.append({"view": index, "ball_center": [x, y],
+                         "ball_pixels": measured[str(report["ball_id"])], "radius_m": float(radius),
                          "files_sha256": {file.name: sha(file) for file in sorted(where.iterdir())}})
     return receipts
 

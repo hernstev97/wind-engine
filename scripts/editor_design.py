@@ -7,11 +7,43 @@ import time
 
 import numpy as np
 
+from check_editor_evidence import finish_views
 from editor_window import EXAMPLE, Editor, changed, check, exact, revision, save
 
 
 def position(camera):
     return np.array([camera["eye_m"], camera["target_m"]])
+
+
+def camera_controls(app, original):
+    w = app.window
+    w.click(455, 35)
+    for button in (3, 2):
+        # A coalesced press has new client coordinates but no drag delta yet.
+        w.pointer(829, 379)
+        time.sleep(.075)
+        w.pointer(515, 237, "down", button)
+        time.sleep(.10)
+        held = app.state()["camera_pose"]
+        w.pointer(515, 237, "up", button, True)
+        time.sleep(.09)
+        check(held == original == app.state()["camera_pose"], "Camera moved before dragging")
+    w.drag([(598, 282), (635, 292), (689, 310)], button=3)
+    orbit = app.wait(lambda d: d["camera_pose"] != original)["camera_pose"]
+    check(orbit["target_m"] == original["target_m"], "Orbit displaced its target")
+    w.drag([(558, 320), (608, 297), (620, 280)], button=2)
+    pan = app.wait(lambda d: d["camera_pose"]["target_m"] != orbit["target_m"])["camera_pose"]
+    # A 62 x 40 px pan translates eye and target by the same world distance.
+    distance = math.dist(*position(orbit))
+    focus = 270 / math.tan(math.radians(orbit["vertical_fov_deg"])*.5)
+    shift = position(pan) - position(orbit)
+    check(np.allclose(shift[0], shift[1], atol=1e-5) and
+          math.isclose(np.linalg.norm(shift[1]), math.hypot(62, 40)*distance/focus, abs_tol=1e-5),
+          "Pan did not follow the drag")
+    w.click(611, 310, button=4)
+    zoom = app.wait(lambda d: d["camera_pose"] != pan)
+    check(math.dist(*position(zoom["camera_pose"])) < distance, "Wheel did not zoom")
+    return zoom
 
 
 def design(proof):
@@ -111,7 +143,8 @@ def design(proof):
         cycle(1, True)
         w.click(150, 94)
         app.stable("lake-panel")
-        w.click(560, 263)
+        # Excavate just downhill from the stroke, leaving the endpoint above water.
+        w.click(530, 305)
         basin = confirm("basin", "lake")
         basin_key = revision(state)[1]
         check(changed(basin, bank) > 1500, "Lake failed to shape terrain")
@@ -172,15 +205,7 @@ def design(proof):
         enabled = app.stable("enabled")
         check(changed(shadow, enabled) > 150 and changed(ao, enabled) > 150,
               "Viewport light controls are inactive")
-        w.click(455, 35)
-        w.drag([(598, 282), (635, 292), (689, 310)], button=3)
-        orbit = app.wait(lambda d: d["camera_pose"] != first["camera_pose"])
-        w.drag([(558, 320), (608, 297), (620, 280)], button=2)
-        pan = app.wait(lambda d: d["camera_pose"]["target_m"] != orbit["camera_pose"]["target_m"])
-        w.click(611, 310, button=4)
-        zoom = app.wait(lambda d: d["camera_pose"] != pan["camera_pose"])
-        check(math.dist(*position(zoom["camera_pose"])) < math.dist(*position(pan["camera_pose"])),
-              "Wheel did not zoom")
+        zoom = camera_controls(app, first["camera_pose"])
         w.click(111, 150)
         presets = Path(str(scene)+".views.json")
         end = time.monotonic()+3
@@ -201,12 +226,24 @@ def design(proof):
               np.max(np.abs(position(current["camera_pose"]) - position(zoom["camera_pose"]))) <= .00051,
               "Saved view or world changed across restart")
         reopened.stable("restored")
-    # Seek the same mouse transactions offline, not just a similar example.
+    # Feed the exact mouse transactions into the 300-tick CPU contact and undo test.
+    contacts = root/"contacts"
+    contacts.mkdir()
+    shutil.copyfile(initial, contacts/"scene.json")
+    for name in ("bank", "basin"):
+        shutil.copyfile(root/f"{name}.command.json", contacts/f"{name}.json")
+    run = proof.run("ball_tests", contacts)
+    check("matching_ticks=300" in run["stdout"], "Incomplete mouse trajectory replay")
+    save(contacts/"result.json", run)
+    # Use one fixed overview and two close views of the landing area for all three states.
+    views = root/"finish-views.json"
+    shutil.copyfile(EXAMPLE/"finish-views.json", views)
     for path, end in replays:
         report, _ = proof.capture(path, root/(path.stem + "-tick300"),
-                                  "--inputs", EXAMPLE/"play.json", tick=300)
+                                  "--views", views, "--inputs", EXAMPLE/"play.json", tick=300)
         check(report["ball_tick"] == 300 and report["ball_position_m"] == end,
               "Offline Jolt trajectory differs from editor")
+    save(root/"endpoints.json", finish_views(root))
     a, b, restored = (p for _, p in replays)
     check(a == restored and math.dist(a, b) >= 1, "Undo must restore the exact first trajectory")
     result = {"cycles": len(transitions), "bank": a, "basin": b, "undo": restored,
