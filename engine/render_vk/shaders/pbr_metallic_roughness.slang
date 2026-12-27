@@ -87,7 +87,7 @@ float3 metalReturn(float alpha, float nv, float3 f0) {
 }
 
 // Trowbridge-Reitz NDF, height-correlated Smith visibility (including 1/4NoLNoV).
-float3 directBrdf(Material mat, float3 v, float3 light) {
+float3 directBrdf(Material mat, float3 v, float3 light, float dielectricF0 = .04) {
     float3 n = mat.normal;
     float3 h = normalize(v + light);
     float nl = saturate(dot(n, light)), nv = max(.001, dot(n,v));
@@ -98,7 +98,7 @@ float3 directBrdf(Material mat, float3 v, float3 light) {
     float d = (1 - nh*nh) + nh*nh*a2;
     float D = a2 / (pi*d*d);
     float V = .5 / (nl*sqrt(a2+(1-a2)*nv*nv) + nv*sqrt(a2+(1-a2)*nl*nl));
-    float3 F = fresnel(lerp(float3(.04), mat.base, mat.metal), dot(v,h));
+    float3 F = fresnel(lerp(float3(dielectricF0), mat.base, mat.metal), dot(v,h));
     float3 specular = D*V*F;
     if (mat.metal > 0) {
         specular += metalReturn(alpha,nv,mat.base) * loss(alpha,nl) / (pi*averageLoss(alpha));

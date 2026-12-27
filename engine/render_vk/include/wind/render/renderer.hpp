@@ -26,6 +26,7 @@ struct Camera {
   world::Vec3 eye;
   world::Vec3 target;
   float vertical_fov_deg{};
+  bool metric_grid{};
 };
 
 struct Options {
@@ -51,12 +52,21 @@ struct Effects {
   float sun_elevation_deg{25};
 };
 
+struct TerrainEffects {
+  bool triplanar{true}, wetness{true}, water{true}, reflections{true};
+};
+
 struct Frame {
   const world::Snapshot& snapshot;
   Camera camera;
   std::uint64_t motion_tick{};
   bool shadows{true};
   Effects effects{};
+  TerrainEffects terrain{};
+};
+
+struct TerrainSample {
+  std::uint8_t wetness{}, rock{}, reflection{};
 };
 
 // Owned host copies survive the next frame and GPU shutdown. All attachments share one draw.
@@ -64,6 +74,7 @@ struct Readback {
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry;
   std::vector<std::uint16_t> linear_rgba;
   std::vector<float> depth_m;
+  std::vector<TerrainSample> terrain;
   std::vector<std::uint32_t> presented_rgba;
 };
 
@@ -73,6 +84,8 @@ struct Readback {
 inline constexpr std::uint32_t moving_bit = 0x80000000U;
 [[nodiscard]] bool has_scan(const world::Snapshot& snapshot) noexcept;
 [[nodiscard]] float sphere_travel(std::uint64_t tick) noexcept;
+inline constexpr std::uint32_t terrain_id = 1U;
+inline constexpr std::uint32_t water_id = 2U;
 inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 

@@ -1,0 +1,4 @@
+{"schema":1,"generator":2,"commands":[
+{"schema":1,"id":"a","op":"terrain.stroke","delta_mm":14000,"falloff":"linear","radius_mm":5000,"center_mm":[0,0]},
+{"schema":1,"id":"b","op":"terrain.stroke","delta_mm":14000,"falloff":"linear","radius_mm":5000,"center_mm":[0,0]}
+]}

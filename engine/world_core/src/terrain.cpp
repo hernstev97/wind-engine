@@ -9,6 +9,7 @@
 #include <optional>
 #include <span>
 #include <variant>
+#include <vector>
 
 namespace wind::world {
 namespace {
@@ -47,43 +48,92 @@ Wide normalized(Wide value) {
   return {value.x / length, value.y / length, value.z / length};
 }
 
-// One meter per cell. A one-sample halo keeps shared edge normals identical.
-constexpr int cells = 32;
-constexpr std::size_t stride = cells + 3;
-constexpr int cell_mm = 1000;
-constexpr int extent = cells * cell_mm;
-using Samples = std::array<int, stride * stride>;
+constexpr int extent = 32000;
+
+int spacing(detail::Generator generator) {
+  return generator.version == 1 ? 1000 : 250;
+}
 
 detail::Point corner(std::uint32_t id) {
   return {(id & 1U) != 0 ? 0 : -extent, (id & 2U) != 0 ? 0 : -extent};
-}
-
-std::size_t index(int x, int y) {
-  return static_cast<std::size_t>(y + 1) * stride + static_cast<std::size_t>(x + 1);
 }
 
 float smooth_weight(float t) {
   return t * t * (3.0F - 2.0F * t);
 }
 
-void sculpt(Samples& samples, detail::Point start, const detail::Brush& brush) {
-  for (int y = -1; y <= cells + 1; ++y) {
-    for (int x = -1; x <= cells + 1; ++x) {
-      const auto dx = static_cast<float>(start.x + x * cell_mm - brush.center.x);
-      const auto dy = static_cast<float>(start.y + y * cell_mm - brush.center.y);
-      const float t = 1.0F - std::sqrt(dx * dx + dy * dy) / static_cast<float>(brush.radius);
-      if (t <= 0.0F) {
+// Seeded value noise in world space. Chunk order and brush traversal never advance an RNG.
+float noise(float x, float y, std::uint32_t seed) {
+  const int ix = static_cast<int>(std::floor(x));
+  const int iy = static_cast<int>(std::floor(y));
+  const auto sample = [seed](int a, int b) {
+    auto h = seed ^ (static_cast<std::uint32_t>(a) * 0x9e3779b9U) ^
+             (static_cast<std::uint32_t>(b) * 0x85ebca6bU);
+    h = (h ^ (h >> 16U)) * 0x7feb352dU;
+    h = (h ^ (h >> 15U)) * 0x846ca68bU;
+    return static_cast<float>((h ^ (h >> 16U)) & 65535U) / 32767.5F - 1.0F;
+  };
+  const float u = smooth_weight(x - static_cast<float>(ix));
+  const float v = smooth_weight(y - static_cast<float>(iy));
+  return std::lerp(std::lerp(sample(ix, iy), sample(ix + 1, iy), u),
+                   std::lerp(sample(ix, iy + 1), sample(ix + 1, iy + 1), u), v);
+}
+
+float profile_weight(const detail::Brush& brush, float t, detail::Point p, std::uint32_t seed) {
+  const auto fade = [&](float u) { return brush.smooth ? smooth_weight(u) : u; };
+  if (brush.profile == detail::Profile::Crater) {
+    const float rim = std::max(0.0F, 1.0F - std::abs(t - 0.22F) / 0.22F);
+    return fade(std::max(0.0F, (t - 0.22F) / 0.78F)) - 0.18F * smooth_weight(rim);
+  }
+  const float weight = fade(t);
+  if (brush.profile != detail::Profile::Ridge) {
+    return weight;
+  }
+  const float x = detail::meters(p.x);
+  const float y = detail::meters(p.y);
+  const float ridges = 0.64F * noise(x * 0.31F, y * 0.31F, seed) +
+                       0.26F * noise((x + y) * 0.51F, (y - x) * 0.51F, seed) +
+                       0.10F * noise(x * 1.59F, y * 1.59F, seed);
+  // Preserve the exact center, outer radius and sign of the authored displacement.
+  return weight + 0.85F * weight * (1.0F - weight) * ridges;
+}
+
+// The one-sample halo is sculpted with identical integer coordinates on both sides.
+struct Patch {
+  detail::Point start;
+  int step;
+  int cells = extent / step;
+  std::size_t stride = static_cast<std::size_t>(cells + 3);
+  std::vector<int> samples = std::vector<int>(stride * stride);
+
+  [[nodiscard]] int& mm(int x, int y) {
+    return samples[static_cast<std::size_t>(y + 1) * stride + static_cast<std::size_t>(x + 1)];
+  }
+
+  void sculpt(const detail::Brush& brush, std::uint32_t seed) {
+    for (int y = -1; y <= cells + 1; ++y) {
+      const int py = start.y + y * step;
+      if (std::abs(py - brush.center.y) >= brush.radius) {
         continue;
       }
-      int& mm = samples[index(x, y)];
-      const int delta =
-          brush.water_level ? std::min(0, *brush.water_level + brush.delta - mm) : brush.delta;
-      const float weight = brush.smooth ? smooth_weight(t) : t;
-      mm = std::clamp(mm + static_cast<int>(std::lround(static_cast<float>(delta) * weight)),
-                      -extent, extent);
+      for (int x = -1; x <= cells + 1; ++x) {
+        const int px = start.x + x * step;
+        const auto dx = static_cast<float>(px - brush.center.x);
+        const auto dy = static_cast<float>(py - brush.center.y);
+        const float t = 1.0F - std::sqrt(dx * dx + dy * dy) / static_cast<float>(brush.radius);
+        if (t <= 0.0F) {
+          continue;
+        }
+        int& z = mm(x, y);
+        const int delta =
+            brush.water_level ? std::min(0, *brush.water_level + brush.delta - z) : brush.delta;
+        const float weight = profile_weight(brush, t, {px, py}, seed);
+        z = std::clamp(z + static_cast<int>(std::lround(static_cast<float>(delta) * weight)),
+                       -extent, extent);
+      }
     }
   }
-}
+};
 
 bool on_path(float x, float y, const detail::Route& route) {
   const float radius = static_cast<float>(route.width) * 0.5F;
@@ -163,7 +213,7 @@ std::optional<Hit> Snapshot::surface_below(Vec3 origin, float max_distance) cons
 
 namespace detail {
 
-Dirty dirty_chunks(const Edit& edit) {
+Dirty dirty_chunks(const Edit& edit, Generator generator) {
   Dirty dirty;
   const auto mark = [&dirty](Point a, Point b, int margin) {
     for (std::uint32_t i = 0; i < dirty.size(); ++i) {
@@ -177,7 +227,7 @@ Dirty dirty_chunks(const Edit& edit) {
     }
   };
   if (const auto* brush = std::get_if<Brush>(&edit)) {
-    mark(brush->center, brush->center, brush->radius + cell_mm);
+    mark(brush->center, brush->center, brush->radius + spacing(generator));
   } else if (const auto* route = std::get_if<Route>(&edit)) {
     for (std::size_t i = 1; i < route->points.size(); ++i) {
       mark(route->points[i - 1], route->points[i], (route->width + 1) / 2);
@@ -186,24 +236,26 @@ Dirty dirty_chunks(const Edit& edit) {
   return dirty;
 }
 
-std::shared_ptr<const TerrainChunkMesh> build_chunk(std::uint32_t id,
-                                                    std::span<const Edit* const> edits) {
-  Samples samples{};
+std::shared_ptr<TerrainChunkMesh> build_chunk(std::uint32_t id, std::span<const Edit* const> edits,
+                                              Generator generator) {
   const auto start = corner(id);
+  const int cell_mm = spacing(generator);
+  Patch patch{start, cell_mm};
+  const int cells = patch.cells;
   std::vector<const Route*> routes;
   for (const Edit* edit : edits) {
-    if (!dirty_chunks(*edit).test(id)) {
+    if (!dirty_chunks(*edit, generator).test(id)) {
       continue;
     }
     if (const auto* brush = std::get_if<Brush>(edit)) {
-      sculpt(samples, start, *brush);
+      patch.sculpt(*brush, generator.seed);
     } else if (const auto* route = std::get_if<Route>(edit)) {
       routes.push_back(route);
     }
   }
   auto mesh = std::make_shared<TerrainChunkMesh>();
   mesh->id = id;
-  constexpr std::size_t side = cells + 1;
+  const auto side = static_cast<std::size_t>(cells) + 1;
   mesh->positions.reserve(side * side);
   mesh->normals.reserve(mesh->positions.capacity());
   mesh->triangles.reserve(2 * (side - 1) * (side - 1));
@@ -211,24 +263,25 @@ std::shared_ptr<const TerrainChunkMesh> build_chunk(std::uint32_t id,
     for (int x = 0; x <= cells; ++x) {
       const int px = start.x + x * cell_mm;
       const int py = start.y + y * cell_mm;
-      mesh->positions.push_back({meters(px), meters(py), meters(samples[index(x, y)])});
-      const float nx = meters(samples[index(x - 1, y)] - samples[index(x + 1, y)]);
-      const float ny = meters(samples[index(x, y - 1)] - samples[index(x, y + 1)]);
+      mesh->positions.push_back({meters(px), meters(py), meters(patch.mm(x, y))});
+      const float nx = meters(patch.mm(x - 1, y) - patch.mm(x + 1, y));
+      const float ny = meters(patch.mm(x, y - 1) - patch.mm(x, y + 1));
       mesh->normals.push_back(narrow(normalized({nx, ny, 2.0F * meters(cell_mm)})));
       if (x == cells || y == cells) {
         continue;
       }
       const auto first = static_cast<std::uint32_t>(mesh->positions.size() - 1);
-      const auto north = first + cells + 1;
-      const auto paved = [px, py](const Route* route) {
-        return on_path(static_cast<float>(px) + 0.5F * cell_mm,
-                       static_cast<float>(py) + 0.5F * cell_mm, *route);
+      const auto north = first + static_cast<std::uint32_t>(side);
+      const auto paved = [px, py, cell_mm](const Route* route) {
+        return on_path(static_cast<float>(px) + 0.5F * static_cast<float>(cell_mm),
+                       static_cast<float>(py) + 0.5F * static_cast<float>(cell_mm), *route);
       };
       const auto material = std::any_of(routes.begin(), routes.end(), paved) ? 2U : 1U;
       mesh->triangles.push_back({{first, first + 1, north + 1}, material});
       mesh->triangles.push_back({{first, north + 1, north}, material});
     }
   }
+  mesh->shore.resize(mesh->positions.size());
   return mesh;
 }
 } // namespace detail

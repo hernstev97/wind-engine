@@ -100,6 +100,10 @@ void save_tests(const fs::path& directory) {
   bad("unknown", Error::unexpected_field);
   bad("duplicate-key", Error::duplicate_key);
   bad("base", Error::invalid_world);
+  bad("partial-terrain", Error::missing_field);
+  bad("stale-terrain", Error::invalid_world);
+  bad("unknown-terrain", Error::unexpected_field);
+  bad("legacy-terrain", Error::unexpected_field);
   bad("time", Error::invalid_world);
   bad("fingerprint", Error::invalid_world);
   bad("duplicate-id", Error::invalid_state);
@@ -127,6 +131,30 @@ void save_tests(const fs::path& directory) {
     checked(copy.load(again));
   }
   std::cout << "v1 -> v2, undo/redo, signed zero, atomic save, 30 reloads and pinned capture OK\n";
+
+  world::World terrain;
+  checked(terrain.load_file(directory / "hill_and_lake.json"));
+  checked(terrain.apply_file(directory / "raise_island.json"));
+  const auto island = terrain.snapshot();
+  SavePackage edited;
+  checked(edited.capture(terrain, live.seed(), {}));
+  checked(edited.save_file(directory / "island.json"));
+  checked(restarted.load_file(directory / "island.json"));
+  checked(restarted.restore_world(terrain));
+  const auto loaded = terrain.snapshot();
+  expect(loaded->revision == 9 && loaded->seed == 9173 &&
+             loaded->world_hash == island->world_hash && loaded->lakes == island->lakes &&
+             restarted.seed() == live.seed(),
+         "lost terrain metadata");
+  for (const auto& mesh : island->chunks) {
+    const auto& copy = *loaded->chunks.at(mesh->id);
+    expect(copy.positions == mesh->positions && copy.normals == mesh->normals &&
+               copy.triangles == mesh->triangles && copy.water == mesh->water &&
+               copy.shore == mesh->shore,
+           "terrain changed on save and restore");
+  }
+  std::cout
+      << "Restored revision 9 with separate world and session seeds and four identical meshes\n";
 }
 
 } // namespace wind::replay::test

@@ -37,10 +37,10 @@ for offline tests. All paths are relative to the checkout.
   SHA-256 library checks both inputs and derived assets. The importer
   never needs Vulkan or a display at runtime.
 - An optional local static
-  physics extension supplied through `WIND_DEO_PHYSICS_DIR` is outside this
+  physics extension supplied through `WIND_EXTERNAL_PHYSICS_DIR` is outside this
   lock. The default build has no dependency on that extension. To opt in,
-  add `-DWIND_DEO_PHYSICS_DIR="$extension"` to the configure command.
-  The directory must define a static `DeoPhysicsCore` target. The
+  add `-DWIND_EXTERNAL_PHYSICS_DIR="$extension"` to the configure command.
+  The directory must define a static `ExternalPhysicsCore` target. The
   `contracts.physics_option` test uses a local CMake fixture to verify the
   link command and rejection of missing, unnamed and dynamically linked targets.
 

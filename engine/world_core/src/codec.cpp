@@ -45,11 +45,12 @@ Json make_schema() {
   const Json axis = integer(-32000, 32000);
   const Json point = array(axis, 2, 2);
   const Json tick = integer(0, max_tick);
-  const auto command = [&](std::string_view op, Json properties) {
+  const auto command = [&](std::string_view op, Json properties,
+                           std::initializer_list<std::string_view> optional = {}) {
     properties["schema"] = version;
     properties["op"] = {{"type", "string"}, {"const", op}};
     properties["id"] = token;
-    return object(std::move(properties));
+    return object(std::move(properties), optional);
   };
   Json brush = {{"center_mm", point},
                 {"radius_mm", integer(1000, 32000)},
@@ -57,23 +58,35 @@ Json make_schema() {
   Json stroke = brush;
   stroke["delta_mm"] = integer(-16000, 16000);
   stroke["delta_mm"]["not"] = {{"const", 0}};
+  stroke["profile"] = {{"type", "string"}, {"enum", {"plain", "crater", "ridge"}}};
+  auto sculpt = command("terrain.stroke", stroke, {"profile"});
+  sculpt["if"] = {{"required", {"profile"}}, {"properties", {{"profile", {{"const", "crater"}}}}}};
+  sculpt["then"] = {{"properties", {{"delta_mm", {{"maximum", -1}}}}}};
   brush["depth_mm"] = integer(1, 16000);
   brush["level_mm"] = integer(-16000, 0);
+  brush["water_level_mm"] = integer(-16000, 0);
+  brush["wet_band_mm"] = integer(1, 4000);
+  auto basin = command("lake", brush, {"level_mm", "water_level_mm", "wet_band_mm"});
+  basin["oneOf"] =
+      Json::array({Json{{"required", {"water_level_mm"}}}, Json{{"required", {"level_mm"}}}});
   Json commands = Json::array(
-      {command("terrain.stroke", stroke), command("lake", brush),
+      {sculpt, basin,
        command("path", {{"points_mm", array(point, 2, 128)}, {"width_mm", integer(1500, 32000)}}),
        command("place", {{"position_mm", array(axis, 3, 3)}, {"prefab", token}})});
   for (const auto op : {"play", "stop", "undo", "redo"}) {
     commands.push_back(command(op, Json::object()));
   }
   const Json reference = {{"$ref", "#/$defs/command"}};
-  const Json scene = object({{"schema", version},
-                             {"generator", version},
-                             {"tick", tick},
-                             {"base_world_hash", {{"type", "string"}, {"const", base_hash()}}},
-                             {"commands", array(reference, 0, max_commands)},
-                             {"command_ticks", array(tick, 0, max_commands)}},
-                            {"generator", "base_world_hash", "tick", "command_ticks"});
+  const Json scene =
+      object({{"schema", version},
+              {"generator", integer(1, 2)},
+              {"seed", integer(0, max_tick)},
+              {"revision", integer(0, max_commands)},
+              {"tick", tick},
+              {"base_world_hash", {{"type", "string"}, {"enum", {base_hash(1), base_hash(2)}}}},
+              {"commands", array(reference, 0, max_commands)},
+              {"command_ticks", array(tick, 0, max_commands)}},
+             {"generator", "seed", "revision", "base_world_hash", "tick", "command_ticks"});
   const Json event = object({{"tick", tick}, {"command", reference}});
   const Json inputs = object({{"schema", version}, {"events", array(event, 0, max_commands)}});
   return {{"$schema", "https://json-schema.org/draft/2020-12/schema"},
@@ -125,7 +138,7 @@ bool token_matches(const std::string& value) {
 // Only the built-in contract is interpreted. JSON Schema treats 1.0 as integral; the
 // wire format additionally requires an actual integer token (no decimal or exponent).
 void validate(const Json& value, const Json& spec, const std::string& pointer) {
-  if (spec.contains("$ref") || spec.contains("oneOf")) {
+  if (spec.contains("$ref") || !spec.contains("type")) {
     if (!value.is_object() || !value.contains("op") || !value.at("op").is_string()) {
       reject("INVALID_OP", pointer + "/op", "Expected an operation name");
     }
@@ -164,6 +177,13 @@ void validate(const Json& value, const Json& spec, const std::string& pointer) {
       }
       validate(child, properties.at(key), std::string(pointer).append("/").append(key));
     }
+    if (value.contains("op") && value.at("op") == "lake" &&
+        value.contains("level_mm") == value.contains("water_level_mm")) {
+      reject("INVALID_LEVEL", pointer + "/water_level_mm", "Specify exactly one water level");
+    }
+    if (value.contains("profile") && value.at("profile") == "crater" && value.at("delta_mm") >= 0) {
+      reject("INVALID_CRATER", pointer + "/delta_mm", "Crater depth requires a negative delta");
+    }
   } else if (type == "array") {
     if (!value.is_array() || value.size() < spec.at("minItems").get<std::size_t>() ||
         value.size() > spec.at("maxItems").get<std::size_t>()) {
@@ -200,10 +220,18 @@ Edit decode_edit(const Json& value, const std::string& pointer) {
   const auto& op = value.at("op");
   if (op == "lake" || op == "terrain.stroke") {
     const bool lake = op == "lake";
-    return Brush{point_mm(value.at("center_mm")), value.at("radius_mm").get<int>(),
+    const auto profile = value.value("profile", "plain");
+    return Brush{point_mm(value.at("center_mm")),
+                 value.at("radius_mm").get<int>(),
                  lake ? -value.at("depth_mm").get<int>() : value.at("delta_mm").get<int>(),
                  value.at("falloff") == "smooth",
-                 lake ? std::optional<int>{value.at("level_mm").get<int>()} : std::nullopt};
+                 lake ? std::optional<int>{value.contains("water_level_mm")
+                                               ? value.at("water_level_mm").get<int>()
+                                               : value.at("level_mm").get<int>()}
+                      : std::nullopt,
+                 value.value("wet_band_mm", 350),
+                 profile == "crater" ? Profile::Crater
+                                     : (profile == "ridge" ? Profile::Ridge : Profile::Plain)};
   }
   if (op == "path") {
     Route route;
@@ -293,7 +321,15 @@ Status parse_command(std::string_view text, Command& command) {
 Status parse_scene(std::string_view text, Scene& scene) {
   return parse(text, "scene", [&scene](const Json& root) {
     scene.tick = root.value("tick", std::uint64_t{});
+    scene.generator = {root.value("generator", 1U), root.value("seed", 0U)};
+    if (root.contains("base_world_hash") &&
+        root.at("base_world_hash") != base_hash(scene.generator.version)) {
+      reject("BASE_MISMATCH", "/base_world_hash", "Base fingerprint does not match generator");
+    }
     const auto& commands = root.at("commands");
+    if (root.contains("revision") && root.at("revision") != commands.size()) {
+      reject("REVISION_CONFLICT", "/revision", "Expected one revision per command");
+    }
     const bool timed = root.contains("command_ticks");
     if (timed && root.at("command_ticks").size() != commands.size()) {
       reject("INVALID_TIMELINE", "/command_ticks", "One tick per command is required");

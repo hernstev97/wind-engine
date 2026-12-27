@@ -3,11 +3,15 @@
 
 float3 lightRight() { return normalize(cross(-camera.towardLight, float3(0,0,1))); }
 
+// Enclose the entire 64 m cube for arbitrary sun elevations. Use the same
+// conversion in the caster projection and the receiver-plane correction.
+float depthScale() { return terrainEnabled(1) ? 1.0 / 112 : 1.0 / 32; }
+
 float3 lightPoint(float3 p) {
     float3 right = lightRight();
     float3 up = cross(right, -camera.towardLight);
     return float3(dot(p, right) / camera.shadowRadius, -dot(p, up) / camera.shadowRadius,
-                  .5 - dot(p, camera.towardLight) / 32.0);
+                  .5 - dot(p, camera.towardLight) * depthScale());
 }
 
 float sunVisibility(float3 p, float3 geometric) {
@@ -30,7 +34,7 @@ float sunVisibility(float3 p, float3 geometric) {
     [unroll] for (int i = 0; i < 16; ++i) {
         float a = i * 2.39996323;
         float2 offset = float2(cos(a), sin(a)) * sqrt((i + .5) / 16) * 2.1;
-        float compare = q.z + (dot(offset, slope) * texel - bias) / 32;
+        float compare = q.z + (dot(offset, slope) * texel - bias) * depthScale();
         sum += shadowMap.SampleCmpLevelZero(shadowSampler, uv + offset / 2048.0, compare);
     }
     return sum / 16.0;

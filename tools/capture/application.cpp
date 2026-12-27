@@ -35,10 +35,11 @@ using Cameras = std::array<render::Camera, 3>;
 
 struct Arguments {
   fs::path scene{"examples/calibration/scene.json"};
-  fs::path views{"examples/calibration/views.json"};
+  fs::path views;
   fs::path output, inputs, shader;
   render::Options gpu;
   render::Effects effects;
+  render::TerrainEffects terrain;
   std::optional<std::uint64_t> tick;
   std::uint64_t frames{};
   bool watch{}, verify_motion{}, freeze{}, shadows{true};
@@ -123,6 +124,14 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.gpu.asset_root = value();
     } else if (key == "--no-shadows") {
       config.shadows = false;
+    } else if (key == "--no-triplanar") {
+      config.terrain.triplanar = false;
+    } else if (key == "--no-wetness") {
+      config.terrain.wetness = false;
+    } else if (key == "--no-reflections") {
+      config.terrain.reflections = false;
+    } else if (key == "--no-water") {
+      config.terrain.water = false;
     } else if (key == "--verify-motion" && !editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
@@ -215,8 +224,11 @@ Cameras load_cameras(const fs::path& path) {
   };
   const auto data = Json::parse(bytes, check_keys);
   Cameras views{};
-  if (!data.is_object() || data.size() != 2 || camera_integer(data.at("schema"), 1, 1) != 1 ||
-      !data.at("views").is_array() || data.at("views").size() != views.size()) {
+  const bool grid = data.contains("metric_grid");
+  if (!data.is_object() || data.size() != (grid ? 3U : 2U) ||
+      (grid && !data.at("metric_grid").is_boolean()) ||
+      camera_integer(data.at("schema"), 1, 1) != 1 || !data.at("views").is_array() ||
+      data.at("views").size() != views.size()) {
     invalid("Expected three calibrated views");
   }
   for (std::size_t i = 0; i < views.size(); ++i) {
@@ -225,7 +237,8 @@ Cameras load_cameras(const fs::path& path) {
       invalid("Unexpected camera fields");
     }
     views[i] = {vector_mm(view.at("eye_mm")), vector_mm(view.at("target_mm")),
-                static_cast<float>(camera_integer(view.at("vertical_fov_deg"), 5, 140))};
+                static_cast<float>(camera_integer(view.at("vertical_fov_deg"), 5, 140)),
+                data.value("metric_grid", false)};
     const auto& camera = views[i];
     if (camera.eye.x == camera.target.x && camera.eye.y == camera.target.y) {
       invalid("Camera must have a nonvertical view direction");
@@ -261,7 +274,8 @@ struct Session {
 
 void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
   const auto snapshot = world->snapshot();
-  const render::Frame frame{*snapshot, cameras[view], motion_tick, config.shadows, config.effects};
+  const render::Frame frame{*snapshot,      cameras[view],  motion_tick,
+                            config.shadows, config.effects, config.terrain};
   if (!save) {
     require(renderer.draw(frame));
     return;
@@ -284,8 +298,9 @@ void Session::offscreen(render::Renderer& renderer) {
     constexpr std::uint64_t interval = 3;
     const auto advanced = motion_tick + (snapshot->playing && !config.freeze ? interval : 0);
     render::Readback next;
-    require(renderer.draw({*snapshot, cameras.front(), advanced, config.shadows, config.effects},
-                          &next));
+    require(renderer.draw(
+        {*snapshot, cameras.front(), advanced, config.shadows, config.effects, config.terrain},
+        &next));
     const auto ticks = advanced - motion_tick;
     const auto displacement =
         render::has_scan(*snapshot)
@@ -467,6 +482,7 @@ Json Session::report(const Status& status) const {
           {"op_id", status.op_id},
           {"tick", snapshot ? snapshot->tick : 0},
           {"world_hash", snapshot ? snapshot->world_hash : ""},
+          {"revision", snapshot ? snapshot->revision : 0U},
           {"playing", snapshot && snapshot->playing},
           {"elapsed_ms", elapsed.count()},
           {"camera_pose", pose(cameras[selected])},
@@ -508,6 +524,10 @@ Json Session::report(const Status& status) const {
           {"sun_elevation_deg", config.effects.sun_elevation_deg},
           {"scan", snapshot && render::has_scan(*snapshot)},
           {"displacement_m", motion.tip_displacement_m},
+          {"triplanar", config.terrain.triplanar},
+          {"wetness", config.terrain.wetness},
+          {"water", config.terrain.water},
+          {"reflections", config.terrain.reflections},
           {"motion_tick", motion_tick},
           {"changed_moving_pixels", motion.changed_pixels},
           {"motion_sample_ticks", motion.interval_ticks},
@@ -536,6 +556,18 @@ Json Session::execute(std::span<char*> args) {
       modified = fs::last_write_time(config.scene);
     }
     require(update());
+    if (config.views.empty()) {
+      const auto terrain = std::ranges::any_of(world->snapshot()->chunks, [](const auto& mesh) {
+        return !mesh->water.empty() ||
+               std::ranges::any_of(mesh->positions, [](world::Vec3 p) { return p.z != 0; });
+      });
+      if (terrain) {
+        config.views = "examples/terrain/views.json";
+      } else {
+        config.views = render::has_scan(*world->snapshot()) ? "examples/pbr/views.json"
+                                                            : "examples/calibration/views.json";
+      }
+    }
     cameras = load_cameras(config.views);
     const WindowLifetime window{editor};
     if (editor) {

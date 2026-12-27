@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -51,12 +53,14 @@ void accept(const Status& result) {
 }
 
 void same_geometry(const Snapshot& a, const Snapshot& b) {
-  expect(a.world_hash == b.world_hash, "world hash mismatch");
+  expect(a.world_hash == b.world_hash && a.seed == b.seed && a.lakes == b.lakes,
+         "world identity or lakes differ");
   for (std::size_t i = 0; i < a.chunks.size(); ++i) {
     const auto& left = *a.chunks[i];
     const auto& right = *b.chunks[i];
     expect(left.id == right.id && left.positions == right.positions &&
-               left.normals == right.normals && left.triangles == right.triangles,
+               left.normals == right.normals && left.triangles == right.triangles &&
+               left.shore == right.shore && left.water == right.water,
            "geometry differs after replay");
   }
 }
@@ -146,6 +150,231 @@ void terrain_transactions() {
   same_geometry(*paved, *reloaded.snapshot());
 }
 
+// Match by world-space point, independent of vertex order and row layout.
+void check_join(const Snapshot& snapshot, bool flooded) {
+  struct Sample {
+    Vec3 point, normal;
+    ShoreSample shore;
+    unsigned copies;
+  };
+  std::map<std::array<float, 2>, Sample> shared;
+  std::map<std::array<float, 4>, std::array<unsigned, 2>> joined_edges;
+  std::array<std::set<std::array<float, 4>>, 4> water_edges;
+  std::size_t damp = 0;
+  for (const auto& ptr : snapshot.chunks) {
+    const auto& chunk = *ptr;
+    expect(chunk.id < 4 && chunk.positions.size() == std::size_t{129} * 129 &&
+               chunk.triangles.size() == std::size_t{2} * 128 * 128 &&
+               chunk.shore.size() == chunk.positions.size() &&
+               chunk.normals.size() == chunk.positions.size(),
+           "incomplete vertex channels");
+    for (std::size_t i = 0; i < chunk.positions.size(); ++i) {
+      const auto p = chunk.positions[i];
+      const auto n = chunk.normals[i];
+      const auto w = chunk.shore[i].wetness();
+      expect(w >= 0 && w <= 1 && n.z > 0 && std::abs(n.x * n.x + n.y * n.y + n.z * n.z - 1) < 1e-5F,
+             "vertex data");
+      expect(std::abs(p.z * 1000 - std::round(p.z * 1000)) < 0.001F, "submillimeter displacement");
+      if (w > 0 && w < 1) {
+        ++damp;
+      }
+      if (p.x != 0 && p.y != 0) {
+        continue;
+      }
+      auto& match = shared.try_emplace({p.x, p.y}, Sample{p, n, chunk.shore[i], 0}).first->second;
+      expect(match.point == p && match.normal == n && match.shore == chunk.shore[i],
+             "cracked position, normal or shore attribute");
+      ++match.copies;
+    }
+    // Equal seam vertices alone wouldn't detect a missing strip of triangles.
+    // Count each directed edge from both adjacent chunks.
+    for (const auto& face : chunk.triangles) {
+      auto prev = face.indices.back();
+      for (const auto index : face.indices) {
+        const auto a = chunk.positions.at(prev);
+        const auto b = chunk.positions.at(index);
+        prev = index;
+        if ((a.x == 0 && b.x == 0) || (a.y == 0 && b.y == 0)) {
+          expect(std::abs(a.x - b.x) + std::abs(a.y - b.y) == 0.25F, "bad seam edge length");
+          const bool ascending = a.x < b.x || a.y < b.y;
+          const auto low = ascending ? a : b;
+          const auto high = ascending ? b : a;
+          ++joined_edges[{low.x, low.y, high.x, high.y}][ascending ? 0 : 1];
+        }
+      }
+    }
+    for (const auto& face : chunk.water) {
+      for (const auto& vertex : face) {
+        const auto p = vertex.position;
+        expect(p.z == -0.66F && vertex.depth_m >= 0, "water surface moved off plane");
+        const std::array<float, 4> key{p.x, p.y, p.z, vertex.depth_m};
+        if (p.x == 0) {
+          water_edges[chunk.id & 1U].insert(key);
+        }
+        if (p.y == 0) {
+          water_edges[2U + (chunk.id >> 1U)].insert(key);
+        }
+      }
+    }
+  }
+  expect(shared.size() == 513, "incomplete seam coverage");
+  expect(joined_edges.size() == 512 &&
+             std::ranges::all_of(
+                 joined_edges, [](const auto& pair) { return pair.second == std::array{1U, 1U}; }),
+         "missing, duplicated or reversed boundary faces");
+  for (const auto& [key, sample] : shared) {
+    expect(sample.copies == (key[0] == 0 && key[1] == 0 ? 4U : 2U), "missing edge partner");
+  }
+  expect(water_edges[0] == water_edges[1] && water_edges[2] == water_edges[3],
+         "water edge mismatch");
+  expect(flooded ? (damp > 50 && !water_edges[0].empty() && !water_edges[2].empty())
+                 : (damp == 0 && water_edges[0].empty() && water_edges[2].empty()),
+         "inactive or stale waterline");
+  std::cout << "Four-way join: " << shared.size() << " XY positions, " << joined_edges.size()
+            << " paired edges, gap 0 mm, identical normals and wetness, " << damp
+            << " partial wet vertices, origin " << shared.at({0, 0}).point.z << " m\n";
+}
+
+void dry_hollow(const Snapshot& snapshot) {
+  const auto& mesh = *snapshot.chunks[0];
+  const auto& pool = snapshot.lakes.at(0);
+  unsigned candidates = 0;
+  for (std::size_t i = 0; i < mesh.positions.size(); ++i) {
+    const auto p = mesh.positions[i];
+    if (p.x <= -8 && p.y <= -5 &&
+        std::hypot(p.x - pool.center.x, p.y - pool.center.y) < pool.radius && p.z > pool.center.z &&
+        p.z < pool.center.z + .43F) {
+      expect(mesh.shore[i].wetness() == 0, "disconnected hollow marked as lakeshore");
+      ++candidates;
+    }
+  }
+  expect(candidates > 10, "hollow must exercise the in-band height test");
+  std::cout << "Dry hollow: " << candidates
+            << " vertices inside brush and wet elevation, zero wetness\n";
+}
+
+void cross_chunk_shore() {
+  // All open water is west of the seam. One connected band extends east.
+  World world;
+  accept(world.load(R"({"schema":1,"generator":2,"commands":[)"
+                    R"({"schema":1,"id":"pond","op":"lake","center_mm":[-2000,-8000],)"
+                    R"("radius_mm":5000,"depth_mm":1,"water_level_mm":-200,)"
+                    R"("wet_band_mm":300,"falloff":"smooth"}]})"));
+  const auto wet = world.snapshot();
+  const auto damp = [](const ShoreSample& sample) { return sample.wetness() > 0; };
+  expect(!wet->chunks[0]->water.empty() && wet->chunks[1]->water.empty() &&
+             std::ranges::any_of(wet->chunks[1]->shore, damp),
+         "shore did not cross the seam");
+  accept(world.apply(R"({"schema":1,"id":"fill","op":"terrain.stroke","center_mm":[-2000,-8000],)"
+                     R"("radius_mm":1000,"delta_mm":500,"falloff":"smooth"})"));
+  const auto dry = world.snapshot();
+  expect(dry->chunks[0]->water.empty() && dry->chunks[1]->positions == wet->chunks[1]->positions &&
+             std::ranges::none_of(dry->chunks[0]->shore, damp) &&
+             std::ranges::none_of(dry->chunks[1]->shore, damp) &&
+             std::ranges::any_of(wet->chunks[1]->shore, damp) && wet->chunks[2] == dry->chunks[2] &&
+             wet->chunks[3] == dry->chunks[3],
+         "severed shore persisted, escaped its snapshot or rebuilt unrelated chunks");
+  accept(world.apply(undo));
+  same_geometry(*wet, *world.snapshot());
+  accept(world.apply(redo));
+  same_geometry(*dry, *world.snapshot());
+}
+
+void terrain_scene(const char* scene, const char* edit) {
+  World world;
+  accept(world.load_file(scene));
+  const auto pool = world.snapshot();
+  check_join(*pool, true);
+  dry_hollow(*pool);
+  accept(world.apply_file(edit));
+  const auto island = world.snapshot();
+  check_join(*island, true);
+  dry_hollow(*island);
+  for (std::size_t i = 0; i < pool->chunks.size(); ++i) {
+    const auto query = [](const TerrainChunkMesh& mesh) {
+      return mesh.raycast({0, 0, 20}, {0, 0, -1}, 40);
+    };
+    const auto below = query(*pool->chunks[i]);
+    const auto above = query(*island->chunks[i]);
+    expect(below && above && below->position.z < -0.66F && above->position.z > 3 &&
+               std::abs(above->position.z - below->position.z - 7.95F) < 1e-5F,
+           "missing corner hit or incorrect stroke");
+  }
+  accept(world.apply(undo));
+  same_geometry(*pool, *world.snapshot());
+  accept(world.apply(redo));
+  same_geometry(*island, *world.snapshot());
+  std::cout << "Example at (0,0): four ray hits, 7950 mm stroke, " << pool->world_hash << " -> "
+            << island->world_hash << '\n';
+}
+
+void terrain_profiles() {
+  constexpr std::string_view seeded = R"({"schema":1,"generator":2,"seed":9173,"commands":[]})";
+  constexpr std::string_view ridge =
+      R"({"schema":1,"id":"ridge","op":"terrain.stroke",)"
+      R"("center_mm":[-5400,4300],"radius_mm":10900,"delta_mm":9100,"falloff":"smooth","profile":"ridge"})";
+  constexpr std::string_view basin =
+      R"({"schema":1,"id":"pool","op":"lake",)"
+      R"("center_mm":[1900,-900],"radius_mm":9400,"depth_mm":2800,"water_level_mm":-660,)"
+      R"("wet_band_mm":430,"falloff":"smooth"})";
+  World first;
+  accept(first.load(seeded));
+  accept(first.apply(ridge));
+  const auto high = first.snapshot();
+  check_join(*high, false);
+  accept(first.apply(basin));
+  const auto pool = first.snapshot();
+  check_join(*pool, true);
+  expect(pool->revision == 2 && pool->lakes.size() == 1 && pool->lakes[0].wet_band_mm == 430 &&
+             pool->lakes[0].water_level_mm == -660 && pool->seed == 9173,
+         "missing lake parameters");
+  const auto top = high->surface_below({0, 0, 20}, 30);
+  const auto bed = pool->surface_below({0, 0, 20}, 30);
+  expect(top && top->position.z > 1 && bed && bed->position.z < -1,
+         "hill and lake must displace the shared corner");
+  World second;
+  accept(second.load(seeded));
+  accept(second.apply(ridge));
+  accept(second.apply(basin));
+  same_geometry(*pool, *second.snapshot());
+  std::string saved;
+  accept(first.serialize(saved));
+  World restarted;
+  accept(restarted.load(saved));
+  same_geometry(*pool, *restarted.snapshot());
+  accept(restarted.apply(undo));
+  same_geometry(*high, *restarted.snapshot());
+  accept(restarted.apply(redo));
+  same_geometry(*pool, *restarted.snapshot());
+  expect(restarted.snapshot()->revision == 4, "undo reverted revision counter");
+  saved.replace(saved.find("9173"), 4, "9174");
+  accept(second.load(saved));
+  expect(second.snapshot()->world_hash != pool->world_hash &&
+             second.snapshot()->chunks[2]->positions != pool->chunks[2]->positions,
+         "ridge ignored changed seed");
+  accept(second.load(seeded));
+  accept(
+      second.apply(R"({"schema":1,"id":"crater","op":"terrain.stroke","center_mm":[0,0],)"
+                   R"("radius_mm":5000,"delta_mm":-2000,"profile":"crater","falloff":"smooth"})"));
+  auto crater = second.snapshot();
+  const auto floor = crater->surface_below({0, 0, 4}, 10);
+  const auto rim = crater->surface_below({4, 0, 4}, 10);
+  const auto outside = crater->surface_below({5, 0, 4}, 10);
+  expect(floor && floor->position.z == -2 && rim && rim->position.z > 0.3F && outside &&
+             outside->position.z == 0,
+         "crater bowl, lip and falloff");
+  check_join(*crater, false);
+  accept(second.apply(R"({"schema":1,"id":"cut","op":"terrain.stroke","center_mm":[1250,3500],)"
+                      R"("radius_mm":1100,"delta_mm":-700,"falloff":"smooth"})"));
+  const auto cut = second.snapshot();
+  expect(cut->chunks[0] == crater->chunks[0] && cut->chunks[1] == crater->chunks[1] &&
+             cut->chunks[2] != crater->chunks[2] && cut->chunks[3] != crater->chunks[3] &&
+             cut->chunks[2]->positions == crater->chunks[2]->positions &&
+             cut->chunks[2]->normals != crater->chunks[2]->normals,
+         "halo-only change lost or unrelated chunks rebuilt");
+  check_join(*cut, false);
+}
+
 void volumetric_queries() {
   TerrainChunkMesh slope;
   slope.positions = {{-17, -17, 1.402F}, {-16, -17, 1.854F}, {-16, -16, 2}};
@@ -228,7 +457,7 @@ void rejection_is_atomic() {
     const auto rejected = world.apply(invalid);
     expect(rejected.exit_code == 2 && world.snapshot() == valid, "invalid command mutated state");
   }
-  expect(world.load(R"({"schema":1,"generator":2,"commands":[]})").exit_code == 2 &&
+  expect(world.load(R"({"schema":1,"generator":3,"commands":[]})").exit_code == 2 &&
              world.load(R"({"schema":1,"commands":[],"base_world_hash":"forged"})").exit_code ==
                  2 &&
              world.load(R"({"schema":1,"commands":[],"command_ticks":[1]})").exit_code == 2 &&
@@ -340,8 +569,15 @@ void concurrent_snapshot_handoff() {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 3) {
+    terrain_scene(argv[1], argv[2]);
+    return 0;
+  }
+  expect(argc == 1, "expected scene and edit or no arguments");
   terrain_transactions();
+  terrain_profiles();
+  cross_chunk_shore();
   volumetric_queries();
   history_and_handles();
   rejection_is_atomic();

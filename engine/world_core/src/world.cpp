@@ -1,7 +1,7 @@
+#include "fingerprint.hpp"
 #include "model.hpp"
 
 #include <array>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -19,27 +19,6 @@ namespace {
 
 using namespace detail;
 
-// Canonical command bytes, in application order. The fingerprint identifies effective
-// state (including the current tick), independent of redo history and runtime handles.
-class Fingerprint {
-public:
-  void append(std::string_view bytes) {
-    for (char byte : bytes) {
-      hash_ ^= static_cast<unsigned char>(byte);
-      hash_ *= 1099511628211ULL;
-    }
-  }
-
-  [[nodiscard]] std::string finish() const {
-    std::array<char, 16> digits{};
-    const auto result = std::to_chars(digits.data(), digits.data() + digits.size(), hash_, 16);
-    return {"fnv1a64:" + std::string(digits.data(), result.ptr)};
-  }
-
-private:
-  std::uint64_t hash_{14695981039346656037ULL};
-};
-
 template <class Operation> Status transact(Operation operation) noexcept {
   try {
     return operation();
@@ -56,10 +35,11 @@ Status unavailable() {
 
 } // namespace
 
-std::string detail::base_hash() {
+std::string detail::base_hash(std::uint32_t version) {
   Fingerprint hash;
-  hash.append("wind/flat-64m/generator-1");
-  return hash.finish();
+  hash.append("wind/flat-64m/generator-");
+  hash.append(std::to_string(version));
+  return hash.result();
 }
 
 const Placement* Snapshot::resolve(Handle handle) const noexcept {
@@ -76,6 +56,7 @@ struct World::State {
   };
 
   std::shared_ptr<const Snapshot> frame;
+  Generator generator;
   std::vector<std::shared_ptr<const Command>> log;
   std::unordered_set<std::string> ids;
   std::vector<Step> history;
@@ -89,7 +70,7 @@ struct World::State {
     std::array<std::vector<std::string_view>, Dirty{}.size()> keys;
     for (std::size_t i = 0; i < cursor; ++i) {
       const auto& command = *log[history[i].command];
-      const auto affected = dirty_chunks(command.edit);
+      const auto affected = dirty_chunks(command.edit, generator);
       for (std::size_t chunk = 0; chunk < keys.size(); ++chunk) {
         if (affected.test(chunk)) {
           keys[chunk].emplace_back(command.encoded);
@@ -131,7 +112,7 @@ struct World::State {
     log.push_back(std::make_shared<const Command>(std::move(command)));
     auto& step = history[cursor];
     const auto& edit = log[step.command]->edit;
-    dirty |= dirty_chunks(edit);
+    dirty |= dirty_chunks(edit, generator);
     if (std::holds_alternative<Control>(edit)) {
       playing = !playing;
     }
@@ -147,9 +128,14 @@ struct World::State {
   void materialize(std::uint64_t tick, Dirty dirty) {
     auto next = std::make_shared<Snapshot>();
     next->tick = tick;
+    next->revision = static_cast<std::uint32_t>(log.size());
+    next->seed = generator.seed;
     next->playing = playing;
     Fingerprint fingerprint;
-    fingerprint.append(base_hash());
+    fingerprint.append(base_hash(generator.version));
+    if (generator.seed != 0) {
+      fingerprint.append("/seed=" + std::to_string(generator.seed) + "/");
+    }
     fingerprint.append(std::to_string(tick));
     std::vector<const Edit*> terrain;
     std::uint64_t started = 0;
@@ -176,7 +162,9 @@ struct World::State {
               {command.id,
                {meters(brush->center.x), meters(brush->center.y), meters(*brush->water_level)},
                meters(brush->radius),
-               meters(-brush->delta)});
+               meters(-brush->delta),
+               *brush->water_level,
+               brush->wet_band});
         }
       } else if (const auto* route = std::get_if<Route>(&edit)) {
         terrain.push_back(&edit);
@@ -187,13 +175,22 @@ struct World::State {
         next->paths.push_back(std::move(path));
       }
     }
+    Rebuilt rebuilt;
     for (std::uint32_t i = 0; i < next->chunks.size(); ++i) {
-      next->chunks[i] = !frame || dirty.test(i) ? build_chunk(i, terrain) : frame->chunks[i];
+      if (!frame || dirty.test(i)) {
+        rebuilt[i] = build_chunk(i, terrain, generator);
+        next->chunks[i] = rebuilt[i];
+      } else {
+        next->chunks[i] = frame->chunks[i];
+      }
+    }
+    if (!next->lakes.empty() && (!frame || dirty.any())) {
+      add_water(*next, rebuilt);
     }
     if (playing) {
       next->playing_ticks += tick - started;
     }
-    next->world_hash = fingerprint.finish();
+    next->world_hash = fingerprint.result();
     frame = std::move(next);
   }
 };
@@ -226,6 +223,7 @@ Status World::load(std::string_view scene_json) noexcept {
       return result;
     }
     auto after = std::make_shared<State>();
+    after->generator = scene.generator;
     if (before) {
       after->next_generation = before->next_generation;
     }
@@ -236,7 +234,7 @@ Status World::load(std::string_view scene_json) noexcept {
         return result;
       }
     }
-    if (before) {
+    if (before && before->generator == after->generator) {
       after->frame = before->frame;
       const auto old_keys = before->terrain_keys();
       const auto new_keys = after->terrain_keys();
@@ -339,9 +337,15 @@ Status World::serialize(std::string& scene_json) const noexcept {
     if (!state) {
       return unavailable();
     }
-    std::string text = R"({"schema":1,"generator":1,"base_world_hash":")" + base_hash() +
-                       R"(","tick":)" + std::to_string(state->frame->tick) +
-                       R"(,"command_ticks":[)";
+    std::string text = R"({"schema":1,"generator":)" + std::to_string(state->generator.version);
+    // Replay tapes pin these exact bytes. Keep the original encoding for
+    // unseeded generator 1, whose revision is already the command count.
+    if (state->generator != Generator{}) {
+      text += R"(,"seed":)" + std::to_string(state->generator.seed) + R"(,"revision":)" +
+              std::to_string(state->log.size());
+    }
+    text += R"(,"base_world_hash":")" + base_hash(state->generator.version) + R"(","tick":)" +
+            std::to_string(state->frame->tick) + R"(,"command_ticks":[)";
     std::string commands = R"(],"commands":[)";
     for (std::size_t i = 0; i < state->log.size(); ++i) {
       const auto& command = *state->log[i];

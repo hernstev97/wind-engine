@@ -91,7 +91,8 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu) {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {shade_, sun_, cull_, sky_pipeline_, projection_, ao_, composite_}) {
+  for (auto pipeline :
+       {shade_, sun_, reflect_, cull_, sky_pipeline_, projection_, ao_, composite_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -154,14 +155,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (capture && !staging.handle) {
     staging.create(staging_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
-  if (mesh_ && mesh_->hash == frame.snapshot.world_hash) {
+  if (mesh_ && mesh_->hash == frame.snapshot.world_hash && mesh_->water == frame.terrain.water &&
+      mesh_->reflections == frame.terrain.reflections) {
     return;
   }
   // The old resources stay valid until all allocations and uploads succeed.
   if (has_scan(frame.snapshot) && !materials_) {
     load_materials();
   }
-  const auto scene = geometry(frame.snapshot, materials_ ? &materials_->package.rock : nullptr);
+  const auto scene = geometry(frame.snapshot, materials_ ? &materials_->package.rock : nullptr,
+                              frame.terrain.water);
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
       scene.vertices.empty()) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
@@ -169,12 +172,29 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto next = std::make_unique<Mesh>(gpu);
   next->hash = frame.snapshot.world_hash;
   next->draw_count = static_cast<std::uint32_t>(scene.draws.size());
-  next->vertex_count = static_cast<std::uint32_t>(scene.vertices.size());
+  next->relief = scene.relief;
+  next->water = frame.terrain.water;
+  next->reflections = frame.terrain.reflections;
+  if (next->reflections) {
+    next->mirror_level = scene.mirror_level;
+  }
+  next->caster_vertices = scene.caster_vertices;
   upload_buffer(next->vertices, scene.vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
   upload_buffer(next->bounds, scene.draws, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
   next->commands.create(scene.draws.size() * sizeof(VkDrawIndirectCommand),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                         Buffer::Memory::readback);
+  if (next->mirror_level && !mirror_) {
+    if (!reflect_) {
+      graphics_pipeline(Pass::reflection, reflect_);
+    }
+    auto target = std::make_unique<Image>(gpu);
+    target->create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                   mirror_extent);
+    mirror_ = std::move(target);
+  } else if (!next->mirror_level) {
+    mirror_.reset();
+  }
   bind_mesh(*next);
   mesh_ = std::move(next);
 }
@@ -188,13 +208,37 @@ void ScenePass::render_depth() const {
   vkCmdBeginRendering(gpu.cmd, &rendering);
   vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sun_);
   // Camera-frustum culling would discard off-screen casters.
-  vkCmdDraw(gpu.cmd, mesh_->vertex_count, 1, 0, 0);
+  vkCmdDraw(gpu.cmd, mesh_->caster_vertices, 1, 0, 0);
   vkCmdEndRendering(gpu.cmd);
+}
+
+void ScenePass::render_reflection(View view) {
+  // The main depth target is still unused. Borrow it for the smaller single-sample
+  // reflection, then clear it again with the ordinary main-pass dependency.
+  mirror_->transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+  const auto color = attachment(*mirror_);
+  const auto z = attachment(depth);
+  auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+  rendering.renderArea.extent = mirror_extent;
+  rendering.layerCount = 1;
+  rendering.colorAttachmentCount = 1;
+  rendering.pColorAttachments = &color;
+  rendering.pDepthAttachment = &z;
+  view.eye.z = 2.0F * view.mirror_level - view.eye.z;
+  view.up.z = -view.up.z;
+  view.forward.z = -view.forward.z;
+  vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
+  vkCmdBeginRendering(gpu.cmd, &rendering);
+  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
+  vkCmdDraw(gpu.cmd, mesh_->caster_vertices, 1, 0, 0);
+  vkCmdEndRendering(gpu.cmd);
+  mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void ScenePass::render_scene() const {
   std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
-  // Never average object IDs. Depth and ID must resolve from the same spatial sample.
+  // The integer target carries the ID and terrain masks at the same sample as depth.
   for (std::size_t i = 0; i < colors.size(); ++i) {
     const auto mode = formats[i] == VK_FORMAT_R32_UINT ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT
                                                        : VK_RESOLVE_MODE_AVERAGE_BIT;
@@ -252,7 +296,8 @@ void ScenePass::post_process() {
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {
-  const auto view = view_constants(frame, mesh_->draw_count);
+  auto view = view_constants(frame, mesh_->draw_count, mesh_->relief);
+  capture_landscape_ = (view.terrain_flags & 1U) != 0;
   vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, 2);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, gpu.times, 0);
   vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
@@ -275,6 +320,12 @@ void ScenePass::record(const Frame& frame, bool capture) {
     render_depth();
   }
   shadow.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  if (mesh_->mirror_level) {
+    view.mirror_level = *mesh_->mirror_level;
+    view.terrain_flags |= 8U;
+    render_reflection(view);
+    vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
+  }
   for (auto& color : colors) {
     color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   }
@@ -323,6 +374,25 @@ void ScenePass::finish(Readback* output) {
   staging.invalidate();
   read_plane(staging, 0, output->rgba);
   read_plane(staging, 1, output->ids);
+  // Placement IDs always have bit 30 set. The two fixed surface IDs leave
+  // room for sample-matched diagnostics without a seventh MSAA attachment.
+  output->terrain.clear();
+  if (capture_landscape_) {
+    output->terrain.resize(pixels);
+    for (std::size_t i = 0; i < pixels; ++i) {
+      auto& id = output->ids[i];
+      if ((id & 0x40000000U) == 0) {
+        const auto mask = static_cast<std::uint8_t>(id >> 8U);
+        const auto rock = static_cast<std::uint8_t>(id >> 16U);
+        id &= 0xffU;
+        if (id == terrain_id) {
+          output->terrain[i] = {mask, rock, 0};
+        } else if (id == water_id) {
+          output->terrain[i].reflection = mask;
+        }
+      }
+    }
+  }
   read_plane(staging, 2, output->albedo_roughness);
   read_plane(staging, 3, output->normals);
   read_plane(staging, 4, output->lighting);

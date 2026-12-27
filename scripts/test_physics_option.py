@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 
+from verify_cpu import configure_command
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,23 +27,29 @@ def check(folder):
 
     def configure(name, error=None):
         run("cmake", "--preset", "cpu-only", "-B", folder / name,
-            f"-DWIND_DEO_PHYSICS_DIR={fixture}", expected_error=error)
+            f"-DWIND_EXTERNAL_PHYSICS_DIR={fixture}", expected_error=error)
 
     configure("missing", "must contain a CMake project")
     fixture.mkdir()
     project.touch()
-    configure("empty", "must provide the target DeoPhysicsCore")
+    configure("empty", "must provide the target ExternalPhysicsCore")
     (fixture / "units.cpp").write_text("double metres(int mm) { return mm / 1000.0; }\n")
-    project.write_text("add_library(DeoPhysicsCore SHARED units.cpp)\n")
+    project.write_text("add_library(ExternalPhysicsCore SHARED units.cpp)\n")
     configure("dynamic", "must be a static library")
-    project.write_text("add_library(DeoPhysicsCore STATIC units.cpp)\n")
+    project.write_text("add_library(ExternalPhysicsCore STATIC units.cpp)\n")
     configure("static")
     build = folder / "static"
-    run("cmake", "--build", build, "--target", "DeoPhysicsCore")
+    run("cmake", "--build", build, "--target", "ExternalPhysicsCore")
     link = run("ninja", "-C", build, "-t", "commands", "sim_tests").splitlines()[-1]
-    if not all(name in link for name in ("libsim_core.a", "libJolt.a", "libDeoPhysicsCore.a")):
+    if not all(name in link for name in ("libsim_core.a", "libJolt.a", "libExternalPhysicsCore.a")):
         raise RuntimeError(f"Incorrect sim_tests link command: {link}")
-    print("Optional physics target: rejected absent, unnamed and shared. Static archive present alongside Jolt in sim_tests link command.")
+    # Reuse the opted-in build exactly as the standalone CPU verifier would.
+    run(*configure_command("cpu-only", build))
+    isolated = run("ninja", "-C", build, "-t", "commands", "sim_tests").splitlines()[-1]
+    if "libExternalPhysicsCore.a" in isolated or "libJolt.a" not in isolated:
+        raise RuntimeError(f"CPU verification did not isolate the physics backend: {isolated}")
+    print("Optional physics target: rejected absent, unnamed and shared. Linked the static archive "
+          "alongside Jolt and removed it on CPU verification of the same build.")
 
 
 if __name__ == "__main__":

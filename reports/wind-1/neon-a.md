@@ -12,9 +12,9 @@ Keine. Alle zwingenden WIND-1-Vertragsanforderungen (Phase 0 Tag 1–2) sind ech
 
 ## Hinweise (nicht blockierend)
 
-1. **Optionaler externer Physikkern `WIND_DEO_PHYSICS_DIR` ohne automatisierten Nachweis**
-   - **Beleg:** `engine/sim_core/CMakeLists.txt:9-23` (Konfigurationsprüfung auf `CMakeLists.txt`, Target `DeoPhysicsCore` und `TYPE == STATIC_LIBRARY`, `PRIVATE`-Link an `sim_core`); in `tests/` und `scripts/` existiert kein Testfall mit Stub-Projekt für `WIND_DEO_PHYSICS_DIR`.
-   - **Auswirkung:** Der Default-Build ohne `WIND_DEO_PHYSICS_DIR` ist vollständig belegt und frei von der Abhängigkeit. Ein späterer Fehler im Opt-in-Pfad (z. B. CMake-Scope, Include-Sichtbarkeit oder Fehlermeldung bei `SHARED_LIBRARY`) wird von `ctest` aktuell nicht automatisch erkannt.
+1. **Optionaler externer Physikkern (Namen redigiert) ohne automatisierten Nachweis**
+   - **Beleg:** `engine/sim_core/CMakeLists.txt:9-23` (Konfigurationsprüfung auf `CMakeLists.txt`, Target `[Target entfernt]` und `TYPE == STATIC_LIBRARY`, `PRIVATE`-Link an `sim_core`); in `tests/` und `scripts/` existiert kein Testfall mit Stub-Projekt für `[Option entfernt]`.
+   - **Auswirkung:** Der Default-Build ohne `[Option entfernt]` ist vollständig belegt und frei von der Abhängigkeit. Ein späterer Fehler im Opt-in-Pfad (z. B. CMake-Scope, Include-Sichtbarkeit oder Fehlermeldung bei `SHARED_LIBRARY`) wird von `ctest` aktuell nicht automatisch erkannt.
 
 2. **`Budget::Scope` hält nach `impl_.reset()` kurzzeitig einen Dangling-Pointer im TLS-Zeiger**
    - **Beleg:** `engine/render_vk/src/renderer.cpp:104-114`, `engine/render_vk/src/budget.cpp:13-19`, `engine/render_vk/src/device.cpp:46-48`.

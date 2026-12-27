@@ -27,7 +27,16 @@ printf '%s\n' '{"schema":1,"id":"r-01","op":"redo"}' > runs/world/redo.json
 `--out` for a separate result. The destination directory must already exist.
 Saves use a unique temporary file in that directory, file sync, close and
 atomic rename. A failed parse, domain check or write leaves the previous file
-intact. Serialize writes to the same destination across separate processes.
+intact. On Linux, cooperating `worldctl apply` processes lock the destination
+directory across read, revision check, command execution and rename. Readers
+can keep reading the old inode. A writer outside this protocol can still
+replace the file.
+
+The optional trailing `--if-revision N` compares the **source** command
+count with N. Each appended command advances this count, including undo
+and redo. This protects in-place edits from stale writers. An independent
+rewrite at the same command count can change the world hash without
+changing this revision. Use the hash to identify content.
 
 Each invocation writes one JSON object to stdout. Examine `code`, `pointer`
 (JSON Pointer), `op_id` and `file` for failures. Human diagnostics use stderr.
@@ -50,8 +59,8 @@ begin with a letter or digit. Every axis is bounded to ±32,000 mm.
 
 | Operation | Additional fields | Effect |
 | --- | --- | --- |
-| `terrain.stroke` | `center_mm` (XY), `radius_mm`, nonzero signed `delta_mm`, `falloff` | Adds a radial displacement, rounded to millimeters and clamped to the vertical range. |
-| `lake` | `center_mm` (XY), `radius_mm`, `depth_mm`, `level_mm`, `falloff` | Lowers the bed toward level minus depth. The snapshot keeps the water level at the lake center's Z. |
+| `terrain.stroke` | `center_mm` (XY), `radius_mm`, nonzero signed `delta_mm`, `falloff`, optional `profile` | Adds a radial displacement, rounded to millimeters and clamped to the vertical range. |
+| `lake` | `center_mm` (XY), `radius_mm`, `depth_mm`, `water_level_mm`, `falloff`, optional `wet_band_mm` | Lowers the bed toward level minus depth. Strokes can raise it again. The free surface stays at the authored level. |
 | `path` | `points_mm` (2–128 XY pairs), `width_mm` | Marks cells within half the width of the polyline. Adjacent points must differ. |
 | `place` | `position_mm` (XYZ), `prefab` | Records a manual placement at an explicit world position. The command ID is its persistent ID. |
 | `play`, `stop` | None | Change playback state. New worlds start stopped. |
@@ -60,6 +69,20 @@ begin with a letter or digit. Every axis is bounded to ±32,000 mm.
 Radius ranges from 1,000 to 32,000 mm. Falloff is `linear` or `smooth` (cubic
 smoothstep). Stroke magnitude and lake depth range from 1 to 16,000 mm.
 Lake level ranges from −16,000 to 0 mm. Width ranges from 1,500 to 32,000 mm.
+Use exactly one level field. The legacy spelling `level_mm` is still accepted.
+The wet band is 1–4,000 mm high and defaults to 350 mm. Its coordinate is 1
+at water level and 0 one band above. Interpolate first and then apply cubic
+smoothstep. Water is confined to the brush footprint. A positive band
+coordinate must connect to a flooded triangle along positive mesh edges at
+the same lake level. This keeps a hollow behind a dry ridge dry even if it
+falls inside the brush and below the upper edge of the band.
+
+The default `plain` stroke raises or lowers the ground. A negative `crater`
+stroke adds a raised lip with a peak 18% of the stroke magnitude at 78% of
+the radius. The `ridge` profile modulates the flank with seeded world-space
+noise while preserving the displacement at the center and outer boundary.
+See the [hill and lake](../../examples/terrain/hill_and_lake.json) and the
+[stroke across all four corners](../../examples/terrain/raise_island.json).
 
 A new edit after undo discards the redo branch. All issued IDs, including
 those on discarded branches and history controls, stay reserved. The saved
@@ -78,28 +101,48 @@ writes the resulting report. Replay samples the command timeline. The
 60 Hz physics step belongs to `sim_core`. For a second sample, reload the
 original scene before replaying the same input sequence.
 
-Saves include generator version 1, a validated `base_world_hash`, current
-`tick` and a nondecreasing `command_ticks` array parallel to `commands`.
-Handwritten scenes may omit these fields. Missing ticks default to zero.
+Saves include `generator`, a validated `base_world_hash`, current `tick` and
+a nondecreasing `command_ticks` array parallel to `commands`. Generator 2 and
+seeded generator 1 also write unsigned 32-bit `seed` and `revision` together.
+Generator 1 with seed zero preserves the original serialized bytes for existing
+replay tapes. Handwritten scenes may omit these fields. Missing ticks and seeds
+default to zero. The revision is always the log length, even when omitted.
 
 `world_hash` is a deterministic FNV-1a 64-bit state fingerprint. Its input is
-the base fingerprint of `wind/flat-64m/generator-1`, the decimal current tick
+the base fingerprint of `wind/flat-64m/generator-N` for generator N, a
+`/seed=N/` segment for a nonzero seed, the decimal current tick
 and the concatenated compact JSON of active commands with sorted keys,
 each followed by its decimal command tick. The snapshot also counts
 `playing_ticks`, which excludes stopped intervals.
 History controls, discarded edits and runtime generations are excluded so
 undo restores the prior fingerprint at the same tick. This is a replay
 identifier. Asset integrity uses SHA-256 separately.
+The CLI also emits four `mesh_hashes` over the resulting little-endian vertex,
+normal, triangle, shore and water data. These detect a change in derived
+geometry even when the command stream is identical.
 
 ## Runtime boundary
 
 A successful load publishes four 32 m chunks in SW, SE, NW, NE order.
-The current private mesher samples a one-meter grid with a shared normal
-halo. Edits invalidate only overlapping chunk bounds, including the halo.
+The private mesher uses 1 m spacing for generator 1 (the compatible default)
+and 250 mm for generator 2. Both evaluate the same integer coordinates on the
+shared edge and one extra sample on either side for centered normals. Edits
+invalidate overlapping chunk bounds, including the halo. A changed wet path
+can also update the shore channel of a neighboring chunk. The producer
+matches boundary vertices at identical XYZ coordinates and copies a
+previously shared mesh only when its channel changes.
 Material 1 denotes soil and 2 marks a path. Consumers receive triangle indices,
-positions and normals in meters. Use `raycast` or `surface_below` to query the
+positions in meters, unit normals and one `ShoreSample` per solid vertex.
+Water is a separate set of clipped triangles with depth to the final bed.
+Overlapping lakes at the same elevation share a plane. Jolt consumes only
+the solid faces. Call `replace_terrain` with the original handle and updated
+chunk to retain its identity and wake nearby bodies.
+
+Use `raycast` or `surface_below` to query the
 nearest triangle, including stacked surfaces and vertical faces. No consumer
-needs to know the mesher's sampling scheme.
+needs to know the mesher's sampling scheme. The `contracts.terrain_boundary`
+CTest checks the Clang AST of the public interface, Ninja's actual include
+dependencies and consumer sources. It also checks deliberate leaks.
 
 Keep the `shared_ptr<const Snapshot>` alive while reading mesh or placement
 references. A placement handle belongs to one World. Undo retires it, and

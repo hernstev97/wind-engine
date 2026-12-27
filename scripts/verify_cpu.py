@@ -86,15 +86,20 @@ def decay_gate(data):
     return {**data, "ratio": ratio}
 
 
+def configure_command(name, build):
+    return ("cmake", "--preset", name, "-B", build, "-DWIND_GRAPHICS=OFF", "-DBUILD_TESTING=ON",
+            "-DWIND_EXTERNAL_PHYSICS_DIR:PATH=", f"-DWIND_SANITIZER={PRESETS[name]}")
+
+
 def preset(report, name, jobs):
     build = BUILD / name
     sanitizer = PRESETS[name]
     report["code"] = name + ".configure"
-    run(report, "cmake", "--preset", name, "-B", build, "-DWIND_GRAPHICS=OFF", "-DBUILD_TESTING=ON",
-        "-DWIND_DEO_PHYSICS_DIR=", f"-DWIND_SANITIZER={sanitizer}")
+    run(report, *configure_command(name, build))
     cache = (build / "CMakeCache.txt").read_text().splitlines()
     require("WIND_GRAPHICS:BOOL=OFF" in cache and f"WIND_SANITIZER:STRING={sanitizer}" in cache,
             "wrong graphics/sanitizer configuration")
+    require("WIND_EXTERNAL_PHYSICS_DIR:PATH=" in cache, "external physics still configured")
     report["code"] = name + ".build"
     run(report, "cmake", "--build", build, "-j", jobs)
     # This TU lives outside the engine build graph. Exercise the same archive and sanitizer.

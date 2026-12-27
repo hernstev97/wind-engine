@@ -168,9 +168,10 @@ def response(proc, expected, code):
 class Proof:
     busy_retries = 0
 
-    def __init__(self, binary_dir, output):
+    def __init__(self, binary_dir, output, views=VIEWS):
         self.bin = binary_dir
         self.out = output
+        self.views = views
         self.env = dict(os.environ, SDL_VIDEO_DRIVER="x11",
                         VK_LAYER_PATH=str(ROOT / ".cache/deps/validation/share/vulkan/explicit_layer.d"),
                         __GL_SHADER_DISK_CACHE_PATH=str(ROOT / ".cache/shader-cache"),
@@ -206,8 +207,9 @@ class Proof:
             (self.out / f"{label or code}.stderr.txt").write_text(proc.stderr)
         return report, ms
 
-    def capture(self, scene, folder, *args):
-        report, ms = self.invoke("rendercheck", "capture", scene, "--views", VIEWS, "--out", folder, *args)
+    def capture(self, scene, folder, *args, views=None):
+        report, ms = self.invoke("rendercheck", "capture", scene, "--views", views or self.views,
+                                 "--out", folder, *args)
         check(report == json.loads((folder / "report.json").read_text()), "Disk and stdout disagree")
         return report, ms
 

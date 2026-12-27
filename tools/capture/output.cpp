@@ -1,11 +1,11 @@
 #include "output.hpp"
 
 #include "failure.hpp"
+#include "fingerprint.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -34,23 +34,6 @@ static_assert(sizeof(float) == 4 && std::endian::native == std::endian::little);
 [[noreturn]] void reject(int exit_code, std::string code, std::string context) {
   throw Failure{{exit_code, std::move(code), std::move(context), {}, {}}};
 }
-
-class Fingerprint {
-public:
-  void update(std::span<const std::byte> bytes) {
-    for (auto byte : bytes) {
-      hash_ = (hash_ ^ std::to_integer<unsigned char>(byte)) * 1099511628211ULL;
-    }
-  }
-  [[nodiscard]] std::string result() const {
-    std::array<char, 16> text{};
-    const auto end = std::to_chars(text.data(), text.data() + text.size(), hash_, 16);
-    return "fnv1a64:" + std::string(text.data(), end.ptr);
-  }
-
-private:
-  std::uint64_t hash_{14695981039346656037ULL};
-};
 
 class PendingDirectory {
 public:
@@ -100,8 +83,11 @@ RGB label(std::uint32_t id) {
   if (id == 0) {
     return {};
   }
-  if (id == 1) {
+  if (id == render::terrain_id) {
     return {39, 57, 78};
+  }
+  if (id == render::water_id) {
+    return {54, 211, 199};
   }
   // Golden-angle spacing, with moving parts opposite the parent on the hue wheel.
   const unsigned hue = ((id * 0x9e3779b9U) >> 16U) * 6;
@@ -116,14 +102,15 @@ RGB label(std::uint32_t id) {
   return wheel[hue >> 16U];
 }
 
-RGB depth_color(float z) {
+RGB depth_color(float z, float low, float high) {
   if (z == 0.0F) {
     return {};
   }
-  // The same metric scale in every view. Preserve the linear samples separately.
+  // The scale is fixed for a given pose, independent of the visible geometry.
   constexpr std::array<RGB, 5> stops{
       {{255, 201, 99}, {243, 141, 81}, {70, 194, 183}, {56, 95, 155}, {21, 33, 65}}};
-  const float scaled = std::clamp(std::log2(z), 0.0F, 4.0F);
+  const float scaled =
+      std::clamp(low > 0 ? 4.0F * (z - low) / (high - low) : std::log2(z), 0.0F, 4.0F);
   const auto index = std::min(static_cast<std::size_t>(scaled), stops.size() - 2);
   RGB color{};
   for (std::size_t i = 0; i < color.size(); ++i) {
@@ -207,6 +194,16 @@ Json write_view(const fs::path& folder, const Shot& shot) {
     Json result = Json::object();
     result["lighting.png"] = color("lighting.png", image.lighting);
     result["normal.png"] = color("normal.png", image.normals);
+    if (!image.terrain.empty()) {
+      const auto mask = [&](const char* path, auto member) {
+        result[path] = write_png(folder / path, [&](std::size_t i) {
+          const auto value = image.terrain[i].*member;
+          return RGB{value, value, value};
+        });
+      };
+      mask("wetness.png", &render::TerrainSample::wetness);
+      mask("triplanar_rock.png", &render::TerrainSample::rock);
+    }
     return result;
   });
   hashes["rgb.png"] = color("rgb.png", image.rgba);
@@ -226,8 +223,14 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   hashes["depth.f32.bin"] =
       write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(image.depth_m)));
   hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(image.ids)));
-  hashes["depth.png"] =
-      write_png(folder / "depth.png", [&](std::size_t i) { return depth_color(image.depth_m[i]); });
+  const auto eye = shot.camera.eye;
+  const auto target = shot.camera.target;
+  const auto range = std::hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z);
+  const float low = image.terrain.empty() ? 0.0F : range * 0.4F;
+  const float high = image.terrain.empty() ? 16.0F : range * 1.6F;
+  hashes["depth.png"] = write_png(folder / "depth.png", [&](std::size_t i) {
+    return depth_color(image.depth_m[i], low, high);
+  });
   hashes["id.png"] =
       write_png(folder / "id.png", [&](std::size_t i) { return label(image.ids[i]); });
 
@@ -235,6 +238,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   float farthest = 0.0F;
   std::map<std::uint32_t, std::size_t> coverage;
   std::size_t occluded = 0, shadowed = 0, sky_pixels = 0, normal_pixels = 0, highlights = 0;
+  std::size_t rock = 0, wet = 0, reflected = 0;
   for (std::size_t i = 0; i < pixels; ++i) {
     const auto z = image.depth_m[i];
     const auto id = image.ids[i];
@@ -264,6 +268,11 @@ Json write_view(const fs::path& folder, const Shot& shot) {
         ++normal_pixels;
       }
       ++coverage[id];
+      if (!image.terrain.empty()) {
+        rock += image.terrain[i].rock >= 250U ? 1U : 0U;
+        wet += image.terrain[i].wetness >= 128U ? 1U : 0U;
+        reflected += image.terrain[i].reflection >= 128U ? 1U : 0U;
+      }
       closest = std::min(z, closest);
       farthest = std::max(z, farthest);
     }
@@ -289,6 +298,11 @@ Json write_view(const fs::path& folder, const Shot& shot) {
           {"sky_pixels", sky_pixels},
           {"mapped_normal_pixels", normal_pixels},
           {"hdr_highlight_pixels", highlights},
+          {"triplanar_rock_pixels", rock},
+          {"wet_pixels", wet},
+          {"reflected_pixels", reflected},
+          {"water_pixels", coverage[render::water_id]},
+          {"depth_scale_m", {image.terrain.empty() ? 1.0F : low, high}},
           {"depth_range_m", {closest, farthest}},
           {"hashes", hashes}};
 }
@@ -328,6 +342,7 @@ Json pose(const render::Camera& camera) {
   return {{"eye_m", xyz(camera.eye)},
           {"target_m", xyz(camera.target)},
           {"vertical_fov_deg", camera.vertical_fov_deg},
+          {"metric_grid", camera.metric_grid},
           {"near_m", render::near_m},
           {"far_m", render::far_m}};
 }

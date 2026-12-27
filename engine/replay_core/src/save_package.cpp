@@ -145,7 +145,14 @@ Status SavePackage::load(std::string_view text) noexcept {
     }
     verify(root, text);
     const auto& scene = root.at("world");
-    fields(scene, {"schema", "generator", "base_world_hash", "tick", "command_ticks", "commands"});
+    if (!legacy && (scene.contains("seed") || scene.contains("revision"))) {
+      fields(scene, {"schema", "generator", "seed", "revision", "base_world_hash", "tick",
+                     "command_ticks", "commands"});
+    } else {
+      fields(scene,
+             {"schema", "generator", "base_world_hash", "tick", "command_ticks", "commands"});
+      require(scene.at("generator") == 1, Error::invalid_world, "Missing terrain metadata");
+    }
     world::World world;
     require(static_cast<bool>(world.load(scene.dump())), Error::invalid_world,
             "Invalid saved scene");
