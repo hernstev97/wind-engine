@@ -36,3 +36,10 @@
 ## Hard VRAM Guard
 
 Check `max(vma_and_direct_bytes, vk_heap_usage)` before every local GPU block allocation and once per frame against `VkPhysicalDeviceMemoryBudgetPropertiesEXT`. Exceeding `4.0 GiB` or dropping below `1.0 GiB` remaining budget rejects the allocation, exits with code `4`, and preserves the last valid state.
+
+## Review evidence
+
+Run `scripts/wind_doctor.py` after the release build to check the real device,
+heap budget and sync hazard. Use `scripts/acceptance_bundle.py` to freeze the
+[measured end-to-end change](anti-friction-rules.md#end-to-end-proof-for-every-visible-thread)
+and benchmark runs for both reviewers. See the [commands](../../README.md#acceptance-and-review).

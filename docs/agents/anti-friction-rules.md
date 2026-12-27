@@ -14,3 +14,10 @@ Derived from empirical agent-workflow audits across real 3D production runs. Eve
 10. **Never benchmark an inactive effect.** Count active rendered/animated IDs and physical displacement before trusting FPS numbers; run 3 separate alternating A/B starts without capture overhead.
 11. **Clean-directory reproducibility.** A fresh checkout plus asset manifest must build, load, save, and restart with identical heights, colliders, IDs, and world hashes.
 12. **Free-sight & live-collision camera checks.** Automated camera paths must run with active gameplay colliders and a `20 cm` camera clearance check so foliage or geometry never hides the subject.
+
+## End-to-end proof for every visible thread
+
+1. Make one clearly recognizable edit to the feature under review. Hold the camera and tick fixed. Show the old and new scene revisions and check that CLI, editor and capture agree on the new revision. Measure the actual decoded pixel or geometry difference in the affected area. A filename, timestamp or hash alone cannot pass.
+2. Run a matching negative test. Disable the effect, replay stale output or reject a broken edit and prove the expected failure or retained last valid frame. Keep the raw diagnostics.
+3. Start one monotonic clock immediately before the edit. Report `e2e_change_to_window_ms` at the first changed client pixels and `e2e_change_to_png_ms` through independent decode and confirmation of the changed PNG. Include any build, reload and launch time in the path. Keep both readings separate from rebuild and capture P95.
+4. Freeze the evidence with `scripts/acceptance_bundle.py` before review. Both Neon reviewers (architecture and visual) must verify the **same** `bundle.json` against the **same externally supplied SHA-256** and use its Git tree and files. Stop on mismatch. After a fix, use a fresh label and `--compare`. Give both reviewers the new pin and diff for the blocker recheck.

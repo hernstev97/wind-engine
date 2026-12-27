@@ -54,6 +54,45 @@ shows apply, undo, redo, save and replay. See the
 The [WIND-1 results](reports/wind-1/README.md) include before and after images,
 per-run timings, validation diagnostics and the two independent reviews.
 
+## Acceptance and review
+
+After the release build, run the doctor with the editor closed. JSON goes to
+stdout and progress or failures to stderr. An explicit `VK_LAYER_PATH` wins
+over the pinned default. The optional [driver probes](reports/wind-1/sanitizers.md)
+compile two standalone programs against the system Vulkan loader. Any failing
+probe makes the optional run fail and records both exits.
+
+```sh
+python3 scripts/wind_doctor.py
+python3 scripts/wind_doctor.py --probe-driver-sanitizers
+```
+
+For every visible change, follow the [end-to-end rule](docs/agents/anti-friction-rules.md#end-to-end-proof-for-every-visible-thread).
+Show a recognizable edit with a new scene revision, measured pixel or geometry
+change and a matching negative test. Record `e2e_change_to_window_ms` and
+`e2e_change_to_png_ms` from the same edit separately from rebuild and capture.
+
+Stage or commit all source changes first. Use the [X11 capture prerequisites](docs/agents/rendercheck.md#verification).
+Creation builds release, copies every release executable, then runs the existing
+capture and rebuild benchmarks into a new read-only directory. The current
+proof moves the calibration marker. Extend the proof for the feature under
+review before freezing it. Keep raw packages local under ignored `runs/`.
+
+```sh
+python3 scripts/acceptance_bundle.py --label review-1
+first=runs/bundles/review-1/bundle.json
+python3 scripts/acceptance_bundle.py --verify "$first" --sha256 "$REVIEW_SHA256"
+python3 scripts/test_acceptance.py "$first"
+# After a fix and a fresh run with --label review-2
+python3 scripts/acceptance_bundle.py --compare "$first" runs/bundles/review-2/bundle.json
+```
+
+Send both Neon reviewers the same manifest and its printed SHA-256 separately
+as `REVIEW_SHA256`. The local checksum detects accidental edits. The external
+pin also detects replacement of both files. Verification and comparison need
+only Python, NumPy, Pillow and the frozen directories. The regression test
+additionally runs the real doctor and damages only a temporary bundle copy.
+
 ## Documentation
 
 Wind Engine maintains two dedicated documentation tracks:
