@@ -33,6 +33,52 @@ to one revision and copy any data needed after the next successful update.
    against those hits and saved placements. Prefab volume and orientation
    remain the caller's responsibility.
 
+## Grass upload and CPU visibility
+
+Use [meadow_packer.hpp](include/wind/placement/meadow_packer.hpp). On a new
+revision, call `packer.build(scene, paths, scatter)`. Omit the masks to build
+the snapshot's routes automatically. Prebuilt masks must match their routes
+in order, including width and integer control points. Additional masks can
+follow. The temporary XY index keeps triangle and chunk order for vertical
+rays from 64 m. Exclude the closed path margin, faces below `min_normal_z`
+and roots at or below each lake level plus vertical clearance inside its disk.
+The stratum count per axis is 1–1,024. The default 336 gives 112,896 candidates
+before exclusions. ID `1 + row * strata_per_axis + column` survives local edits.
+
+At 60 Hz feed `field.read()` to `packer.update_from_meadow(view)`. A 256 × 256
+grid at 0.25 m or an 800 × 800 grid at 0.08 m covers the entire landscape
+from (−32, −32) m. Cells are centred half a step from the origin. Each call
+replaces the full dynamic state. The outer half-cells clamp to their nearest
+centres. Roots outside the half-open rectangle stay at the scatter height
+with zero displacement and depth. The borrowed `instances()` span is ready
+to copy before the next update. Each row below occupies 16 bytes.
+
+| Byte | std430 fields |
+| --- | --- |
+| 0 | `vec3 anchor_m`, `float yaw_rad` |
+| 16 | `vec3 normal`, `float height_m` |
+| 32 | `vec2 bend_m` (horizontal tip displacement), `vec2 lay` (interpolated direction) |
+| 48 | `float trample_depth_m`, `uint variation_seed`, `uint instance_id`, `uint reserved` (zero) |
+
+For cumulative tracks, reset `GrassTrackHistory` with the field config.
+After each successful meadow step, call `history.step(field.read())` once
+and pass the successful result's view to the packer. The raw meadow keeps
+the strongest contact. The optional mask recognizes a refreshed peak when
+depth exceeds free recovery. Following at least one tick of release, a
+peak of depth `p` compresses the remaining standing fraction, yielding
+`d + p * (1 - d / height)` for recovered prior depth `d`. A held load keeps
+one baseline. A weaker pass that never exceeds the recovering peak is
+indistinguishable from recovery. Recovery uses the meadow's 1:1 biological
+clock. This visual mask leaves the underlying wind and contact solver intact.
+
+Allocate one `uint32_t` per accepted root. Compare sorted compute IDs with
+the first `visible_count` entries from `GrassFrustumCuller::cull`. IDs are
+sparse, so carry the packed index separately for draw lookup. Use float32
+without contraction, six inward planes, inclusive squared 3D range and
+`(variation_seed & ((1u << lod) - 1u)) == 0` for LOD 0–31. The reference
+tests anchors only. Occlusion and actual drawn pixels require renderer checks.
+A short span reports the required length without writing any output.
+
 ## Bridge
 
 Pass two ground pivots to `BridgeAssembly::reset`. The two abutments compensate
