@@ -17,6 +17,7 @@ instrumented = {f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
                 "-fno-omit-frame-pointer"} if sanitizer else set()
 
 simulation = {"engine/world_core", "engine/sim_core", "engine/nature_sim", "tests/nature"}
+simulation.update({"engine/replay_core", "tests/replay"})
 folders = {"engine", "tools", "apps", "tests"} if graphics else simulation | {
     "tools/worldctl", "tests/world", "tests/sim"}
 expected = {file for folder in folders for file in (root / folder).rglob("*.cpp")}

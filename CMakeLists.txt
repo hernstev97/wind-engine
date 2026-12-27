@@ -54,6 +54,7 @@ add_library(nlohmann_json::nlohmann_json ALIAS wind_json)
 
 add_subdirectory(engine/world_core)
 add_subdirectory(engine/sim_core)
+add_subdirectory(engine/replay_core)
 add_subdirectory(engine/nature_sim)
 add_subdirectory(tools/worldctl)
 if(BUILD_TESTING)
