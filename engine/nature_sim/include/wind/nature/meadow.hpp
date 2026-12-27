@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+#include <wind/nature/types.hpp>
+
+namespace wind::nature {
+
+class WindField;
+
+struct MeadowConfig {
+  std::size_t columns{400}, rows{250};
+  Vec2 origin_m{}; // lower XY corner, cell centres start half a cell in
+  double cell_m{0.08}, height_m{0.30};
+  double drag_area_m2{0.00135}; // effective projected area including drag coefficient
+  double stiffness_n_per_m{0.05};
+  double half_depth_pa{20000.0}, recovery_half_life_s{60.0};
+};
+
+// A stationary sole has start == end. The swept disk covers a rolling contact between ticks.
+struct Track {
+  Vec2 start_m{}, end_m{};
+  double radius_m{0.10}, mass_kg{}, impulse_ns{}, stop_s{step_s};
+};
+
+// Borrowed row-major SoA, +X fastest. Copy before asynchronous handoff.
+// Bend and velocity are elastic tip motion. A stationary imprint has zero lay direction.
+struct MeadowView {
+  MeadowConfig grid{0, 0};
+  std::uint64_t tick{};
+  std::span<const float> bend_x_m, bend_y_m, speed_x_m_s, speed_y_m_s;
+  std::span<const float> depth_m, lay_x, lay_y;
+};
+
+class Meadow {
+public:
+  static constexpr std::size_t max_cells = 1'048'576;
+  static constexpr std::size_t max_tracks = 32;
+  static constexpr double bio_time_scale = 1.0; // recovery seconds per real second
+
+  Meadow() = default;
+  Meadow(const Meadow&) = delete;
+  Meadow& operator=(const Meadow&) = delete;
+  Meadow(Meadow&&) noexcept = default;
+  Meadow& operator=(Meadow&&) noexcept = default;
+
+  // Allocates all storage once. Failure preserves the previous field.
+  [[nodiscard]] Status reset(MeadowConfig config = {}) noexcept;
+  // Advance one 60 Hz tick. The caller advances a shared wind field once for all consumers.
+  [[nodiscard]] Status step(const WindField& wind, std::span<const Track> tracks = {}) noexcept;
+  // Valid until the next successful step, reset, move or destruction.
+  [[nodiscard]] MeadowView read() const noexcept;
+
+private:
+  void press(const Track& track, double pressure_pa) noexcept;
+  void bend(const WindField& wind) noexcept;
+
+  MeadowConfig grid_{};
+  std::uint64_t tick_{};
+  std::vector<float> bend_x_, bend_y_, speed_x_, speed_y_, depth_, lay_x_, lay_y_;
+  std::vector<Vec3> wind_row_;
+};
+
+} // namespace wind::nature

@@ -16,8 +16,9 @@ deterministic = {"-ffp-contract=off", "-fno-fast-math", "-fno-associative-math"}
 instrumented = {f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
                 "-fno-omit-frame-pointer"} if sanitizer else set()
 
-folders = {"engine", "tools", "apps", "tests"} if graphics else {
-    "engine/world_core", "engine/sim_core", "tools/worldctl", "tests/world", "tests/sim"}
+simulation = {"engine/world_core", "engine/sim_core", "engine/nature_sim", "tests/nature"}
+folders = {"engine", "tools", "apps", "tests"} if graphics else simulation | {
+    "tools/worldctl", "tests/world", "tests/sim"}
 expected = {file for folder in folders for file in (root / folder).rglob("*.cpp")}
 seen = set()
 jolt_files = 0
@@ -41,7 +42,7 @@ for entry in json.loads((build / "compile_commands.json").read_text()):
     if jolt:
         jolt_files += 1
         required.add("-DJPH_CROSS_PLATFORM_DETERMINISTIC")
-    if jolt or source.parent.parent in {root / "engine/world_core", root / "engine/sim_core"}:
+    if jolt or any(source.is_relative_to(root / folder) for folder in simulation):
         required |= deterministic
         if flags & {"-ffast-math", "-Ofast", "-fassociative-math", "-ffp-contract=fast"}:
             sys.exit(f"Conflicting floating-point settings in {source}")
