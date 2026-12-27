@@ -33,7 +33,7 @@ ctest --preset cpu-only
 build/cpu-only/bin/worldctl validate examples/calibration/scene.json
 ```
 
-For graphics, add the SDL platform development packages, `spirv-val`, a
+For graphics, add the SDL platform development packages, `spirv-val`, `spirv-cross`, a
 Vulkan 1.3 loader and a hardware driver. Explicit setup verifies and caches
 the pinned Slang release and Khronos validation layer. Builds run offline.
 
@@ -42,6 +42,7 @@ python3 scripts/setup_deps.py
 cmake --preset release
 cmake --build --preset release -j 12
 export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+python3 scripts/wind_doctor.py
 build/release/bin/rendercheck capture examples/calibration/scene.json --tick 0 --validate --verify-motion
 build/release/bin/wind_editor examples/calibration/scene.json --watch --validate
 ```
@@ -53,6 +54,42 @@ shows apply, undo, redo, save and replay. See the
 [dependency guide](docs/agents/dependencies.md) for host and license details.
 The [WIND-1 results](reports/wind-1/README.md) include before and after images,
 per-run timings, validation diagnostics and the two independent reviews.
+
+## Outdoor PBR calibration
+
+The [WIND-2 image pair](reports/wind-2/README.md) shows a scanned boulder,
+eight material samples and a gray card in Vulkan and CPU Cycles. The camera,
+geometry, time and lighting are [locked](docs/reference/pbr.md). After the full
+build, install NumPy and Pillow, close the editor and run the following.
+
+```sh
+python3 scripts/setup_pbr.py
+python3 scripts/setup_pbr.py --verify-only
+cmake --preset release
+ctest --preset release
+build/release/bin/rendercheck capture examples/pbr/scene.json --views examples/pbr/views.json \
+  --tick 0 --validate --verify-motion --out runs/outdoor
+build/release/bin/wind_editor examples/pbr/scene.json --views examples/pbr/views.json \
+  --tick 0 --validate --watch --watch-shader engine/render_vk/shaders/composite.slang
+```
+
+Press G to toggle GTAO and C to switch views. Only explicit setup downloads
+the [Poly Haven](https://polyhaven.com/) CC0 inputs. The second configure
+registers the full scan readback test. The original rig and CPU presets
+work without the scan cache.
+
+To reproduce the matched target and the extended review bundle, use the
+[reference dependencies](docs/agents/dependencies.md) and a fresh label.
+Close the editor first. The proof opens and inspects a real desktop window.
+
+```sh
+python3 -B scripts/render_reference.py --out runs/reference --samples 512
+python3 -B scripts/acceptance_bundle.py --label outdoor-1 --pbr --reference runs/reference
+```
+
+Optional local comparison stills can be supplied with
+`--look-references runs/local/selection`. They and the entire bundle stay
+under ignored `runs/`. Never publish the local bundle.
 
 ## Acceptance and review
 

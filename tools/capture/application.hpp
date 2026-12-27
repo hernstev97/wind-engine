@@ -8,13 +8,22 @@
 
 namespace wind::capture {
 
-enum class Action : std::uint8_t { none, close, play_stop, undo, redo, next_view, toggle_shadows };
+enum class Action : std::uint8_t {
+  none,
+  close,
+  play_stop,
+  undo,
+  redo,
+  next_view,
+  toggle_shadows,
+  toggle_gtao
+};
 
 struct State {
   std::string_view revision;
   std::string_view error;
   std::size_t view{};
-  bool playing{}, shadows{};
+  bool playing{}, shadows{}, gtao{};
 };
 
 class Editor {

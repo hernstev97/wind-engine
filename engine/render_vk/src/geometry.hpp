@@ -1,4 +1,7 @@
 #pragma once
+#include "scan.hpp"
+
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -29,6 +32,7 @@ inline Vec3 unit(Vec3 a) {
 struct Surface {
   Vec3 rgb;
   float roughness;
+  float emission{};
 };
 
 struct Vertex {
@@ -38,6 +42,9 @@ struct Vertex {
   std::uint32_t object_id;
   Vec3 pivot;
   float moving;
+  std::array<float, 2> uv{};
+  std::array<float, 4> tangent{};
+  float metal{};
 };
 
 struct Draw {
@@ -62,12 +69,16 @@ struct View {
   Vec3 forward;
   float near_clip;
   float far_clip;
-  std::uint32_t draw_count, shadows, padding;
+  std::uint32_t draw_count, shadows, features;
+  Vec3 toward_light;
+  float shadow_radius;
+  float travel;
+  std::array<float, 3> pad{};
 };
-static_assert(sizeof(View) == 80);
+static_assert(sizeof(View) == 112);
 
 [[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count);
-[[nodiscard]] Geometry geometry(const world::Snapshot& snapshot);
+[[nodiscard]] Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan);
 inline constexpr std::uint32_t terrain_id = 1U;
 inline constexpr float hub_height = 2.22F;
 } // namespace wind::render::detail

@@ -42,7 +42,7 @@ struct Renderer::Impl {
     gpu.begin();
     pass.record(frame, capture != nullptr);
     if (presenter) {
-      presenter->compose(pass.colors.front(), capture != nullptr);
+      presenter->compose(pass.final_color, capture != nullptr);
       gpu.submit(presenter->available(), presenter->finished());
       presenter->present();
     } else {
@@ -79,7 +79,7 @@ world::Status Renderer::start(const platform::GpuLock& lock, const Options& opti
     impl_ = std::make_unique<Impl>(metrics);
     const detail::Budget::Scope scope(impl_->gpu.budget);
     impl_->gpu.init(options, window);
-    impl_->pass.init();
+    impl_->pass.init(options);
     if (window) {
       impl_->presenter = std::make_unique<detail::Presenter>(impl_->gpu, *window);
     }
@@ -96,6 +96,17 @@ world::Status Renderer::draw(const Frame& frame, Readback* capture) noexcept {
     return {3, "NO_RENDERER", {}, {}, {}};
   }
   return run_checked([&] { impl_->draw(frame, capture); });
+}
+
+world::Status Renderer::reload_composite(std::span<const std::uint32_t> code,
+                                         std::string_view signature) noexcept {
+  if (!impl_) {
+    return {3, "NO_RENDERER", {}, {}, {}};
+  }
+  return run_checked([&] {
+    const detail::Budget::Scope scope(impl_->gpu.budget);
+    impl_->pass.reload_composite(code, signature);
+  });
 }
 
 world::Status Renderer::shutdown() noexcept {

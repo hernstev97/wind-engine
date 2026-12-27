@@ -1,0 +1,26 @@
+static const float pi = 3.141592653589793;
+static const uint2 dimensions = uint2(960, 540);
+
+struct View {
+    float3 eye; float angle;
+    float3 right; float scaleX;
+    float3 up; float scaleY;
+    float3 forward; float nearClip;
+    float farClip; uint drawCount; uint shadows; uint features;
+    float3 towardLight; float shadowRadius;
+    float travel; float pad0; float pad1; float pad2;
+};
+[[vk::push_constant]] ConstantBuffer<View> camera;
+
+bool enabled(uint flag) { return (camera.features & flag) != 0; }
+
+float3 rayAt(int2 pixel) {
+    float2 ndc = 2.0 * (float2(pixel) + .5) / float2(dimensions) - 1;
+    return camera.forward + (ndc.x / camera.scaleX) * camera.right
+                          - (ndc.y / camera.scaleY) * camera.up;
+}
+
+float3 srgb(float3 rgb) {
+    float3 x = saturate(rgb);
+    return select(x <= .0031308, 12.92 * x, 1.055 * pow(x, 1.0 / 2.4) - .055);
+}

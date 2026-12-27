@@ -123,7 +123,7 @@ RGB depth_color(float z) {
   // The same metric scale in every view. Preserve the linear samples separately.
   constexpr std::array<RGB, 5> stops{
       {{255, 201, 99}, {243, 141, 81}, {70, 194, 183}, {56, 95, 155}, {21, 33, 65}}};
-  const float scaled = std::clamp((z - 4.0F) / 3.5F, 0.0F, 4.0F);
+  const float scaled = std::clamp(std::log2(z), 0.0F, 4.0F);
   const auto index = std::min(static_cast<std::size_t>(scaled), stops.size() - 2);
   RGB color{};
   for (std::size_t i = 0; i < color.size(); ++i) {
@@ -158,6 +158,11 @@ template <class Sample> std::string write_png(const fs::path& path, Sample sampl
   state.info_png.color.colortype = LCT_RGB;
   state.encoder.auto_convert = 0;
   state.encoder.filter_strategy = LFS_ZERO;
+  // Keep the presentation images compact. Use DEFLATE stored blocks for
+  // local debug planes, which still undergo the same lossless disk readback.
+  if (path.filename() != "rgb.png" && path.filename() != "window.png") {
+    state.encoder.zlibsettings.btype = 0;
+  }
   state.encoder.zlibsettings.windowsize = 2048;
   Bytes encoded;
   if (const auto error = lodepng::encode(encoded, input, width, height, state)) {
@@ -180,20 +185,40 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   fs::create_directory(folder);
   const auto& image = shot.image;
   Json hashes = Json::object();
+  // Three independent encoders per view. Each job owns its file and hash
+  // entries, and decodes the final on-disk bytes before returning.
   const auto color = [&](const char* path, const std::vector<std::uint32_t>& data) {
-    hashes[path] = write_png(folder / path, [&](std::size_t i) { return rgb(data[i]); });
+    return write_png(folder / path, [&](std::size_t i) { return rgb(data[i]); });
   };
-  color("rgb.png", image.rgba);
-  if (!image.presented_rgba.empty()) {
-    color("window.png", image.presented_rgba);
-  }
-  color("albedo.png", image.albedo_roughness);
-  color("normal.png", image.normals);
-  color("lighting.png", image.lighting);
-  hashes["roughness.png"] = write_png(folder / "roughness.png", [&](std::size_t i) {
-    const auto r = static_cast<unsigned char>(image.albedo_roughness[i] >> 24U);
-    return RGB{r, r, r};
+  auto materials = std::async(std::launch::async, [&] {
+    Json result = Json::object();
+    result["albedo.png"] = color("albedo.png", image.albedo_roughness);
+    result["roughness.png"] = write_png(folder / "roughness.png", [&](std::size_t i) {
+      const auto r = static_cast<unsigned char>(image.albedo_roughness[i] >> 24U);
+      return RGB{r, r, r};
+    });
+    return result;
   });
+  auto illumination = std::async(std::launch::async, [&] {
+    Json result = Json::object();
+    result["lighting.png"] = color("lighting.png", image.lighting);
+    result["normal.png"] = color("normal.png", image.normals);
+    return result;
+  });
+  hashes["rgb.png"] = color("rgb.png", image.rgba);
+  if (!image.presented_rgba.empty()) {
+    hashes["window.png"] = color("window.png", image.presented_rgba);
+  }
+  const auto scalar = [&](const char* path, const auto& packed) {
+    hashes[path] = write_png(folder / path, [&](std::size_t i) {
+      const auto s = static_cast<unsigned char>(packed[i] >> 24U);
+      return RGB{s, s, s};
+    });
+  };
+  scalar("gtao.png", image.lighting);
+  scalar("shadow.png", image.geometry);
+  hashes["hdr.rgba16f.bin"] =
+      write_bytes(folder / "hdr.rgba16f.bin", std::as_bytes(std::span(image.linear_rgba)));
   hashes["depth.f32.bin"] =
       write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(image.depth_m)));
   hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(image.ids)));
@@ -205,13 +230,35 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   float closest = render::far_m;
   float farthest = 0.0F;
   std::map<std::uint32_t, std::size_t> coverage;
+  std::size_t occluded = 0, shadowed = 0, sky_pixels = 0, normal_pixels = 0, highlights = 0;
   for (std::size_t i = 0; i < pixels; ++i) {
     const auto z = image.depth_m[i];
     const auto id = image.ids[i];
     if (!std::isfinite(z) || z < 0 || z > render::far_m || ((z == 0) != (id == 0))) {
       reject(3, "DEPTH_ID_MISMATCH", "Visible pixel lacks a valid matching depth or ID");
     }
+    bool bright = false;
+    for (std::size_t c = 0; c < 3; ++c) {
+      const auto bits = image.linear_rgba[4 * i + c];
+      if ((bits & 0x7c00U) == 0x7c00U) {
+        reject(3, "INVALID_HDR", "Non-finite scene radiance");
+      }
+      bright |= bits > 0x3c00U && bits < 0x8000U;
+    }
+    highlights += bright ? 1U : 0U;
+    if (id == 0 && (image.rgba[i] & 0xffffffU) != 0) {
+      ++sky_pixels;
+    }
     if (id != 0) {
+      if ((image.lighting[i] >> 24U) < 252) {
+        ++occluded;
+      }
+      if ((image.geometry[i] >> 24U) < 250 && image.linear_rgba[4 * i + 3] == 0x3c00U) {
+        ++shadowed;
+      }
+      if ((image.normals[i] & 0xffffffU) != (image.geometry[i] & 0xffffffU)) {
+        ++normal_pixels;
+      }
       ++coverage[id];
       closest = std::min(z, closest);
       farthest = std::max(z, farthest);
@@ -224,6 +271,8 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   for (const auto& [id, count] : coverage) {
     visible[std::to_string(id)] = count;
   }
+  hashes.update(materials.get());
+  hashes.update(illumination.get());
   return {{"camera_pose", pose(shot.camera)},
           {"frame_ms", shot.frame_ms},
           {"gpu_ms", shot.gpu_ms},
@@ -231,6 +280,11 @@ Json write_view(const fs::path& folder, const Shot& shot) {
           {"height", height},
           {"visible_draws", shot.visible_draws},
           {"visible_pixels", visible},
+          {"gtao_pixels", occluded},
+          {"shadow_pixels", shadowed},
+          {"sky_pixels", sky_pixels},
+          {"mapped_normal_pixels", normal_pixels},
+          {"hdr_highlight_pixels", highlights},
           {"depth_range_m", {closest, farthest}},
           {"hashes", hashes}};
 }
@@ -250,7 +304,8 @@ std::string binary_hash() {
   return hash.result();
 }
 
-Motion compare(const render::Readback& first, const render::Readback& second, std::uint64_t ticks) {
+Motion compare(const render::Readback& first, const render::Readback& second, std::uint64_t ticks,
+               float displacement) {
   std::size_t changed = 0;
   for (std::size_t i = 0; i < pixels; ++i) {
     if (((first.ids[i] | second.ids[i]) & render::moving_bit) != 0 &&
@@ -259,11 +314,9 @@ Motion compare(const render::Readback& first, const render::Readback& second, st
     }
   }
   if (changed < 16) {
-    reject(3, "INACTIVE_MOTION", "Rotor has no visible pixel displacement");
+    reject(3, "INACTIVE_MOTION", "Moving part has no visible pixel displacement");
   }
-  const float angle = std::numbers::pi_v<float> * static_cast<float>(ticks) /
-                      static_cast<float>(render::revolution_ticks);
-  return {changed, 2.0F * render::blade_radius * std::abs(std::sin(angle)), ticks};
+  return {changed, displacement, ticks};
 }
 
 Json pose(const render::Camera& camera) {

@@ -13,7 +13,7 @@
 namespace wind::render::detail {
 namespace {
 constexpr VkDeviceSize plane_bytes = pixels * sizeof(std::uint32_t);
-constexpr VkDeviceSize staging_bytes = (formats.size() + 1) * plane_bytes;
+constexpr VkDeviceSize staging_bytes = 9 * plane_bytes;
 
 VkRenderingAttachmentInfo attachment(const Image& image) {
   auto config = info<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
@@ -50,7 +50,7 @@ bool supports_msaa(VkPhysicalDevice device) {
   if ((resolve.supportedDepthResolveModes & VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) == 0) {
     return false;
   }
-  for (const auto format : {rgba8, VK_FORMAT_R32_UINT, depth_format}) {
+  for (const auto format : {rgba8, VK_FORMAT_R32_UINT, depth_format, hdr}) {
     VkImageFormatProperties limits{};
     const auto usage = format == depth_format ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                               : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -84,12 +84,14 @@ void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result)
 } // namespace
 
 ScenePass::ScenePass(Device& device)
-    : gpu(device), colors{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)}, depth(gpu),
-      shadow(gpu), staging(gpu),
-      msaa_colors_{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)}, msaa_depth_(gpu) {}
+    : gpu(device), colors{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)},
+      depth(gpu), shadow(gpu), sky(gpu), visibility(gpu), final_color(gpu), lighting(gpu),
+      radiance(gpu), coefficients(gpu), staging(gpu),
+      msaa_colors_{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)},
+      msaa_depth_(gpu) {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {shade_, sun_, cull_}) {
+  for (auto pipeline : {shade_, sun_, cull_, sky_pipeline_, projection_, ao_, composite_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -103,18 +105,35 @@ ScenePass::~ScenePass() {
   if (bindings_) {
     vkDestroyDescriptorSetLayout(gpu.handle, bindings_, nullptr);
   }
+  if (linear_) {
+    vkDestroySampler(gpu.handle, linear_, nullptr);
+  }
   if (sampler_) {
     vkDestroySampler(gpu.handle, sampler_, nullptr);
   }
 }
 
-void ScenePass::init() {
+void ScenePass::init(const Options& options) {
+  asset_root_ = options.asset_root;
+  constexpr VkImageUsageFlags sampled_storage =
+      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  constexpr VkImageUsageFlags output = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  sky.create(hdr, sampled_storage, sky_extent);
+  coefficients.create(sizeof(float) * 11U * 4U, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                      Buffer::Memory::local);
+  visibility.create(rgba8, sampled_storage, extent);
+  final_color.create(rgba8, output, extent);
+  lighting.create(rgba8, output, extent);
+  radiance.create(hdr, output, extent);
   for (std::size_t i = 0; i < formats.size(); ++i) {
     colors[i].create(formats[i],
-                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, extent);
+                     VkImageUsageFlags{VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT} |
+                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                     extent);
   }
   depth.create(depth_format,
-               VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+               VkImageUsageFlags{VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT} |
+                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                extent);
   shadow.create(depth_format,
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -139,7 +158,10 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     return;
   }
   // The old resources stay valid until all allocations and uploads succeed.
-  const auto scene = geometry(frame.snapshot);
+  if (has_scan(frame.snapshot) && !materials_) {
+    load_materials();
+  }
+  const auto scene = geometry(frame.snapshot, materials_ ? &materials_->package.rock : nullptr);
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
       scene.vertices.empty()) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
@@ -178,7 +200,7 @@ void ScenePass::render_scene() const {
                                                        : VK_RESOLVE_MODE_AVERAGE_BIT;
     targets[i] = resolved(colors[i], msaa_colors_[i], mode);
   }
-  targets[0].clearValue.color = {{0.10F, 0.186F, 0.248F, 1.0F}};
+  // Zero alpha is uncovered sky. Resolve radiance in linear space before the display transform.
   const auto z = resolved(depth, msaa_depth_, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
   auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
   rendering.renderArea.extent = extent;
@@ -193,15 +215,52 @@ void ScenePass::render_scene() const {
   vkCmdEndRendering(gpu.cmd);
 }
 
+void ScenePass::dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const {
+  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+  vkCmdDispatch(gpu.cmd, x, y, 1);
+}
+
+void ScenePass::lighting_tables(const View& view) {
+  const bool scan = (view.features & 1U) != 0;
+  if (sky_light_ == view.toward_light && scan_ground_ == scan) {
+    return;
+  }
+  sky.transition(VK_IMAGE_LAYOUT_GENERAL);
+  dispatch(sky_pipeline_, sky_extent.width / 8, sky_extent.height / 8);
+  sky.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  dispatch(projection_, 1, 1);
+  buffer_barrier(gpu.cmd, coefficients, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  sky_light_ = view.toward_light;
+  scan_ground_ = scan;
+}
+
+void ScenePass::post_process() {
+  depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  for (auto index : {0U, 2U, 3U, 4U, 5U}) {
+    colors[index].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
+  dispatch(ao_, (width + 7) / 8, (height + 7) / 8);
+  visibility.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
+  lighting.transition(VK_IMAGE_LAYOUT_GENERAL);
+  radiance.transition(VK_IMAGE_LAYOUT_GENERAL);
+  dispatch(composite_, (width + 7) / 8, (height + 7) / 8);
+}
+
 void ScenePass::record(const Frame& frame, bool capture) {
   const auto view = view_constants(frame, mesh_->draw_count);
   vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, 2);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, gpu.times, 0);
   vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, cull_);
+  upload_materials();
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
                           nullptr);
-  vkCmdDispatch(gpu.cmd, (mesh_->draw_count + 63) / 64, 1, 1);
+  lighting_tables(view);
+  dispatch(cull_, (mesh_->draw_count + 63) / 64, 1);
   buffer_barrier(gpu.cmd, mesh_->commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
@@ -227,24 +286,27 @@ void ScenePass::record(const Frame& frame, bool capture) {
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
   render_scene();
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT, gpu.times, 1);
-
-  colors.front().transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  post_process();
+  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 1);
+  final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
-    for (std::size_t i = 0; i < colors.size(); ++i) {
-      if (i != 0) {
-        colors[i].transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-      }
-      colors[i].copy_to(staging, i * plane_bytes);
+    final_color.copy_to(staging, 0);
+    // Radiance is last because its four half-floats occupy two planes.
+    const std::array planes{&colors[1], &colors[2], &colors[3], &lighting,
+                            &depth,     &colors[4], &radiance};
+    for (std::size_t i = 0; i < planes.size(); ++i) {
+      planes[i]->transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+      planes[i]->copy_to(staging, (i + 1) * plane_bytes);
     }
-    depth.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    depth.copy_to(staging, formats.size() * plane_bytes);
     buffer_barrier(gpu.cmd, staging, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
   }
 }
 
-void ScenePass::finish(Readback* output) const {
+void ScenePass::finish(Readback* output) {
+  if (materials_) {
+    materials_->transfer.reset();
+  }
   mesh_->commands.invalidate();
   gpu.metrics.visible_draws = 0;
   const auto* bytes = static_cast<const std::byte*>(mesh_->commands.mapped);
@@ -265,6 +327,10 @@ void ScenePass::finish(Readback* output) const {
   read_plane(staging, 3, output->normals);
   read_plane(staging, 4, output->lighting);
   read_plane(staging, 5, output->depth_m);
+  read_plane(staging, 6, output->geometry);
+  output->linear_rgba.resize(pixels * 4);
+  std::memcpy(output->linear_rgba.data(),
+              static_cast<const std::byte*>(staging.mapped) + 7 * plane_bytes, 2 * plane_bytes);
   // Invert the camera projection on the *actual* D32 samples. Zero is reserved for sky.
   for (auto& z : output->depth_m) {
     z = z == 1.0F ? 0.0F : near_m * far_m / (far_m - z * (far_m - near_m));

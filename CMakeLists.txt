@@ -61,6 +61,8 @@ endif()
 
 if(WIND_GRAPHICS)
   include(cmake/Graphics.cmake)
+  add_subdirectory(engine/assets)
+  add_subdirectory(tools/wind_import)
   add_subdirectory(engine/platform_pc)
   add_subdirectory(engine/render_vk)
   add_subdirectory(tools/capture)

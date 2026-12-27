@@ -27,7 +27,7 @@ struct Device final {
 
   Metrics& metrics;
   mutable std::mutex diagnostic_mutex;
-  bool loader_ready{};
+  bool loader_ready{}, anisotropy{};
   VkInstance instance{};
   VkDebugUtilsMessengerEXT messenger{};
   VkSurfaceKHR surface{};
@@ -58,7 +58,7 @@ struct Buffer final {
   Buffer(Buffer&&) = delete;
   Buffer& operator=(Buffer&&) = delete;
 
-  enum class Memory : std::uint8_t { upload, readback, local };
+  enum class Memory : std::uint8_t { upload, readback, host_cached, local };
   void create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
   void upload(std::span<const std::byte> bytes) const;
   void invalidate() const;
@@ -79,7 +79,7 @@ struct Image final {
   Image& operator=(Image&&) = delete;
 
   void create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
-              VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT);
+              VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, std::uint32_t mip_levels = 1);
   void transition(VkImageLayout next);
   void copy_to(const Buffer& output, VkDeviceSize offset) const;
 

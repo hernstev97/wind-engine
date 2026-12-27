@@ -166,6 +166,8 @@ def response(proc, expected, code):
 
 
 class Proof:
+    busy_retries = 0
+
     def __init__(self, binary_dir, output):
         self.bin = binary_dir
         self.out = output
@@ -181,10 +183,21 @@ class Proof:
 
     def invoke(self, tool, *args, expected=0, code="OK", timeout=15, env=None, label=None):
         command = [self.bin / tool, *args]
-        start = time.perf_counter_ns()
-        proc = subprocess.run(command, env=env or self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, timeout=timeout, check=False)
-        ms = (time.perf_counter_ns() - start) / 1e6
+        # A contended lock means no device was opened. Keep every rejection
+        # in the log. Never repeat a started render, slow sample or OOM.
+        for attempt in range(self.busy_retries + 1):
+            start = time.perf_counter_ns()
+            proc = subprocess.run(command, env=env or self.env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, timeout=timeout, check=False)
+            ms = (time.perf_counter_ns() - start) / 1e6
+            if (tool != "rendercheck" or code == "GPU_BUSY" or proc.returncode != 5 or
+                    attempt == self.busy_retries or json.loads(proc.stdout).get("code") != "GPU_BUSY"):
+                break
+            busy = response(proc, 5, "GPU_BUSY")
+            check(not busy["device"] and ms < 2000, "Busy device did not reject promptly")
+            self.events.append({"command": list(map(str, command)), "exit": 5, "ms": ms,
+                                "code": "GPU_BUSY", "diagnostic": proc.stderr})
+            time.sleep(.5)
         report = response(proc, expected, code)
         self.events.append({"command": list(map(str, command)), "exit": proc.returncode,
                             "ms": ms, "code": report["code"], "world_hash": report["world_hash"]})

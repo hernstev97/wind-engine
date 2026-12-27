@@ -1,0 +1,234 @@
+#include "scan.hpp"
+
+#include "failure.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <nlohmann/json.hpp>
+#include <set>
+#include <string_view>
+#include <utility>
+
+extern "C" {
+#include <sha256.h>
+}
+
+namespace wind::assets {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+
+void expect(bool ok, std::string_view code, std::string_view context,
+            std::string_view id = "boulder_01") {
+  if (!ok) {
+    throw Failure{
+        {2, std::string(code), std::string(id) + ": " + std::string(context), {}, std::string(id)}};
+  }
+}
+
+template <class Function> world::Status checked(Function work) noexcept try {
+  work();
+  return {};
+} catch (Failure& error) {
+  return std::move(error.status);
+} catch (const std::bad_alloc&) {
+  return {4, "OUT_OF_MEMORY", {}, {}, "boulder_01"};
+} catch (...) {
+  return {
+      2, "INVALID_ASSET", "boulder_01: malformed or unreadable asset metadata", {}, "boulder_01"};
+}
+
+std::string read(const fs::path& path, std::size_t limit, std::string_view reason,
+                 std::string_view id = "boulder_01") {
+  std::error_code ec;
+  const auto size = fs::file_size(path, ec);
+  expect(!ec && size > 0 && size <= limit && fs::is_regular_file(fs::symlink_status(path)), reason,
+         path.filename().string(), id);
+  std::ifstream input(path, std::ios::binary);
+  std::string bytes(size, '\0');
+  expect(input.read(bytes.data(), static_cast<std::streamsize>(size)) &&
+             input.peek() == std::char_traits<char>::eof() && !input.bad(),
+         reason, path.filename().string(), id);
+  return bytes;
+}
+
+Json metadata(const std::string& bytes) {
+  std::vector<std::set<std::string>> keys;
+  return Json::parse(bytes, [&](int depth, Json::parse_event_t event, const Json& value) {
+    expect(depth <= 10, "INVALID_ASSET", "excessive nesting");
+    if (event == Json::parse_event_t::object_start) {
+      keys.emplace_back();
+    } else if (event == Json::parse_event_t::object_end) {
+      keys.pop_back();
+    } else if (event == Json::parse_event_t::key) {
+      expect(keys.back().insert(value.get<std::string>()).second, "INVALID_ASSET",
+             "duplicate field");
+    }
+    return true;
+  });
+}
+
+float length2(world::Vec3 v) {
+  return v.x * v.x + v.y * v.y + v.z * v.z;
+}
+
+void inspect(Scan& scan) {
+  scan.low = scan.high = scan.corners.front().position;
+  for (const auto& c : scan.corners) {
+    const auto p = c.position;
+    const auto n = c.normal;
+    const world::Vec3 t{c.tangent[0], c.tangent[1], c.tangent[2]};
+    expect(length2(p) < 10000 && std::abs(length2(n) - 1) < .002F &&
+               std::abs(length2(t) - 1) < .002F &&
+               std::abs(t.x * n.x + t.y * n.y + t.z * n.z) < .002F && std::abs(c.tangent[3]) == 1 &&
+               std::isfinite(c.uv[0]) && std::isfinite(c.uv[1]),
+           "INVALID_BASIS", "position, normal, UV or MikkTSpace frame");
+    scan.low = {std::min(p.x, scan.low.x), std::min(p.y, scan.low.y), std::min(p.z, scan.low.z)};
+    scan.high = {std::max(p.x, scan.high.x), std::max(p.y, scan.high.y),
+                 std::max(p.z, scan.high.z)};
+  }
+  expect(scan.high.x > scan.low.x && scan.high.y > scan.low.y && scan.high.z > scan.low.z,
+         "INVALID_MESH", "expected a three-dimensional scan");
+}
+
+std::array<unsigned char, 32> fingerprint(std::string_view bytes) {
+  SHA256_CTX state{};
+  sha256_init(&state);
+  // This implementation expects one update for the entire bounded asset.
+  sha256_update(&state, reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
+  std::array<unsigned char, 32> result{};
+  sha256_final(&state, result.data());
+  return result;
+}
+} // namespace
+
+std::string digest(std::string_view bytes) {
+  // Serialize the C library's first CPU feature probe before parallel map reads.
+  static const auto empty = fingerprint({});
+  if (bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
+    return {};
+  }
+  const auto raw = bytes.empty() ? empty : fingerprint(bytes);
+  constexpr std::string_view hex = "0123456789abcdef";
+  std::string result;
+  result.reserve(64);
+  for (auto b : raw) {
+    result += hex[b >> 4U];
+    result += hex[b & 15U];
+  }
+  return result;
+}
+
+world::Status sources(const fs::path& directory, Sources& result) noexcept {
+  return checked([&] {
+    const auto manifest = read(directory / "manifest.json", 65536, "LICENSE_REQUIRED");
+    const auto data = metadata(manifest);
+    expect(data.at("schema") == 1 && data.at("assets").is_array() && data.at("assets").size() == 2,
+           "LICENSE_REQUIRED", "expected model and ground");
+    expect(!fs::is_symlink(directory) && !fs::is_symlink(directory / "textures"), "INVALID_ASSET",
+           "symlinked source directory");
+    Sources candidate;
+    candidate.manifest_hash = digest(manifest);
+    for (std::size_t i = 0; i < 2; ++i) {
+      const auto& asset = data.at("assets").at(i);
+      const std::string id = i == 0 ? "boulder_01" : "stony_dirt_path";
+      expect(asset.at("id") == id && asset.at("kind") == (i == 0 ? "model" : "ground") &&
+                 asset.value("license", "") == "CC0-1.0" &&
+                 asset.value("source_url", "") == "https://polyhaven.com/a/" + id,
+             "LICENSE_REQUIRED", "missing CC0 provenance", id);
+      std::set<std::string> required;
+      for (const auto* slot : {"arm", "diff", "nor_gl"}) {
+        required.insert("textures/" + id + "_" + slot + "_4k.jpg");
+      }
+      if (i == 0) {
+        required.insert("boulder_01.bin");
+        required.insert("boulder_01_4k.gltf");
+      }
+      const auto& files = asset.at("files");
+      expect(files.is_array(), "LICENSE_REQUIRED", "missing files", id);
+      for (const auto& item : files) {
+        const auto name = item.at("path").get<std::string>();
+        const auto url = item.value("source_url", "");
+        expect(required.erase(name) == 1 &&
+                   url.starts_with("https://dl.polyhaven.org/file/ph-assets/") &&
+                   url.ends_with("/" + id + "/" + fs::path(name).filename().string()),
+               "LICENSE_REQUIRED", "undeclared path or origin", id);
+        auto bytes = read(directory / name, 64U << 20U, "ASSET_HASH", id);
+        const auto pin = item.value("sha256", "");
+        expect(pin.size() == 64 && item.at("bytes") == bytes.size() && digest(bytes) == pin,
+               "ASSET_HASH", name, id);
+        if (name.ends_with(".gltf")) {
+          candidate.gltf = std::move(bytes);
+        } else if (name.ends_with(".bin")) {
+          candidate.buffer = std::move(bytes);
+        }
+      }
+      expect(required.empty(), "LICENSE_REQUIRED", "incomplete manifest", id);
+    }
+    result = std::move(candidate);
+  });
+}
+
+world::Status verify(const fs::path& directory) noexcept {
+  Sources input;
+  if (auto status = sources(directory / "source", input); !status) {
+    return status;
+  }
+  if (input.manifest_hash != WIND_SCAN_MANIFEST) {
+    return {2, "ASSET_HASH", "boulder_01: manifest differs from the build pin", {}, "boulder_01"};
+  }
+  return {};
+}
+
+world::Status read_mesh(const fs::path& path, std::string_view expected, Scan& result) noexcept {
+  return checked([&] {
+    const auto bytes = read(path, 64U << 20U, "INVALID_MESH");
+    expect(bytes.size() % (3 * sizeof(Corner)) == 0 && expected.size() == 64 &&
+               digest(bytes) == expected,
+           "INVALID_MESH", "mesh read-back");
+    Scan candidate;
+    candidate.corners.resize(bytes.size() / sizeof(Corner));
+    std::memcpy(candidate.corners.data(), bytes.data(), bytes.size());
+    inspect(candidate);
+    result = std::move(candidate);
+  });
+}
+
+world::Status load(const fs::path& directory, Package& package) noexcept {
+  if (auto status = verify(directory); !status) {
+    return status;
+  }
+  return checked([&] {
+    const auto pack = directory / "pack";
+    const auto text = read(pack / "package.json", 65536, "MISSING_PACK");
+    expect(!fs::is_symlink(pack) && digest(text) == WIND_SCAN_PACKAGE, "ASSET_HASH",
+           "derived package differs from the build pin");
+    const auto data = metadata(text);
+    expect(data.at("schema") == 1 && data.at("manifest_sha256") == WIND_SCAN_MANIFEST &&
+               data.at("material_slot") == 0 && data.at("resolution") == resolution &&
+               data.at("mips") == mip_count,
+           "INVALID_ASSET", "stale derived package");
+    Package next;
+    if (auto status =
+            read_mesh(pack / "rock.mesh", data.at("mesh_sha256").get<std::string>(), next.rock);
+        !status) {
+      throw Failure{std::move(status)};
+    }
+    const auto& rock = next.rock;
+    expect(rock.corners.size() == 198366 &&
+               std::abs(rock.high.x - rock.low.x - 1.272136F) < .0001F &&
+               std::abs(rock.high.y - rock.low.y - 1.830334F) < .0001F &&
+               std::abs(rock.high.z - rock.low.z - 1.003830F) < .0001F,
+           "INVALID_MESH", "unexpected scale or axes");
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+      next.hashes[i] = data.at("maps").at(maps[i]).get<std::string>();
+      expect(next.hashes[i].size() == 64, "ASSET_HASH", maps[i]);
+    }
+    package = std::move(next);
+  });
+}
+} // namespace wind::assets

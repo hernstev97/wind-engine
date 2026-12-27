@@ -18,13 +18,48 @@ std::uint32_t object_id(const world::Placement& item) {
   return (id & 0x3fffffffU) | 0x40000000U;
 }
 
+bool has_scan(const world::Snapshot& snapshot) noexcept {
+  return std::ranges::any_of(snapshot.placements,
+                             [](const auto& p) { return p.prefab == "boulder_01"; });
+}
+
+float sphere_travel(std::uint64_t tick) noexcept {
+  const auto phase =
+      static_cast<float>(tick % revolution_ticks) / static_cast<float>(revolution_ticks);
+  return .27F * std::sin(phase * 2.0F * std::numbers::pi_v<float>);
+}
+
+namespace {
+float sphere_roughness(std::string_view name) {
+  if (!name.starts_with("dielectric-") && !name.starts_with("metal-")) {
+    return 0;
+  }
+  const auto suffix = name.substr(name.find('-') + 1);
+  if (suffix == "05") {
+    return .05F;
+  }
+  if (suffix == "25") {
+    return .25F;
+  }
+  if (suffix == "50") {
+    return .5F;
+  }
+  if (suffix == "85") {
+    return .85F;
+  }
+  return 0;
+}
+} // namespace
+
 world::Status validate_placements(const world::Snapshot& snapshot) noexcept try {
   std::set<std::uint32_t> ids;
   for (const auto& item : snapshot.placements) {
     if (!ids.emplace(object_id(item)).second) {
       return {2, "ID_CONFLICT", "Duplicate render ID", {}, item.id};
     }
-    if (item.prefab != "rotor" && item.prefab != "beacon" && item.prefab != "marker") {
+    if (item.prefab != "rotor" && item.prefab != "beacon" && item.prefab != "marker" &&
+        item.prefab != "gray-card" && item.prefab != "boulder_01" &&
+        sphere_roughness(item.prefab) == 0) {
       return {3, "UNKNOWN_PREFAB", item.prefab, {}, item.id};
     }
   }
@@ -43,7 +78,8 @@ constexpr Surface enamel{{0.93F, 0.87F, 0.72F}, 0.35F};
 constexpr Surface signal{{1.0F, 0.128F, 0.025F}, 0.32F};
 constexpr Surface frame{{0.034F, 0.069F, 0.095F}, 0.48F};
 constexpr Surface steel{{0.22F, 0.36F, 0.4F}, 0.38F};
-constexpr Surface mint{{0.155F, 0.84F, 0.755F}, 0.24F};
+// The survey marker uses a backlit cyan strip to keep its identity in shade.
+constexpr Surface mint{{0.005F, 0.22F, 0.22F}, 0.24F, 0.66F};
 constexpr Surface ground{{0.069F, 0.13F, 0.16F}, 0.91F};
 constexpr Surface path{{0.34F, 0.26F, 0.154F}, 0.86F};
 constexpr Vec3 z_axis{0, 0, 1};
@@ -174,6 +210,59 @@ struct Builder {
     moving = false;
   }
 
+  void rock(const assets::Scan& scan) {
+    for (const auto& v : scan.corners) {
+      scene.vertices.push_back(
+          {origin + v.position, v.normal, {{1, 1, 1}, 1}, id, {}, 0, v.uv, v.tangent, 0});
+    }
+    const auto half = (scan.high - scan.low) * .5F;
+    end_draw(scan.low + half, std::sqrt(dot(half, half)));
+  }
+
+  void material_sphere(float roughness, bool metal, bool rolling) {
+    constexpr float radius = .094F;
+    const Surface material{metal ? Vec3{.955F, .638F, .538F} : Vec3{.62F, .62F, .62F}, roughness};
+    if (rolling) {
+      id |= moving_bit;
+    }
+    const auto emit = [&](unsigned i, unsigned j) {
+      const float phi = tau * static_cast<float>(i % 64) / 64;
+      const float theta = tau * static_cast<float>(j) / 64;
+      const Vec3 n{std::cos(phi) * std::sin(theta), std::sin(phi) * std::sin(theta),
+                   std::cos(theta)};
+      scene.vertices.push_back({origin + n * radius,
+                                n,
+                                material,
+                                id,
+                                {},
+                                rolling ? -1.0F : 0.0F,
+                                {},
+                                {},
+                                metal ? 1.0F : 0.0F});
+    };
+    for (unsigned j = 0; j < 32; ++j) {
+      for (unsigned i = 0; i < 64; ++i) {
+        if (j != 0) {
+          emit(i, j);
+          emit(i, j + 1);
+          emit(i + 1, j);
+        }
+        if (j != 31) {
+          emit(i + 1, j);
+          emit(i, j + 1);
+          emit(i + 1, j + 1);
+        }
+      }
+    }
+    end_draw({}, radius + (rolling ? .27F : 0.0F));
+  }
+
+  void gray_card() {
+    constexpr float r = .115F;
+    quad({-r, 0, -r}, {r, 0, -r}, {r, 0, r}, {-r, 0, r}, {{.18F, .18F, .18F}, .85F});
+    end_draw({}, .163F);
+  }
+
   void survey_marker(bool beacon) {
     const float h = beacon ? 0.71F : 0.47F;
     ring(0, 0.1F, 0.393F, 0.368F, frame, 12);
@@ -188,11 +277,14 @@ struct Builder {
 
 } // namespace
 
-Geometry geometry(const world::Snapshot& snapshot) {
+Geometry geometry(const world::Snapshot& snapshot, const assets::Scan* scan) {
   if (auto status = validate_placements(snapshot); !status) {
     throw Failure{std::move(status)};
   }
   Builder builder;
+  if (scan) {
+    builder.scene.vertices.reserve(scan->corners.size() + 110000);
+  }
   builder.id = terrain_id;
   for (const auto& chunk : snapshot.chunks) {
     if (!chunk || chunk->positions.empty() || chunk->positions.size() != chunk->normals.size()) {
@@ -224,6 +316,17 @@ Geometry geometry(const world::Snapshot& snapshot) {
     builder.origin = placement.position;
     if (placement.prefab == "rotor") {
       builder.tower();
+    } else if (placement.prefab == "boulder_01") {
+      if (!scan) {
+        fail(2, "MISSING_PACK", "boulder_01 requires a verified package");
+      }
+      builder.rock(*scan);
+    } else if (placement.prefab == "gray-card") {
+      builder.gray_card();
+    } else if (const auto roughness = sphere_roughness(placement.prefab); roughness > 0) {
+      builder.material_sphere(roughness, placement.prefab.starts_with("metal-"),
+                              placement.prefab == "dielectric-05" ||
+                                  placement.prefab == "metal-05" || placement.prefab == "metal-85");
     } else {
       builder.survey_marker(placement.prefab == "beacon");
     }
@@ -247,6 +350,14 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count) {
   const float angle =
       tau * (1.0F / 24.0F + static_cast<float>(frame_data.motion_tick % revolution_ticks) /
                                 static_cast<float>(revolution_ticks));
+  const auto& effects = frame_data.effects;
+  const bool scanned = has_scan(frame_data.snapshot);
+  const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
+  const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
+                          std::sin(elevation)};
+  const unsigned features = (scanned ? 1U : 0U) | (effects.gtao ? 2U : 0U) |
+                            (effects.atmosphere ? 4U : 0U) | (effects.normals ? 8U : 0U) |
+                            (effects.agx ? 16U : 0U) | (effects.specular ? 32U : 0U);
   return {camera.eye,
           angle,
           right,
@@ -258,6 +369,10 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count) {
           far_m,
           draw_count,
           frame_data.shadows ? 1U : 0U,
-          0U};
+          features,
+          toward_light,
+          scanned ? 3.5F : 8.0F,
+          sphere_travel(frame_data.motion_tick),
+          {}};
 }
 } // namespace wind::render::detail

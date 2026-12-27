@@ -1,10 +1,11 @@
 # Calibration window and capture contract
 
 Run commands at the repository root. See [dependency setup](dependencies.md) and
-the [composition reference](../reference/calibration.md). This pass covers a
-procedural calibration rig with known dimensions, two markers and terrain.
-The scene file selects `rotor`, `beacon` and `marker` prefabs. Unknown render
-prefabs are rejected. The integer command format is in [world data](world-data.md).
+the [procedural rig](../reference/calibration.md) or the
+[outdoor material reference](../reference/pbr.md). The former selects
+`rotor`, `beacon` and `marker` prefabs. The latter adds a licensed scan and
+calibration objects. Unknown render prefabs are rejected. The integer
+command format is in [world data](world-data.md).
 
 ## One viewport, two destinations
 
@@ -39,7 +40,7 @@ compute culling, indirect draw, directional shadow and dynamic rendering
 attachments. The editor blits the result, adds the ImGui overlay and presents.
 The offscreen tool reads the scene attachments without a window or SDL.
 The GPU needs Vulkan 1.3, dynamic rendering, synchronization2, maintenance4,
-multi-draw indirect, five color attachments and a graphics/compute queue with
+multi-draw indirect, six color attachments and a graphics/compute queue with
 timestamps. The editor also needs presentation support. CPU devices are excluded.
 
 ## Output
@@ -56,12 +57,16 @@ Every `view-0`, `view-1` and `view-2` contains the following files, each
 
 | File | Meaning |
 | --- | --- |
-| `rgb.png` | RGB8 with the calibration shader's sRGB transfer function |
+| `rgb.png` | AgX Base followed by the sRGB display transfer, RGB8 |
+| `hdr.rgba16f.bin` | Little-endian scene-linear Rec.709 RGB and coverage, four half floats per pixel before display mapping |
 | `depth.f32.bin` | Little-endian Float32, linear camera-forward distance in meters, zero for background |
-| `depth.png` | Fixed false-color scale from 4 to 18 m, clamped outside that interval |
-| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, stable placement IDs with bit 31 set on rotating parts |
+| `depth.png` | Logarithmic false color at 1, 2, 4, 8 and 16 m, clamped outside that interval |
+| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, stable placement IDs with bit 31 set on moving parts |
 | `id.png` | False colors derived from IDs. Use the integer plane for picking. |
-| `albedo.png`, `roughness.png`, `normal.png`, `lighting.png` | Material, scalar roughness, world normal mapped to [0,1] and illumination debug views |
+| `albedo.png`, `roughness.png` | sRGB base color and linear perceptual roughness |
+| `normal.png` | World-space shading normal after mapping, encoded as 0.5 N + 0.5 |
+| `gtao.png`, `shadow.png` | Bilaterally filtered screen-space visibility and sun visibility respectively, white means unoccluded |
+| `lighting.png` | Surface irradiance diagnostic before base color and specular, scaled by 1/12 and encoded as sRGB |
 
 When supported, 4× MSAA averages color and resolves ID and depth from sample
 zero together. Otherwise the pass uses one sample. Hardware D32 depth `d`
@@ -71,6 +76,33 @@ for that view, including presentation in window mode. `gpu_ms` uses queue
 timestamps from compute through graphics. Neither includes PNG encoding.
 `hashes` fingerprints the running executable and encoded files. The proof
 runner also computes SHA-256 independently.
+
+## Outdoor controls
+
+Use the [setup and capture commands](../../README.md#outdoor-pbr-calibration).
+An explicit `--asset-root` selects a directory containing `source/` and
+`pack/`, with the same build pins. Both clients accept `--no-gtao`,
+`--no-shadows`, `--no-normal-maps`, `--no-specular`, `--no-sky`, `--no-agx`
+and `--sun-deg N` for integer elevations 1 through 89. G toggles GTAO in
+the editor. Three spheres travel along Y during playback. Motion checks
+use their ID masks, changed RGB and physical displacement across three ticks.
+Reports count visible pixels with GTAO, shadows, normal maps and HDR highlights.
+
+With `--watch`, changes to the scan manifest, glTF or binary buffer trigger
+source verification. The loaded package stays live during an invalid edit.
+Use `--watch-shader engine/render_vk/shaders/composite.slang` to replace
+`composeMain` live. Slang compiles a private candidate. SPIR-V validation
+and reflection must both succeed and the interface signature must match
+the active pipeline. Syntax and layout changes are rejected with diagnostics.
+Other entries and edits to included files require a build.
+
+For the extended bundle, `scripts/verify_pbr.py` measures movement of the
+rock at tick 0 from x = −30 mm to x = −810 mm. It verifies the X11 client,
+pre-overlay swapchain, PNG, stable controls, ID centroid and both world
+revisions. Separate tests cover malformed assets, rejected shader edits,
+live dimming and recovery, each effect switch and the visible sun position.
+The benchmark changes only ticks across fresh captures. Its 30 live reloads
+measure rock placement edits. These tests make no 1080p gameplay claim.
 
 ## Verification
 

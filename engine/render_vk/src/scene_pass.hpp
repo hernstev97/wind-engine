@@ -13,7 +13,10 @@ inline constexpr VkExtent2D extent{width, height};
 inline constexpr VkExtent2D shadow_extent{2048, 2048};
 inline constexpr VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
-inline constexpr std::array formats{rgba8, VK_FORMAT_R32_UINT, rgba8, rgba8, rgba8};
+inline constexpr VkFormat hdr = VK_FORMAT_R16G16B16A16_SFLOAT;
+inline constexpr VkExtent2D sky_extent{384, 128};
+// Direct radiance, ID, base/roughness, shading normal/AO, geometry/shadow, indirect radiance.
+inline constexpr std::array formats{hdr, VK_FORMAT_R32_UINT, rgba8, rgba8, rgba8, hdr};
 inline constexpr VkShaderStageFlags stages = VkShaderStageFlags{VK_SHADER_STAGE_COMPUTE_BIT} |
                                              VK_SHADER_STAGE_VERTEX_BIT |
                                              VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -26,15 +29,17 @@ struct ScenePass final {
   ScenePass(ScenePass&&) = delete;
   ScenePass& operator=(ScenePass&&) = delete;
 
-  void init();
+  void init(const Options& options);
+  void reload_composite(std::span<const std::uint32_t> code, std::string_view signature);
   void prepare(const Frame& frame, bool capture);
   void record(const Frame& frame, bool capture);
-  void finish(Readback* output) const;
+  void finish(Readback* output);
 
   Device& gpu;
   std::array<Image, formats.size()> colors;
   Image depth;
-  Image shadow;
+  Image shadow, sky, visibility, final_color, lighting, radiance;
+  Buffer coefficients;
   Buffer staging;
 
 private:
@@ -48,12 +53,31 @@ private:
     std::string hash;
   };
   std::unique_ptr<Mesh> mesh_;
-  VkSampler sampler_{};
+  struct Materials {
+    explicit Materials(Device& device)
+        : images{Image(device), Image(device), Image(device), Image(device)} {}
+    assets::Package package;
+    std::array<Image, 4> images;
+    std::unique_ptr<Buffer> transfer;
+  };
+  std::filesystem::path asset_root_;
+  std::unique_ptr<Materials> materials_;
+  Vec3 sky_light_{};
+  bool scan_ground_{};
+  VkSampler sampler_{}, linear_{};
   VkDescriptorSetLayout bindings_{};
   VkDescriptorPool pool_{};
   VkDescriptorSet set_{};
   VkPipelineLayout layout_{};
-  VkPipeline shade_{}, sun_{}, cull_{};
+  VkPipeline shade_{}, sun_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, composite_{};
+
+  void load_materials();
+  void upload_materials() const;
+  void lighting_tables(const View& view);
+  void post_process();
+  void dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const;
+  [[nodiscard]] VkPipeline compute_pipeline(const char* name,
+                                            std::span<const std::uint32_t> code) const;
 
   void create_descriptors();
   void bind_mesh(const Mesh& mesh) const;

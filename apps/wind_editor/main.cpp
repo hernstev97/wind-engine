@@ -156,6 +156,7 @@ public:
     view_ = state.view;
     playing_ = state.playing;
     shadows_ = state.shadows;
+    gtao_ = state.gtao;
   }
 
   [[nodiscard]] Action poll() noexcept override {
@@ -173,6 +174,9 @@ public:
         return Action::close;
       case SDLK_SPACE:
         pending_ = Action::play_stop;
+        break;
+      case SDLK_G:
+        pending_ = Action::toggle_gtao;
         break;
       case SDLK_C:
         pending_ = Action::next_view;
@@ -243,7 +247,8 @@ private:
     const float line = ImGui::GetFrameHeight();
     const auto width = measure("WIND") + measure(transport) + measure("Zurück") +
                        measure("Wiederholen") + measure("Kamera") + measure("1 / 3") +
-                       measure("Schatten") + line + style.ItemInnerSpacing.x +
+                       measure("Schatten") + measure("GTAO") +
+                       2 * (line + style.ItemInnerSpacing.x) + style.ItemSpacing.x +
                        8 * style.FramePadding.x + 4 * style.ItemSpacing.x + 36;
     ImGui::SetNextWindowPos({14, 14});
     ImGui::SetNextWindowSize({width + 2 * style.WindowPadding.x, line + 2 * style.WindowPadding.y});
@@ -272,6 +277,10 @@ private:
     if (ImGui::Checkbox("Schatten", &shadows_)) {
       pending_ = Action::toggle_shadows;
     }
+    ImGui::SameLine();
+    if (ImGui::Checkbox("GTAO", &gtao_)) {
+      pending_ = Action::toggle_gtao;
+    }
     ImGui::End();
     float status_width = measure("Szene  ") + measure(revision_.data());
     float status_height = ImGui::GetTextLineHeight();
@@ -295,7 +304,7 @@ private:
   Action pending_{};
   std::size_t view_{};
   VkFormat format_{};
-  bool sdl_backend_{}, playing_{}, shadows_{};
+  bool sdl_backend_{}, playing_{}, shadows_{}, gtao_{};
 };
 } // namespace
 

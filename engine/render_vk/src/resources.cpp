@@ -16,7 +16,7 @@ Access access_for(VkImageLayout layout) {
   case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
     return {VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE};
   case VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-    return {VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
+    return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
   case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
     return {VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
   case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL:
@@ -30,7 +30,10 @@ Access access_for(VkImageLayout layout) {
                 VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
                 VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT};
   case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
-    return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+    return {VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+  case VK_IMAGE_LAYOUT_GENERAL:
+    return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
   default:
     fail(3, "UNKNOWN_LAYOUT", "Image layout has no access policy");
   }
@@ -55,6 +58,9 @@ void Buffer::create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory) 
     alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
   } else {
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+    if (memory == Memory::host_cached) {
+      alloc.requiredFlags |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    }
     alloc.flags |= VMA_ALLOCATION_CREATE_MAPPED_BIT;
     alloc.flags |= memory == Memory::upload ? VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT
                                             : VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
@@ -91,14 +97,14 @@ Image::~Image() {
 }
 
 void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
-                   VkSampleCountFlagBits samples) {
+                   VkSampleCountFlagBits samples, std::uint32_t mip_levels) {
   const VkImageCreateInfo config{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                  .pNext = nullptr,
                                  .flags = 0,
                                  .imageType = VK_IMAGE_TYPE_2D,
                                  .format = format,
                                  .extent = {extent.width, extent.height, 1},
-                                 .mipLevels = 1,
+                                 .mipLevels = mip_levels,
                                  .arrayLayers = 1,
                                  .samples = samples,
                                  .tiling = VK_IMAGE_TILING_OPTIMAL,
@@ -120,7 +126,7 @@ void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
   spec.viewType = VK_IMAGE_VIEW_TYPE_2D;
   spec.format = format;
   aspect = format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-  spec.subresourceRange = {aspect, 0, 1, 0, 1};
+  spec.subresourceRange = {aspect, 0, mip_levels, 0, 1};
   check(vkCreateImageView(gpu.handle, &spec, nullptr, &view), "Create attachment view");
 }
 
@@ -155,7 +161,7 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.image = image;
-  barrier.subresourceRange = {aspect, 0, 1, 0, 1};
+  barrier.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
   auto dependency = info<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
   dependency.imageMemoryBarrierCount = 1;
   dependency.pImageMemoryBarriers = &barrier;

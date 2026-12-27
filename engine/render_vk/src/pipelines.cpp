@@ -1,13 +1,19 @@
 #include "error.hpp"
 #include "scene_pass.hpp"
+#include "shaders/composeMain.hpp"
 #include "shaders/cullMain.hpp"
+#include "shaders/gtaoMain.hpp"
 #include "shaders/pixelMain.hpp"
+#include "shaders/projectMain.hpp"
 #include "shaders/shadowMain.hpp"
+#include "shaders/skyMain.hpp"
 #include "shaders/vertexMain.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
+#include <utility>
 
 namespace wind::render::detail {
 namespace {
@@ -42,21 +48,39 @@ struct Shader final {
 
 } // namespace
 
+namespace {
+constexpr auto sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+constexpr auto buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
+constexpr std::array types{buffer,  buffer,  sampled,      sampler_type, sampled, sampled,
+                           sampled, sampled, sampler_type, storage,      sampled, buffer,
+                           buffer,  sampled, sampled,      storage,      sampled, sampled,
+                           sampled, storage, storage,      storage,      sampled, sampled};
+} // namespace
+
 void ScenePass::create_descriptors() {
-  constexpr std::array<VkDescriptorSetLayoutBinding, 4> spec{{
-      {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-      {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
-      {2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-      {3, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-  }};
+  std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
+  for (std::uint32_t i = 0; i < types.size(); ++i) {
+    VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
+    if (i >= 2 && i <= 7) {
+      access = VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    if (i == 8 || i == 10 || i == 12) {
+      access |= VK_SHADER_STAGE_FRAGMENT_BIT;
+    }
+    spec[i] = {i, types[i], 1, access, nullptr};
+  }
   auto binding =
       info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
   binding.bindingCount = spec.size();
   binding.pBindings = spec.data();
   check(vkCreateDescriptorSetLayout(gpu.handle, &binding, nullptr, &bindings_), "Scene bindings");
-  constexpr std::array<VkDescriptorPoolSize, 3> sizes{{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
-                                                       {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
-                                                       {VK_DESCRIPTOR_TYPE_SAMPLER, 1}}};
+  std::array<VkDescriptorPoolSize, 4> sizes{
+      {{buffer, 0}, {sampled, 0}, {sampler_type, 0}, {storage, 0}}};
+  for (auto& size : sizes) {
+    size.descriptorCount = static_cast<std::uint32_t>(std::ranges::count(types, size.type));
+  }
   auto pool = info<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
   pool.maxSets = 1;
   pool.poolSizeCount = sizes.size();
@@ -76,29 +100,63 @@ void ScenePass::create_descriptors() {
   sampler.compareEnable = VK_TRUE;
   sampler.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
   check(vkCreateSampler(gpu.handle, &sampler, nullptr, &sampler_), "Comparison sampler");
+  sampler.compareEnable = VK_FALSE;
+  sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+  sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+  sampler.maxLod = static_cast<float>(assets::mip_count - 1);
+  sampler.anisotropyEnable = gpu.anisotropy ? VK_TRUE : VK_FALSE;
+  sampler.maxAnisotropy = std::min(8.0F, gpu.properties.limits.maxSamplerAnisotropy);
+  check(vkCreateSampler(gpu.handle, &sampler, nullptr, &linear_), "Material sampler");
 }
 
 void ScenePass::bind_mesh(const Mesh& mesh) const {
-  const VkDescriptorBufferInfo bounds{mesh.bounds.handle, 0, VK_WHOLE_SIZE};
-  const VkDescriptorBufferInfo commands{mesh.commands.handle, 0, VK_WHOLE_SIZE};
-  const VkDescriptorImageInfo image{VK_NULL_HANDLE, shadow.view,
-                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-  const VkDescriptorImageInfo sample{sampler_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-  std::array<VkWriteDescriptorSet, 4> writes{};
+  std::array<VkWriteDescriptorSet, types.size()> writes{};
+  std::array<VkDescriptorBufferInfo, types.size()> buffers{};
+  std::array<VkDescriptorImageInfo, types.size()> images{};
   for (std::uint32_t i = 0; i < writes.size(); ++i) {
-    writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    writes[i].dstSet = set_;
-    writes[i].dstBinding = i;
-    writes[i].descriptorCount = 1;
+    auto& write = writes[i];
+    write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    write.dstSet = set_;
+    write.dstBinding = i;
+    write.descriptorCount = 1;
+    write.descriptorType = types[i];
+    if (types[i] == buffer) {
+      write.pBufferInfo = &buffers[i];
+    } else {
+      write.pImageInfo = &images[i];
+    }
   }
-  writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  writes[0].pBufferInfo = &bounds;
-  writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  writes[1].pBufferInfo = &commands;
-  writes[2].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-  writes[2].pImageInfo = &image;
-  writes[3].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-  writes[3].pImageInfo = &sample;
+  buffers[0] = {mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[1] = {mesh.commands.handle, 0, VK_WHOLE_SIZE};
+  buffers[11] = buffers[12] = {coefficients.handle, 0, VK_WHOLE_SIZE};
+  images[3].sampler = sampler_;
+  images[8].sampler = linear_;
+  const auto image = [&](std::size_t binding, const Image& resource) {
+    images[binding].imageView = resource.view;
+    images[binding].imageLayout = types[binding] == storage
+                                      ? VK_IMAGE_LAYOUT_GENERAL
+                                      : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  };
+  image(2, shadow);
+  // When the scan is absent no material maps are allocated or fetched. The
+  // statically declared slots must still reference a valid sampled image.
+  for (std::size_t i = 0; i < assets::maps.size(); ++i) {
+    image(4 + i, materials_ ? materials_->images[i] : sky);
+  }
+  image(9, sky);
+  image(10, sky);
+  image(13, depth);
+  image(14, colors[4]);
+  image(15, visibility);
+  image(16, visibility);
+  image(17, colors[0]);
+  image(18, colors[5]);
+  image(19, final_color);
+  image(20, lighting);
+  image(21, radiance);
+  image(22, colors[3]);
+  image(23, colors[2]);
   vkUpdateDescriptorSets(gpu.handle, writes.size(), writes.data(), 0, nullptr);
 }
 
@@ -110,19 +168,38 @@ void ScenePass::pipelines() {
   pipeline.pushConstantRangeCount = 1;
   pipeline.pPushConstantRanges = &range;
   check(vkCreatePipelineLayout(gpu.handle, &pipeline, nullptr, &layout_), "Scene pipeline layout");
-  const Shader shader(gpu.handle, spirv::cullMain);
-  const VkComputePipelineCreateInfo compute{
-      .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-      .pNext = nullptr,
-      .flags = 0,
-      .stage = shader.stage(VK_SHADER_STAGE_COMPUTE_BIT, "cullMain"),
-      .layout = layout_,
-      .basePipelineHandle = VK_NULL_HANDLE,
-      .basePipelineIndex = -1};
-  check(vkCreateComputePipelines(gpu.handle, VK_NULL_HANDLE, 1, &compute, nullptr, &cull_),
-        "Culling pipeline");
+  cull_ = compute_pipeline("cullMain", spirv::cullMain);
+  sky_pipeline_ = compute_pipeline("skyMain", spirv::skyMain);
+  projection_ = compute_pipeline("projectMain", spirv::projectMain);
+  ao_ = compute_pipeline("gtaoMain", spirv::gtaoMain);
+  composite_ = compute_pipeline("composeMain", spirv::composeMain);
   graphics_pipeline(true, sun_);
   graphics_pipeline(false, shade_);
+}
+
+VkPipeline ScenePass::compute_pipeline(const char* name,
+                                       std::span<const std::uint32_t> code) const {
+  const Shader shader(gpu.handle, code);
+  const VkComputePipelineCreateInfo spec{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                                         .pNext = nullptr,
+                                         .flags = 0,
+                                         .stage = shader.stage(VK_SHADER_STAGE_COMPUTE_BIT, name),
+                                         .layout = layout_,
+                                         .basePipelineHandle = VK_NULL_HANDLE,
+                                         .basePipelineIndex = -1};
+  VkPipeline result{};
+  check(vkCreateComputePipelines(gpu.handle, VK_NULL_HANDLE, 1, &spec, nullptr, &result), name);
+  return result;
+}
+
+void ScenePass::reload_composite(std::span<const std::uint32_t> code, std::string_view signature) {
+  if (signature != spirv::composeMain_signature || code.empty() || code.front() != 0x07230203U) {
+    fail(2, "SHADER_LAYOUT", "composeMain: reflected SPIR-V interface changed");
+  }
+  // Draw waits for its submission fence before returning to the editor loop.
+  // Compile and create the replacement before retiring the previous pipeline.
+  auto replacement = compute_pipeline("composeMain", code);
+  vkDestroyPipeline(gpu.handle, std::exchange(composite_, replacement), nullptr);
 }
 
 void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
@@ -134,19 +211,24 @@ void ScenePass::graphics_pipeline(bool shadow_only, VkPipeline& target) const {
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, shadow_only ? "shadowMain" : "vertexMain"),
       fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, "pixelMain")};
   constexpr VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-  constexpr std::array<VkVertexInputAttributeDescription, 6> attributes{{
+  constexpr std::array<VkVertexInputAttributeDescription, 10> attributes{{
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
       {4, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, pivot)},
       {5, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, moving)},
       {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, normal)},
       {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, surface)},
       {3, 0, VK_FORMAT_R32_UINT, offsetof(Vertex, object_id)},
+      {6, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
+      {7, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
+      {8, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, metal)},
+      {9, 0, VK_FORMAT_R32_SFLOAT, offsetof(Vertex, surface) + offsetof(Surface, emission)},
   }};
   auto input = info<VkPipelineVertexInputStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
   input.vertexBindingDescriptionCount = 1;
   input.pVertexBindingDescriptions = &binding;
-  input.vertexAttributeDescriptionCount = shadow_only ? 3U : 6U;
+  input.vertexAttributeDescriptionCount =
+      shadow_only ? 3U : static_cast<std::uint32_t>(attributes.size());
   input.pVertexAttributeDescriptions = attributes.data();
 
   auto assembly = info<VkPipelineInputAssemblyStateCreateInfo>(

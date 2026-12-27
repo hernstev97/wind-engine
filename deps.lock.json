@@ -191,6 +191,50 @@
         "share/doc/vulkan-validationlayers/copyright"
       ],
       "repository": "https://github.com/KhronosGroup/Vulkan-ValidationLayers"
+    },
+    "simdutf": {
+      "name": "simdutf",
+      "version": "v9.3.3",
+      "commit": "52ac5fb6cb3a32768502e6eefa6bd2fa6f5e5b53",
+      "url": "https://codeload.github.com/simdutf/simdutf/tar.gz/52ac5fb6cb3a32768502e6eefa6bd2fa6f5e5b53",
+      "bytes": 3530541,
+      "sha256": "1199cd0450e5f9de8a92af7e07580aa7d1961b27ae163e44bc7535dff4bb1f0f",
+      "tree_sha256": "98a1507f9622c3814a137de5f3ec0434bf100874aad460a0b3e2695c33460f5a",
+      "license": "Apache-2.0 OR MIT",
+      "license_files": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ],
+      "repository": "https://github.com/simdutf/simdutf"
+    },
+    "mikktspace": {
+      "name": "MikkTSpace",
+      "version": "3e895b4",
+      "commit": "3e895b49d05ea07e4c2133156cfa94369e19e409",
+      "url": "https://codeload.github.com/mmikk/MikkTSpace/tar.gz/3e895b49d05ea07e4c2133156cfa94369e19e409",
+      "bytes": 17410,
+      "sha256": "aeba65ddee85a679133d510d71d00b108f603752f90b15b9ecf7777033f6e351",
+      "tree_sha256": "1b3e2694d393873ead09dd04136205d89450a07c1f42400ae130704ccf4bf847",
+      "license": "Zlib",
+      "license_files": [
+        "mikktspace.h",
+        "mikktspace.c"
+      ],
+      "repository": "https://github.com/mmikk/MikkTSpace"
+    },
+    "sha256": {
+      "name": "SHA-256",
+      "version": "11442d2",
+      "commit": "11442d2b341881d9a4d2fc4e6042296835409ab8",
+      "url": "https://codeload.github.com/wangkui0508/sha256/tar.gz/11442d2b341881d9a4d2fc4e6042296835409ab8",
+      "bytes": 11113,
+      "sha256": "a7880e822f91339eb229e51d2e4b9993f832ebb1e01ebaea9652e443b37c923b",
+      "tree_sha256": "e68d3f1e730b5d407a21a95d66beb597a3b8be1e286fd90bc5b89609fc49d670",
+      "license": "Apache-2.0",
+      "license_files": [
+        "LICENSE"
+      ],
+      "repository": "https://github.com/wangkui0508/sha256"
     }
   }
 }

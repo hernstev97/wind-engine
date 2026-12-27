@@ -105,8 +105,12 @@ def summary(root, files):
         times = sorted(duration(sample[key], label) for sample in series["samples"])
         require(len(times) == 30 and times[28] == series["nearest_rank_p95_ms"], f"bad {label} P95")
         metrics[label + "_p95_ms"] = times[28]
-    return {"binaries_sha256": binaries, "revisions": revisions, "changed_rgb_pixels": pixels,
-            "metrics": metrics}
+    result = {"binaries_sha256": binaries, "revisions": revisions, "changed_rgb_pixels": pixels,
+              "metrics": metrics}
+    if checks.get("reference") == "pbr":
+        from pbr_bundle import verify as verify_pbr
+        result["pbr"] = verify_pbr(root, files, metrics)
+    return result
 
 
 def verify(path, pin=None):
@@ -128,7 +132,7 @@ def verify(path, pin=None):
     return data
 
 
-def create(label):
+def create(label, pbr=False, reference=None, look=None):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", label), "invalid label")
     source = tree()
     root = BUNDLES / label
@@ -140,10 +144,15 @@ def create(label):
     shutil.copytree("build/release/bin", root / "bin", symlinks=True)
     require(all(p.is_file() and not p.is_symlink() for p in (root / "bin").iterdir()),
             "expected regular release binaries")
-    for script, args in [("bench_capture", ["--bin", root / "bin", "--out", root / "proof"]),
-                         ("bench_rebuild", ["--out", root / "rebuild.json"])]:
-        subprocess.run([sys.executable, "-B", f"scripts/{script}.py", *args],
+    if pbr:
+        from pbr_bundle import collect
+        collect(root, reference, look)
+    else:
+        subprocess.run([sys.executable, "-B", "scripts/bench_capture.py", "--bin", root / "bin",
+                        "--out", root / "proof"],
                        stdout=sys.stderr, check=True)
+    subprocess.run([sys.executable, "-B", "scripts/bench_rebuild.py", "--out", root / "rebuild.json"],
+                   stdout=sys.stderr, check=True)
     require(source == tree(), "source changed during run")
     files = inventory(root)
     data = {"schema": 1, "git_tree": source, **summary(root, files), "files": files}
@@ -183,18 +192,25 @@ def main():
     modes.add_argument("--verify", type=Path, metavar="BUNDLE.JSON")
     modes.add_argument("--compare", type=Path, nargs=2, metavar=("OLD", "NEW"))
     parser.add_argument("--sha256", help="require the reviewer's external manifest pin")
+    parser.add_argument("--pbr", action="store_true", help="measure the scanned outdoor scene")
+    parser.add_argument("--reference", type=Path, help="existing render_reference.py output under runs")
+    parser.add_argument("--look-references", type=Path, help="local-only PNG/JPEG folder under runs")
     args = parser.parse_args()
     if args.sha256 and not args.verify:
         parser.error("--sha256 requires --verify")
+    if (args.pbr and not args.label) or ((args.reference or args.look_references) and not args.pbr):
+        parser.error("use --label NAME --pbr with optional --reference and --look-references")
     if args.compare:
         result = compare(*args.compare)
     else:
         if args.label is not None:
             os.chdir(ROOT)
-        path = args.verify or create(args.label)
+        path = args.verify or create(args.label, args.pbr, args.reference, args.look_references)
         data = verify(path, args.sha256)
         result = {"bundle": os.path.relpath(path), "sha256": sha256(path), "file_count": len(data["files"]),
                   "metrics": data["metrics"], "changed_rgb_pixels": data["changed_rgb_pixels"]}
+        if "pbr" in data:
+            result["pbr"] = data["pbr"]
     print(json.dumps({"status": "PASS", **result}, indent=2))
     print("acceptance_bundle PASS", file=sys.stderr)
 

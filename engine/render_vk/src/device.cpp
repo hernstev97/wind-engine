@@ -160,7 +160,7 @@ void Device::pick_device() {
     vkGetPhysicalDeviceFeatures2(candidate, &features);
     if (props.apiVersion < VK_API_VERSION_1_3 || !vk13.dynamicRendering || !vk13.synchronization2 ||
         !vk13.maintenance4 || !features.features.multiDrawIndirect ||
-        props.limits.maxColorAttachments < 5 || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+        props.limits.maxColorAttachments < 6 || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
       continue;
     }
     std::uint32_t size = 0;
@@ -186,6 +186,7 @@ void Device::pick_device() {
           families[i].timestampValidBits == 0) {
         continue;
       }
+      anisotropy = features.features.samplerAnisotropy == VK_TRUE;
       physical = candidate;
       properties = props;
       family = i;
@@ -217,6 +218,7 @@ void Device::create_device() {
   vk13.maintenance4 = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
   features.multiDrawIndirect = VK_TRUE;
+  features.samplerAnisotropy = anisotropy ? VK_TRUE : VK_FALSE;
   std::vector<const char*> extensions;
   if (surface) {
     extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
