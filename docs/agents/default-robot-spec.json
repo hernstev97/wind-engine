@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "designation": "unit-07",
+  "final_name": null,
+  "role": "engine-default-character",
+  "units": "mm",
+  "coordinate_system": {
+    "handedness": "right-handed",
+    "up": "+Z",
+    "front": "-Y",
+    "character_left": "+X",
+    "ground_plane": "Z=0"
+  },
+  "working_height_mm": 1000,
+  "construction_notes": [
+    "100% rigid mechanical parts; zero soft skin deformation.",
+    "Build one arm and one leg, then mirror across X (reverse X only; keep Y and Z unchanged).",
+    "Keep the leaf antenna and offset orange head stripe on a single unmirrored head mesh.",
+    "Keep rear yoke supports fixed to chest; orange boom rotates at the top silver disc.",
+    "Both gripper jaws pivot around the palm nozzle.",
+    "Mirror jaw rotation signs for the right hand."
+  ],
+  "pivots": [
+    { "id": "00", "name": "Root",        "parent": "World",  "x_mm": 0,   "y_mm": 0,   "z_mm": 0,   "rotation_axes": "XYZ",   "translates": true,  "motion": "Move whole character; lift Root for flight." },
+    { "id": "01", "name": "Pelvis",      "parent": "Root",   "x_mm": 0,   "y_mm": 0,   "z_mm": 423, "rotation_axes": "XYZ",   "translates": false, "motion": "Hip axle base; tilt pelvis to shift weight over planted foot." },
+    { "id": "02", "name": "Chest",       "parent": "Pelvis", "x_mm": 0,   "y_mm": 0,   "z_mm": 473, "rotation_axes": "XYZ",   "translates": false, "motion": "Turn torso and both rear support rails together." },
+    { "id": "03", "name": "Head",        "parent": "Chest",  "x_mm": 0,   "y_mm": -32, "z_mm": 618, "rotation_axes": "XYZ",   "translates": false, "motion": "Nod X, tilt Y, turn Z; faceplate and cyan visor eyes follow." },
+    { "id": "04", "name": "Antenna",     "parent": "Head",   "x_mm": 45,  "y_mm": -45, "z_mm": 864, "rotation_axes": "X",     "translates": false, "motion": "Pitch leaf stalk around X at base (unmirrored)." },
+    { "id": "05", "name": "Mount.L",     "parent": "Chest",  "x_mm": 79,  "y_mm": 58,  "z_mm": 584, "rotation_axes": "Fixed", "translates": false, "motion": "Fixed rear bracket carrying high silver boom pivot." },
+    { "id": "06", "name": "Boom.L",      "parent": "Mount.L","x_mm": 210, "y_mm": 72,  "z_mm": 907, "rotation_axes": "XY",    "translates": false, "motion": "Swing orange beam forward around X, spread around Y." },
+    { "id": "07", "name": "Elbow.L",     "parent": "Boom.L", "x_mm": 222, "y_mm": -9,  "z_mm": 551, "rotation_axes": "X",     "translates": false, "motion": "Rotate cuff around lower black axle on X." },
+    { "id": "08", "name": "Palm.L",      "parent": "Elbow.L","x_mm": 222, "y_mm": -45, "z_mm": 431, "rotation_axes": "XZ",    "translates": false, "motion": "Pitch nozzle on X, swivel gripper on Z." },
+    { "id": "09", "name": "JawOuter.L",  "parent": "Palm.L", "x_mm": 259, "y_mm": -67, "z_mm": 394, "rotation_axes": "Y",     "translates": false, "motion": "Rotate jaw around Y; full thrust at -147 deg." },
+    { "id": "10", "name": "JawInner.L",  "parent": "Palm.L", "x_mm": 185, "y_mm": -67, "z_mm": 394, "rotation_axes": "Y",     "translates": false, "motion": "Rotate jaw around Y; full thrust at +147 deg." },
+    { "id": "11", "name": "Hip.L",       "parent": "Pelvis", "x_mm": 82,  "y_mm": 0,   "z_mm": 423, "rotation_axes": "XYZ",   "translates": false, "motion": "Swing thigh X, spread Y, turn Z." },
+    { "id": "12", "name": "Knee.L",      "parent": "Hip.L",  "x_mm": 96,  "y_mm": -26, "z_mm": 251, "rotation_axes": "X",     "translates": false, "motion": "Bend shin back around X inside round side cap." },
+    { "id": "13", "name": "Ankle.L",     "parent": "Knee.L", "x_mm": 119, "y_mm": 4,   "z_mm": 67,  "rotation_axes": "XY",    "translates": false, "motion": "Pitch boot X, roll Y; sole rotates as one piece." }
+  ],
+  "mirror_rule": "Copy .L pivots to .R with x_mm = -x_mm; keep y_mm and z_mm unchanged.",
+  "reference_motion_study_24fps": [
+    { "frame": 1,  "pose": "Neutral", "note": "Modeling and bind pose; soles at Z = 0." },
+    { "frame": 20, "pose": "Reach",   "note": "Arms swing forward." },
+    { "frame": 36, "pose": "Open",    "note": "Gripper jaws turn out 52 deg." },
+    { "frame": 56, "pose": "Thrust",  "note": "Gripper jaws fold back 147 deg, exposing palm thrust nozzles." },
+    { "frame": 74, "pose": "Hover",   "note": "Root rises +220 mm." },
+    { "frame": 96, "pose": "Reset",   "note": "Return to neutral pose." }
+  ],
+  "concept_images": [
+    "assets/concepts/default-robot/neutral-turnaround.webp",
+    "assets/concepts/default-robot/rigid-parts.webp",
+    "assets/concepts/default-robot/action-poses.webp"
+  ]
+}

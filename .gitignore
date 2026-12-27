@@ -1,0 +1,36 @@
+# Build directories
+build/
+out/
+cmake-build-*/
+.cache/
+
+# Compiled outputs & caches
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.spv
+.sccache/
+
+# Local captures, benchmarks, scratch runs
+runs/
+captures/
+tmp/
+*.log
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Local secrets & environment
+.env
+.env.*
+*.secret
