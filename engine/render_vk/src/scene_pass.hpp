@@ -103,7 +103,7 @@ private:
                          std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);
   void render_depth() const;
-  void render_scene() const;
+  void render_scene(bool capture) const;
 };
 
 } // namespace wind::render::detail

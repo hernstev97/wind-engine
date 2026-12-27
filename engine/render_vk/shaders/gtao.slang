@@ -24,8 +24,13 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     float angle = pi * frac(52.982 * frac(dot(float2(at),float2(.06711056,.00583715))));
     float jitter = frac(dot(float2(at),float2(.75487767,.56984029)));
     float sum = 0, unoccluded = 0;
-    [loop] for (int slice = 0; slice < 5; ++slice) {
-        float phi = angle + slice * pi/5;
+    // At twice the reference linear resolution, the same projected area
+    // has four independent origin/jitter pairs. Interleave the horizon
+    // samples across those native pixels (4*2*6 vs 5*8 at reference size).
+    int slices = camera.imageHeight >= 1080 ? 2 : 5;
+    int steps = camera.imageHeight >= 1080 ? 6 : 8;
+    [loop] for (int slice = 0; slice < slices; ++slice) {
+        float phi = angle + slice * pi/slices;
         float2 axis = float2(cos(phi), sin(phi));
         float3 t = axis.x*camera.right - axis.y*camera.up;
         t = normalize(t - dot(v,t)*v);
@@ -35,8 +40,8 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
         float gamma = atan2(projected.y, projected.x);
         float2 flat = float2(projected.y, -projected.y);
         float2 horizon = flat;
-        [loop] for (int step = 0; step < 8; ++step) {
-            float u = (step + jitter) / 8;
+        [loop] for (int step = 0; step < steps; ++step) {
+            float u = (step + jitter) / steps;
             float2 offset = axis * (1.5 + u*u * pixels);
             [unroll] for (int side = 0; side < 2; ++side) {
                 int2 sampleAt = at + int2(round(side == 0 ? -offset : offset));
