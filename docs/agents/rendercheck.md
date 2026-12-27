@@ -77,8 +77,10 @@ Use [the bridge script](../../examples/headless/bridge.json) through
   The optional top-level `panel_width` and `panel_height` override tool-panel
   dimensions in 540p design units for right and bottom edge negative tests.
 - `rgb.png` includes the controls. Top-level `"planes":true` adds matching
-  scene `id.u32.bin` and `depth.f32.bin` before UI composition. Each named
-  capture and the last frame have a report. `--video FILE.mp4` pipes all
+  scene `id.u32.bin` and `depth.f32.bin` before UI composition. Requesting
+  these planes preserves the brush ring in RGB. Depth and IDs stay unchanged.
+  The frozen background during GPU pause excludes the ring.
+  Each named capture and the last frame have a report. `--video FILE.mp4` pipes all
   completed RGBA frames directly to CPU FFmpeg (`-hwaccel none`, libx264,
   30 fps). Choose a fresh file directly in the output folder or outside it.
 - `--script -` accepts one JSON event per line on stdin in real time. End with
