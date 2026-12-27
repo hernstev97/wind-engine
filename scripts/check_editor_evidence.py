@@ -88,6 +88,15 @@ def verify(root, binaries=None):
           visible < end and (end-start)/1e6 == feedback["e2e_change_to_png_ms"] < 2000,
           "Invalid end-to-end clock")
     busy = [c for c in commands["commands"] if c.get("code") == "GPU_BUSY"]
+    owner = load(ipc/"lock-owner.json")
+    blocked = load(ipc/"blocked-resume.json")
+    capture, = (c for c in commands["commands"] if c["command"][-1].endswith("/ipc/during-pause"))
+    check(owner["pid"] > 0 and capture["exit"] == 0 and
+          capture["start_ns"] <= owner["lock_observed_ns"] <= owner["release_ns"] <=
+          capture["start_ns"] + capture["ms"]*1e6 and owner["release_ns"] <= owner["rejection_ns"]
+          and blocked["gpu_paused"] and blocked["diagnostic"] == "GPU_BUSY" and
+          blocked["presented_frames"] == load(ipc/"paused.json")["presented_frames"],
+          "Missing live lock collision")
     check(len(busy) == 2 and all(c["exit"] == 5 and c["ms"] < 2000 for c in busy) and
           feedback["rejected_resume"] == "GPU_BUSY" and
           load(ipc/"during-pause/report.json")["exit_code"] == 0, "Missing GPU handoff")
