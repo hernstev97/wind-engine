@@ -1,0 +1,202 @@
+"""Measure live edits, moving Jolt rendercheck starts and native 1080p gameplay."""
+import json
+import math
+import statistics
+
+import numpy as np
+
+from bench_capture import p95
+from editor_window import (CLOCK, EXAMPLE, POND, Editor, changed, check, decoded, ms, safe_gpu,
+                           save, sha)
+from terrain_pixels import planes
+from verify_gpu import Proof as CaptureProof
+
+VIEW_FILE = EXAMPLE/"views.json"
+SCENE = EXAMPLE/"scene.json"
+INPUTS = EXAMPLE/"play.json"
+
+
+def motion(report):
+    check(report["playing"] and report["ball_id"] == (report["object_ids"]["ball"] | 1 << 31)
+          and report["ball_tick"] == report["tick"] == report["motion_tick"]
+          and report["displacement_m"] > .05 and report["changed_moving_pixels"] > 150
+          and report["motion_sample_ticks"] == 30, "Inactive Jolt motion")
+
+
+def visible(folder, report):
+    poses = json.loads(VIEW_FILE.read_text())["views"]
+    receipts = []
+    for index, (view, pose) in enumerate(zip(report["views"], poses, strict=True)):
+        where = folder/f"view-{index}"
+        camera = view["camera_pose"]
+        eye, target = (np.array(pose[name])/1000 for name in ("eye_mm", "target_mm"))
+        check(np.allclose(eye, camera["eye_m"]) and np.allclose(target, camera["target_m"]) and
+              camera["vertical_fov_deg"] == pose["vertical_fov_deg"], "Camera drift")
+        ids, depth = planes(where)
+        keys, counts = np.unique(ids, return_counts=True)
+        measured = {str(k): int(n) for k, n in zip(keys, counts) if k}
+        check(np.array_equal(ids == 0, depth == 0) and np.isfinite(depth).all()
+              and depth[ids != 0].min() > .2 and depth.max() < camera["far_m"]
+              and measured == view["visible_pixels"], "Visibility or clearance failure")
+        center = np.array(report["ball_position_m"])-eye
+        forward = target-eye
+        forward /= np.linalg.norm(forward)
+        right = np.cross(forward, [0, 0, 1])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, forward)
+        distance = forward @ center
+        focus = 270/math.tan(math.radians(pose["vertical_fov_deg"])*.5)
+        x, y = round(480+focus*(right @ center)/distance), round(270-focus*(up @ center)/distance)
+        check(distance > .7 and 0 <= x < 960 and 0 <= y < 540 and
+              ids[y, x] == report["ball_id"] and measured[str(report["ball_id"])] > 300,
+              "Projected ball hidden")
+        # D32 gives forward depth. Reconstruct the 3D surface point at the
+        # actual Vulkan sample-zero location, including off-axis views.
+        sx, sy = {1: (.5, .5), 4: (.375, .125)}[report["samples"]]
+        ray = forward + right*((x+sx-480)/focus) + up*((270-y-sy)/focus)
+        radius = np.linalg.norm(depth[y, x]*ray-center)
+        check(abs(radius - .5) <= .005, "Rendered radius differs from Jolt")
+        for stem in ("rgb", "albedo", "normal", "roughness", "lighting", "depth", "id"):
+            image = decoded(where/f"{stem}.png")
+            check(image.shape == (540, 960, 3) and np.ptp(image) > 20, "Empty debug attachment")
+        receipts.append({"view": index, "ball_center": [x, y],
+                         "files_sha256": {file.name: sha(file) for file in sorted(where.iterdir())}})
+    return receipts
+
+
+def launches(proof):
+    runs = CaptureProof(proof.bin, proof.out/"cold", VIEW_FILE)
+    scene, play = runs.out/"rolling.json", runs.out/"start.json"
+    save(play, json.loads(INPUTS.read_text())["events"][0]["command"])
+    proof.run("worldctl", "apply", SCENE, play, "--out", scene)
+    # At rest a pair of successive sub-millimetre steps can legitimately
+    # cover exactly the same ID samples. Time 30 frames in full motion.
+    samples, hashes, revisions = [], set(), set()
+    try:
+        baseline, _ = runs.capture(scene, runs.out/"before", "--tick", "30", "--validate",
+                                   "--verify-motion")
+        safe_gpu(baseline)
+        motion(baseline)
+        visible(runs.out/"before", baseline)
+        for tick in range(30, 61):
+            folder = runs.out/("warmup" if tick == 30 else f"start-{tick:02}")
+            report, wall = runs.capture(scene, folder, "--tick", str(tick), "--verify-motion")
+            safe_gpu(report, False)
+            motion(report)
+            check(report["tick"] == tick and report["hashes"]["binary"] == baseline["hashes"]["binary"]
+                  and report["world_hash"] not in revisions and report["device"] == baseline["device"],
+                  "Stale scene or wrong build")
+            revisions.add(report["world_hash"])
+            views = visible(folder, report)
+            for view in views:
+                for name in ("rgb.png", "id.u32.bin", "depth.f32.bin"):
+                    digest = view["files_sha256"][name]
+                    check(digest not in hashes, f"Stale {name} in {folder}")
+                    hashes.add(digest)
+            if tick == 30:
+                check(report["hashes"] == baseline["hashes"], "Validation changed the image")
+                continue
+            samples.append({"tick": tick, "wall_ms": wall, "world_hash": report["world_hash"],
+                            "report_sha256": sha(folder/"report.json"),
+                            "rgb_sha256": [v["files_sha256"]["rgb.png"] for v in views]})
+    finally:
+        save(runs.out/"commands.json", runs.events)
+    duration = p95([s["wall_ms"] for s in samples])
+    save(runs.out/"capture.json", {"samples": samples, "nearest_rank_p95_ms": duration,
+                                  "binary_sha256": runs.binaries})
+    check(len(samples) == 30 and duration < 2000, "Slow rendercheck starts")
+    return duration
+
+
+def edit_rounds(proof):
+    folder = proof.out/"warm"
+    folder.mkdir()
+    scene = folder/"draft.json"
+    scene.write_bytes(SCENE.read_bytes())
+    samples = []
+    with Editor(proof, folder, scene, "--tick", "0", validate=False) as app:
+        w = app.window
+        w.shortcut("b")
+        w.pointer(111, 32)
+        before = app.stable("reference")
+        starting = app.state()
+        revision = starting["revision"]
+        for index in range(30):
+            # Each adjacent pair raises a new island and undoes that exact edit.
+            command = ({"schema": 1, "op": "undo"} if index % 2 else
+                       json.loads((EXAMPLE/"island.json").read_text()))
+            command["id"] = f"pass-{index}"
+            if not index % 2:
+                command["delta_mm"] += index*20
+            path = folder/f"{index}.json"
+            save(path, command)
+            start = CLOCK()
+            accepted = app.command(path, revision)
+            image = w.wait(lambda p: changed(before, p, POND) > 4000)
+            elapsed = ms(start)
+            state = app.state()
+            check(state["revision"] == accepted["revision"] == revision+1 and
+                  state["world_hash"] == accepted["world_hash"] and
+                  (state["world_hash"] == starting["world_hash"]) == bool(index % 2)
+                  and state["motion_tick"] == 0, "Lost a live edit")
+            samples.append({"ms": elapsed, "revision": state["revision"], "hash": state["world_hash"],
+                            "pixels": changed(before, image, POND), "bytes": state["vram_used_bytes"]})
+            revision, before = state["revision"], image
+        check(np.array_equal(before[POND], decoded(folder/"reference.png")[POND]), "Undo drift")
+    medians = [statistics.median(s["bytes"] for s in samples[i:i+5]) for i in range(0, 30, 5)]
+    result = {"samples": samples, "p95_ms": p95([s["ms"] for s in samples]), "medians": medians,
+              "drift_bytes": max(medians)-min(medians)}
+    save(folder/"results.json", result)
+    check(result["p95_ms"] <= 250 and result["drift_bytes"] <= 64*1024**2 and min(medians) > 0 and
+          not all(x < y for x, y in zip(medians, medians[1:])), "Live edit budget exceeded")
+    return result["p95_ms"]
+
+
+def verify_gameplay(report, validated, ao):
+    safe_gpu(report, validated)
+    metrics = report["benchmark"]
+    check(report["gtao"] == ao and report["shadows"] and report["samples"] == 4 and
+          report["agx"] and report["reflections"] and report["water"] and report["triplanar"] and
+          (metrics["width"], metrics["height"]) == (1920, 1080) and metrics["warmup"] == 300 and
+          metrics["min_headroom_bytes"] >= 1024**3 and metrics["displacement_m"] > 1 and
+          metrics["changed_ball_pixels"] > 200 and min(metrics["ball_pixels"]) > 100, "Inactive run")
+    if validated:
+        check(metrics["frames"] == 0, "Do not time validation")
+        return
+    check(metrics["moving_frames"] == metrics["frames"] == 1800, "Wrong gameplay length")
+    for name in ("gpu", "sim", "prepare", "frame"):
+        times = metrics[name+"_ms"]
+        rank = 99 if name == "frame" else 95
+        check(len(times) == 1800 and min(times) > 0 and all(map(math.isfinite, times)) and
+              sorted(times)[18*rank - 1] == metrics[f"{name}_p{rank}_ms"], "Timing mismatch")
+    check(math.isclose(1000/statistics.mean(metrics["frame_ms"]), metrics["fps"], rel_tol=.01)
+          and sum(t > 33.33 for t in metrics["frame_ms"]) == metrics["over_33_ms"] <= 1
+          and metrics["fps"] >= 100 and metrics["gpu_p95_ms"] <= 8 and
+          metrics["frame_p99_ms"] <= 16.67 and metrics["sim_p95_ms"] <= 3 and
+          metrics["prepare_p95_ms"] <= 3, "1080p budget exceeded")
+
+
+def gameplay(proof):
+    folder = proof.out/"gameplay"
+    folder.mkdir()
+    rows = []
+    for round_index in range(4):
+        for ao in (True, False):
+            validated = round_index == 0
+            args = ["--benchmark", "--inputs", INPUTS, "--tick", 0]
+            if validated:
+                args.append("--validate")
+            if not ao:
+                args.append("--no-gtao")
+            report = proof.run("rendercheck", "capture", SCENE, *args, timeout=70)
+            name = f"{round_index}-{'A' if ao else 'B'}"
+            save(folder/f"{name}.json", report)
+            verify_gameplay(report, validated, ao)
+            if not validated:
+                item = {key: value for key, value in report["benchmark"].items()
+                        if not isinstance(value, list) or len(value) < 10}
+                rows.append(dict(name=name, peak_bytes=report["vram_peak_bytes"], **item))
+                print(name, round(item["fps"], 1), "FPS, GPU P95", round(item["gpu_p95_ms"], 3),
+                      "ms, passes", item["passes_p95_ms"], flush=True)
+    save(folder/"summary.json", rows)
+    return rows
