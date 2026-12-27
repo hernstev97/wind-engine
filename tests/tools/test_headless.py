@@ -3,9 +3,11 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess as sp
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,6 +130,32 @@ sys.exit(7)
         self.assertEqual(audit["launcher_exit"], 7)
         self.assertEqual(audit["sources"], [])
         self.assertGreater(audit["during_samples"], 0)
+
+    def test_interrupted_audit_stops_the_isolated_process(self):
+        report = self.root/"audit.json"
+        ready = self.root/"started"
+        child = """import os, sys, time
+from pathlib import Path
+Path(sys.argv[1]).write_text(f"{os.getpid()} {os.environ['XDG_RUNTIME_DIR']}")
+time.sleep(12)
+"""
+        with sp.Popen([sys.executable, "-B", ROOT/"scripts/headless_window.py", "--native",
+                       "--report", report, "--", sys.executable, "-c", child, ready],
+                      env=without_display(os.environ), stderr=sp.PIPE, text=True) as wrapper:
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not (ready.exists() and ready.stat().st_size):
+                    time.sleep(.01)
+                pid, runtime = ready.read_text().split(" ", 1)
+            finally:
+                wrapper.terminate()
+                _, log = wrapper.communicate(timeout=6)
+            self.assertEqual(wrapper.returncode, 128 + signal.SIGTERM, log)
+        audit = json.loads(report.read_text())
+        self.assertEqual(audit["interrupted_by"], signal.SIGTERM)
+        self.assertEqual(audit["launcher_exit"], -signal.SIGTERM)
+        self.assertFalse((Path("/proc")/pid).exists())
+        self.assertFalse(Path(runtime).exists())
 
 
 if __name__ == "__main__":
