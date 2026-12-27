@@ -32,6 +32,8 @@ Wind Engine is an **agent-first C++20 / Vulkan 1.3 3D game engine**. Every archi
 5. **Never trust a green unit test as visual proof.**
    * Visual changes require `rendercheck` output (synchronized views, depth, object IDs, debug passes, non-zero active effect counters) and an independent review before handoff.
    * Every performance run must run with Vulkan sync validation verified separately, active VRAM guard (`<= 4 GiB` in Phase 0, `>= 1 GiB` free headroom, fail fast on first OOM with exit code `4`), and verified active object motion.
+   * Run `python3 scripts/wind_doctor.py` after the release build. Every visible thread must demonstrate a recognizable edit, a new revision, measured pixel or geometry change and a matching negative test. Record `e2e_change_to_window_ms` and `e2e_change_to_png_ms` separately.
+   * Freeze one `scripts/acceptance_bundle.py` snapshot. Give both Neon reviewers the same `bundle.json` and external SHA-256 pin. Follow the [end-to-end rule](docs/agents/anti-friction-rules.md#end-to-end-proof-for-every-visible-thread).
 
 6. **One visible goal per task. Respect phase boundaries.**
    * Never pull Phase 2/3 features (open-world streaming, full RT-GI, DLSS-RR, active 3D voxel meshing, console SDKs, quest tools, human mocap) into Phase 0/1 tasks.

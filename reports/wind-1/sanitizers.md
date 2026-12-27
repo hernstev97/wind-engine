@@ -47,59 +47,16 @@ VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1 __GL_APPLICATION_PROFILE=0 \
 
 ## Minimal reproduction
 
-On the test machine the NVIDIA ICD is selected with queue family 0. Put this
-independent diagnostic in `runs/driver.cpp`. Always hold the GPU lock while
-running it. For the instance-only variant omit the marked device block.
-
-```cpp
-#include <vulkan/vulkan.h>
-
-int main() {
-  VkApplicationInfo app{};
-  app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-  app.apiVersion = VK_API_VERSION_1_3;
-  VkInstanceCreateInfo ci{};
-  ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-  ci.pApplicationInfo = &app;
-  VkInstance instance{};
-  if (vkCreateInstance(&ci, nullptr, &instance) != VK_SUCCESS) {
-    return 5;
-  }
-  uint32_t count{};
-  VkResult result = vkEnumeratePhysicalDevices(instance, &count, nullptr);
-  // Device block begins here.
-  VkPhysicalDevice gpu[16]{};
-  if (!count || count > 16 || vkEnumeratePhysicalDevices(instance, &count, gpu) != VK_SUCCESS) {
-    return 5;
-  }
-  float priority = 1.0F;
-  VkDeviceQueueCreateInfo q{};
-  q.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-  q.queueCount = 1;
-  q.pQueuePriorities = &priority;
-  VkDeviceCreateInfo dev{};
-  dev.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-  dev.queueCreateInfoCount = 1;
-  dev.pQueueCreateInfos = &q;
-  VkDevice handle{};
-  if (vkCreateDevice(gpu[0], &dev, nullptr, &handle) != VK_SUCCESS) {
-    return 5;
-  }
-  vkDeviceWaitIdle(handle);
-  vkDestroyDevice(handle, nullptr);
-  // Device block ends here.
-  vkDestroyInstance(instance, nullptr);
-  return count && result == VK_SUCCESS ? 0 : 5;
-}
-```
+The [standalone source](../../scripts/driver_probe.cpp) now builds both
+variants. After the release build, run the following from the repository root.
 
 ```sh
-clang++ -std=c++20 -Wall -Wextra -Wpedantic -Werror -g -fsanitize=thread \
-  -fno-sanitize-recover=all runs/driver.cpp -o runs/driver -lvulkan
-VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json TSAN_OPTIONS=halt_on_error=1 \
-  flock -n -E 5 /tmp/wind-engine-gpu.lock runs/driver
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json \
+  python3 scripts/wind_doctor.py --probe-driver-sanitizers
 ```
 
-For the independent leak check use the instance-only variant, compile with
-`-fsanitize=address,undefined` in place of `-fsanitize=thread` and run with
-`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:fast_unwind_on_malloc=0`.
+As in the original experiment, select the intended ICD with device zero
+and queue family zero. The loader probe uses ASan/UBSan with leak detection
+and the device probe uses TSan with `PROBE_DEVICE` defined. The doctor takes
+the machine lock for these isolated runs. Inspect each exit and diagnostic
+separately. A nonzero probe exit fails the optional check even on this driver.

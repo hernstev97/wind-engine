@@ -43,3 +43,9 @@ rendercheck capture next.json --inputs run.json --tick 180 --views views-3.json 
   * `5` — Missing prerequisite or `GPU_BUSY`
 * **Atomic saves:** Write to temporary file + atomic rename. Savegames store base world hash, schema/generator version, tick, sorted event state, and deltas for trails/fractures/bodies. Unknown future versions fail cleanly without touching the original file.
 * **Hot reload:** Rebuild only dirty chunks; swap shaders only after reflected descriptor-layout match; retire old GPU resources strictly after their last fence completes. Broken edits keep the last valid frame visible and flag the rejected revision.
+
+## WIND-4 outlook
+
+Plan live reload for scenes, shaders and assets, live IPC undo through the
+same transaction history, and a one-click editor GPU pause that releases
+the lock for captures. These are future editor requirements.
