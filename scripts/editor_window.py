@@ -88,6 +88,16 @@ class Client(Window):
         self.inputs.append({"ns": CLOCK(), "keys": list(names)})
         super().shortcut(*names)
 
+    def focus_cycle(self):
+        # Notify only our client. Never move the desktop pointer or change
+        # the user's keyboard focus to exercise a repeated click.
+        for event in (protocol.event.FocusOut, protocol.event.FocusIn):
+            self.inputs.append({"ns": CLOCK(), "focus": event is protocol.event.FocusIn})
+            self.window.send_event(event(window=self.window, mode=X.NotifyNormal,
+                                         detail=X.NotifyNonlinear), event_mask=X.FocusChangeMask)
+            self.display.sync()
+            time.sleep(.105)
+
     def pointer(self, x, y, action="move", button=1, held=False):
         x, y = round(x * self.height / 540), round(y * self.height / 540)
         self.inputs.append({"ns": CLOCK(), "pointer": [x, y], "action": action,

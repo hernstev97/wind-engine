@@ -137,7 +137,13 @@ def live(proof):
             co_state, co_image = concurrent.result()
             check(revision(co_state) == revision(accepted) and np.array_equal(co_image, after),
                   "Paused capture not repeatable")
-        w.click(852, 35)
+        # Return from another window and press at the identical location.
+        # There is deliberately no motion notification to restore ImGui's
+        # pointer after focus loss. SDL provides the position on the press.
+        w.focus_cycle()
+        w.pointer(850, 37, "down")
+        time.sleep(.07)
+        w.pointer(850, 37, "up", held=True)
         resumed = app.wait(lambda d: not d["gpu_paused"] and
                            d["presented_frames"] > stopped["presented_frames"]+4)
         check(not resumed["diagnostic"] and exact(app.stable("resumed"), after),

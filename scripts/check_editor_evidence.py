@@ -97,6 +97,14 @@ def verify(root, binaries=None):
           and blocked["gpu_paused"] and blocked["diagnostic"] == "GPU_BUSY" and
           blocked["presented_frames"] == load(ipc/"paused.json")["presented_frames"],
           "Missing live lock collision")
+    client, = (c for c in commands["commands"] if "inputs" in c and
+               c["command"][1].endswith("/ipc/draft.json"))
+    inputs = client["inputs"]
+    blocked_up = next(i for i, event in enumerate(inputs) if event["ns"] == owner["release_ns"])
+    collision, lost, gained, press, release = inputs[blocked_up:blocked_up+5]
+    check(not lost["focus"] and gained["focus"] and press["action"] == "down" and
+          release["action"] == "up" and collision["pointer"] == press["pointer"] == release["pointer"]
+          and not load(ipc/"resumed.json")["gpu_paused"], "Lost stationary click after focus change")
     check(len(busy) == 2 and all(c["exit"] == 5 and c["ms"] < 2000 for c in busy) and
           feedback["rejected_resume"] == "GPU_BUSY" and
           load(ipc/"during-pause/report.json")["exit_code"] == 0, "Missing GPU handoff")
