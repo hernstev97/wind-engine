@@ -14,8 +14,6 @@ import time
 import numpy as np
 from PIL import Image
 
-from window_probe import Window, record
-
 ROOT = Path(__file__).resolve().parents[1]
 SCENE = Path("examples/calibration/scene.json")
 VIEWS = Path("examples/calibration/views.json")
@@ -270,6 +268,8 @@ class Proof:
         check(not inactive.exists(), "Hidden frame published")
 
     def playback(self):
+        from window_probe import Window
+
         # The first generated ID is already in use. Compare the three real keyboard
         # transactions with the CLI, including an undo followed by a redo.
         scene = json.loads(SCENE.read_text())
@@ -347,6 +347,8 @@ class Proof:
         return draws
 
     def observe_change(self, source, before):
+        from window_probe import Window
+
         # The fixed tick eliminates animation as an explanation for the measured change.
         folder = self.out / "editor"
         command = [self.bin / "wind_editor", source, "--tick", "0", "--watch", "--validate",
@@ -490,6 +492,7 @@ class Proof:
 
     def run(self, clip):
         if clip:
+            from window_probe import record
             record(self.bin, self.out / "motion", self.env)
         self.negative()
         reference = self.feedback()

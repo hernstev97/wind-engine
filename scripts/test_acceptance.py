@@ -45,6 +45,15 @@ def test_readback(copy, data):
         target.write_bytes(original)
         data["files"][name] = sha256(target)
 
+    if "terrain" in data:
+        # A crop of the center alone misses a partially updated client.
+        reject("proof/window-before.png", lambda frame: frame.putpixel((700, 0), (0, 0, 0)),
+               "terrain window and PNG differ")
+        # The disabled pass must be white even when the file has been re-sealed.
+        reject("proof/no-gtao/view-0/gtao.png", lambda frame: frame.putpixel((470, 240), (0, 0, 0)),
+               "Invalid GTAO contact response")
+        return
+
     # Recreate the front-facing normal on the reverse side of the card.
     reject("proof/sun-10/view-2/normal.png", lambda frame: frame.putpixel((100, 330), (127, 0, 127)),
            "wrong gray card normal")
@@ -81,7 +90,8 @@ def main():
             expect(bundle, "--verify", manifest, exit_code=2, message=f"SHA-256 mismatch: {name}")
             target.write_bytes(original)
         # A controlled one-pixel delta exercises decoding in --compare.
-        name = "proof/playback-stop.png"
+        name = ("proof/cone/view-1/normal.png" if "terrain" in json.loads(manifest.read_text())
+                else "proof/playback-stop.png")
         frame = copy / name
         frame.chmod(0o644)
         with Image.open(frame) as image:
@@ -97,7 +107,7 @@ def main():
         diff = expect(bundle, "--compare", path, manifest)
         require(diff["changed_pixels"] == {name: 1}, "did not detect exactly one changed pixel")
         expect(bundle, "--verify", manifest, "--sha256", pin, exit_code=2, message="bundle.json SHA-256")
-        if "proof/card.json" in data["files"]:
+        if "proof/card.json" in data["files"] or "proof/no-gtao/report.json" in data["files"]:
             test_readback(copy, data)
         # Re-seal the malformed manifest to exercise semantic checks beyond the checksum.
         del data["metrics"]["e2e_change_to_png_ms"]

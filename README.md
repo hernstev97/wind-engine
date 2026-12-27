@@ -105,6 +105,7 @@ build/release/bin/rendercheck capture runs/terrain/island.json --tick 0 --valida
 
 The [terrain proof](docs/agents/rendercheck.md#terrain-at-the-four-chunk-junction)
 also exercises live reload, the water level, wet bank and triplanar projections.
+See the [WIND-3 captures](reports/wind-3/README.md) for the visible edit.
 
 ## Acceptance and review
 
@@ -125,10 +126,11 @@ change and a matching negative test. Record `e2e_change_to_window_ms` and
 `e2e_change_to_png_ms` from the same edit separately from rebuild and capture.
 
 Stage or commit all source changes first. Use the [X11 capture prerequisites](docs/agents/rendercheck.md#verification).
-Creation builds release, copies every release executable, then runs the existing
-capture and rebuild benchmarks into a new read-only directory. The current
-proof moves the calibration marker. Extend the proof for the feature under
-review before freezing it. Keep raw packages local under ignored `runs/`.
+Creation builds release, exports the staged Git tree, copies the release
+executables and runs the capture and rebuild benchmarks. The default proof
+moves the calibration marker. Use `--terrain` to lift an island, capture the
+live window and measure shoreline edits instead. Both produce a new
+read-only directory. Keep raw packages local under ignored `runs/`.
 
 ```sh
 python3 scripts/acceptance_bundle.py --label review-1

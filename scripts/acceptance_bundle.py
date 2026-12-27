@@ -2,6 +2,7 @@
 """Run the Phase 0 benchmarks once, freeze their evidence, verify or compare snapshots."""
 
 import argparse
+import io
 import json
 import math
 import os
@@ -10,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 
 import numpy as np
 from PIL import Image
@@ -57,6 +59,66 @@ def changed_pixels(a, b):
 def duration(value, name):
     require(type(value) in (float, int) and math.isfinite(value) and value > 0, f"invalid {name}")
     return value
+
+
+def terrain_summary(proof, feedback, files, metrics, version):
+    """Recompute the edited area from captured pixels without using a GPU or a live checkout."""
+    from pbr_readback import matches_scene
+    from terrain_pixels import CONTROLS, compare_effect, compare_projection, verify_views
+    from verify_gpu import AREA, live_metrics, motion_metrics
+
+    # Keep pre-HDR snapshots comparable without accepting an incomplete HDR capture.
+    require(version in (1, 2) and (version == 2) == ("proof/before/view-0/hdr.rgba16f.bin" in files),
+            "unknown terrain proof revision")
+    require(metrics["capture_p95_ms"] < 2000 and metrics["reload_p95_ms"] <= 250 and
+            metrics["rebuild_p95_ms"] < 3000, "terrain timing budget exceeded")
+    ids, depths, images = [], [], []
+    for side, revision in (("before", 8), ("after", 9)):
+        report = read(proof / side / "report.json")
+        require(report["revision"] == feedback[side]["revision"] == revision and report["tick"] == 0,
+                "wrong terrain revision or tick")
+        live_metrics(report, validated=True)
+        motion_metrics(report)
+        if version == 2:
+            require(verify_views(proof / side, report, proof.parent / "source") == feedback[side]["views"],
+                    f"stale terrain report: {side}")
+        folder = proof / side / "view-0"
+        ids.append(np.fromfile(folder / "id.u32.bin", "<u4").reshape(540, 960))
+        depths.append(np.fromfile(folder / "depth.f32.bin", "<f4").reshape(540, 960))
+        with Image.open(folder / "rgb.png") as rgb, Image.open(proof / f"window-{side}.png") as window:
+            frame = np.asarray(rgb.convert("RGB"))
+            images.append(frame[AREA])
+            displayed = np.asarray(window.convert("RGB"))
+            require(matches_scene(displayed, frame) if version == 2 else
+                    np.array_equal(displayed[AREA], frame[AREA]), "terrain window and PNG differ")
+    for name in feedback["after"]["views"][0]["files_sha256"]:
+        require(files[f"proof/editor/view-0/{name}"] == files[f"proof/after/view-0/{name}"],
+                f"editor attachment differs: {name}")
+    for name in ("applied.json", "restarted.json", "editor/report.json"):
+        state = read(proof / name)
+        require(state["revision"] == 9 and state["world_hash"] == feedback["after"]["world_hash"],
+                f"stale terrain revision: {name}")
+    lifted = (ids[0] == 2) & (ids[1] == 1)
+    count = int(lifted.sum())
+    pixels = int(np.any(images[0] != images[1], axis=2).sum())
+    require(pixels == feedback["changed_scene_pixels"] and pixels > 4000 and
+            count == feedback["water_to_terrain_pixels"] and count > 2000 and
+            np.median(depths[0][lifted] - depths[1][lifted]) > 1, "missing raised terrain")
+    effects = read(proof / "effects.json")
+    controls = CONTROLS if version == 2 else ("triplanar", "wetness", "reflections", "water")
+    for effect in controls:
+        folder = proof / ("no-" + effect.replace("_", "-"))
+        disabled = read(folder / "report.json")
+        live_metrics(disabled, validated=True)
+        require(disabled["world_hash"] == feedback["before"]["world_hash"] and
+                all(disabled[key] == (key != effect) for key in controls) and
+                len(disabled["views"]) == 3 and effects[effect] == [
+                    compare_effect(effect, proof / f"before/view-{i}", folder / f"view-{i}", view)
+                    for i, view in enumerate(disabled["views"])],
+                f"missing terrain negative: {effect}")
+    require(effects["projection"] == compare_projection(proof / "cone", proof / "xy-only"),
+            "stale projection control")
+    return {"changed_scene_pixels": pixels, "water_to_terrain_pixels": count}
 
 
 def summary(root, files):
@@ -110,6 +172,9 @@ def summary(root, files):
     if checks.get("reference") == "pbr":
         from pbr_bundle import verify as verify_pbr
         result["pbr"] = verify_pbr(root, files, metrics)
+    if checks.get("workload") == "terrain":
+        result["terrain"] = terrain_summary(proof, feedback, files, metrics,
+                                            checks.get("terrain_revision", 1))
     return result
 
 
@@ -127,12 +192,15 @@ def verify(path, pin=None):
     files = inventory(root)
     for name in sorted(files.keys() | data["files"].keys()):
         require(name in files and files[name] == data["files"].get(name), f"SHA-256 mismatch: {name}")
+    if "evidence/git-tree" in files:
+        require((root / "evidence/git-tree").read_text().strip() == data["git_tree"],
+                "stale supplemental evidence")
     for key, value in summary(root, files).items():
         require(data[key] == value, f"inconsistent {key}")
     return data
 
 
-def create(label, pbr=False, reference=None, look=None):
+def create(label, pbr=False, reference=None, look=None, *, terrain=False, evidence=None, strace=None):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", label), "invalid label")
     source = tree()
     root = BUNDLES / label
@@ -144,15 +212,33 @@ def create(label, pbr=False, reference=None, look=None):
     shutil.copytree("build/release/bin", root / "bin", symlinks=True)
     require(all(p.is_file() and not p.is_symlink() for p in (root / "bin").iterdir()),
             "expected regular release binaries")
+    # Export the staged tree, including the review scripts themselves.
+    archive = subprocess.check_output(["git", "archive", "--format=tar", source])
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(root / "source", filter="data")
+    if evidence:
+        folder = evidence.resolve(strict=True)
+        require(folder.is_relative_to(ROOT / "runs") and not folder.is_relative_to(BUNDLES.resolve())
+                and not root.resolve().is_relative_to(folder), "expected independent evidence under runs/")
+        require((folder / "git-tree").read_text().strip() == source, "stale supplemental evidence")
+        shutil.copytree(folder, root / "evidence", symlinks=True)
+    capture = ["verify_terrain", "--bench", "--clip"] if terrain else ["bench_capture"]
+    rebuild = ["bench_rebuild", "--out", root / "rebuild.json"]
+    if strace:
+        rebuild.extend(["--strace", strace])
     if pbr:
         from pbr_bundle import collect
         collect(root, reference, look)
+        commands = [rebuild]
     else:
-        subprocess.run([sys.executable, "-B", "scripts/bench_capture.py", "--bin", root / "bin",
-                        "--out", root / "proof"],
-                       stdout=sys.stderr, check=True)
-    subprocess.run([sys.executable, "-B", "scripts/bench_rebuild.py", "--out", root / "rebuild.json"],
-                   stdout=sys.stderr, check=True)
+        commands = [capture + ["--bin", root / "bin", "--out", root / "proof"], rebuild]
+    for command in commands:
+        script, *args = command
+        with (root / f"{script}.log").open("w") as log:
+            proc = subprocess.run([sys.executable, "-B", f"scripts/{script}.py", *args],
+                                  stdout=log, stderr=subprocess.STDOUT)
+        print((root / f"{script}.log").read_text(), file=sys.stderr, end="")
+        proc.check_returncode()
     require(source == tree(), "source changed during run")
     files = inventory(root)
     data = {"schema": 1, "git_tree": source, **summary(root, files), "files": files}
@@ -192,12 +278,18 @@ def main():
     modes.add_argument("--verify", type=Path, metavar="BUNDLE.JSON")
     modes.add_argument("--compare", type=Path, nargs=2, metavar=("OLD", "NEW"))
     parser.add_argument("--sha256", help="require the reviewer's external manifest pin")
-    parser.add_argument("--pbr", action="store_true", help="measure the scanned outdoor scene")
+    scenes = parser.add_mutually_exclusive_group()
+    scenes.add_argument("--pbr", action="store_true", help="measure the scanned outdoor scene")
+    scenes.add_argument("--terrain", action="store_true", help="use the hill and lake proof")
     parser.add_argument("--reference", type=Path, help="existing render_reference.py output under runs")
     parser.add_argument("--look-references", type=Path, help="local-only PNG/JPEG folder under runs")
+    parser.add_argument("--evidence", type=Path, help="additional run directory with a git-tree file")
+    parser.add_argument("--strace", type=Path, help="trace CPU device access during the rebuild proof")
     args = parser.parse_args()
     if args.sha256 and not args.verify:
         parser.error("--sha256 requires --verify")
+    if not args.label and (args.terrain or args.evidence or args.strace):
+        parser.error("--terrain, --evidence and --strace require --label")
     if (args.pbr and not args.label) or ((args.reference or args.look_references) and not args.pbr):
         parser.error("use --label NAME --pbr with optional --reference and --look-references")
     if args.compare:
@@ -205,12 +297,14 @@ def main():
     else:
         if args.label is not None:
             os.chdir(ROOT)
-        path = args.verify or create(args.label, args.pbr, args.reference, args.look_references)
+        path = args.verify or create(args.label, args.pbr, args.reference, args.look_references,
+                                     terrain=args.terrain, evidence=args.evidence, strace=args.strace)
         data = verify(path, args.sha256)
         result = {"bundle": os.path.relpath(path), "sha256": sha256(path), "file_count": len(data["files"]),
                   "metrics": data["metrics"], "changed_rgb_pixels": data["changed_rgb_pixels"]}
-        if "pbr" in data:
-            result["pbr"] = data["pbr"]
+        for kind in ("pbr", "terrain"):
+            if kind in data:
+                result[kind] = data[kind]
     print(json.dumps({"status": "PASS", **result}, indent=2))
     print("acceptance_bundle PASS", file=sys.stderr)
 
@@ -218,7 +312,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError,
+    except (OSError, RuntimeError, ValueError, TypeError, KeyError, AttributeError, OverflowError,
             subprocess.CalledProcessError) as error:
         print(json.dumps({"status": "FAIL", "error": str(error)}))
         print(f"acceptance_bundle FAIL: {error}", file=sys.stderr)
