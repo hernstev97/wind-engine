@@ -8,9 +8,10 @@ through versioned JSON commands and compare the resulting world revisions.
 
 **Phase 0 is in progress.** Terrain, Jolt physics, wind, placement and replay
 run on the CPU without a graphics SDK. The calibration window and three-view
-capture tool share a Vulkan renderer. Phase 0 still needs an interactive
-five-tool editor, compute grass, a default robot and a playable scene that
-brings them together with terrain and physics.
+capture tool share a Vulkan renderer. The [unit-07 character](docs/human/default-robot.md)
+includes a rigid Blender rig and animated glTF assets. Phase 0 still needs an
+interactive five-tool editor, compute grass, character integration and a
+playable scene that brings them together with terrain and physics.
 
 See [what works today](docs/human/status.md) and the [phase gates](docs/human/roadmap.md).
 
@@ -152,7 +153,7 @@ Wind Engine maintains two dedicated documentation tracks:
 * [Overview](docs/human/overview.md) — Try a lake edit and inspect the saved world
 * [Status](docs/human/status.md) — Working components, examples and current limits
 * [Roadmap & Phase Gates](docs/human/roadmap.md) — Phase 0 through Phase 3 milestones and what stays out of scope
-* [Default Robot Character](docs/human/default-robot.md) — Visual design, rigid parts, and motion concepts
+* [Default Robot Character](docs/human/default-robot.md) — Blender sources, glTF assets, concept sheets and motion tests
 
 ### For Coding Agents (`docs/agents/` & `AGENTS.md`)
 * [AGENTS.md](AGENTS.md) — Entry point and hard rules for all coding agents

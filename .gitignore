@@ -17,6 +17,8 @@ cmake-build-*/
 .sccache/
 __pycache__/
 *.pyc
+.ruff_cache/
+*.blend[0-9]*
 
 # Local captures, benchmarks, scratch runs
 runs/
