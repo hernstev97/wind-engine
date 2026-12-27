@@ -99,6 +99,17 @@ float profile_weight(const detail::Brush& brush, float t, detail::Point p, std::
   return weight + 0.85F * weight * (1.0F - weight) * ridges;
 }
 
+float segment_distance_sq(float x, float y, detail::Point a, detail::Point b) {
+  const auto vx = static_cast<float>(b.x - a.x);
+  const auto vy = static_cast<float>(b.y - a.y);
+  const float px = x - static_cast<float>(a.x);
+  const float py = y - static_cast<float>(a.y);
+  const float t = std::clamp((px * vx + py * vy) / (vx * vx + vy * vy), 0.0F, 1.0F);
+  const float dx = px - vx * t;
+  const float dy = py - vy * t;
+  return dx * dx + dy * dy;
+}
+
 // The one-sample halo is sculpted with identical integer coordinates on both sides.
 struct Patch {
   detail::Point start;
@@ -111,17 +122,51 @@ struct Patch {
     return samples[static_cast<std::size_t>(y + 1) * stride + static_cast<std::size_t>(x + 1)];
   }
 
+  // Measure distance to the whole swept stroke before applying its falloff.
+  // Retracing part of a drag cannot build frame-rate-dependent spikes.
+  [[nodiscard]] std::vector<float> sweep(const detail::Brush& brush) const {
+    if (brush.trail.empty()) {
+      return {};
+    }
+    const float r = static_cast<float>(brush.radius);
+    std::vector<float> nearest(samples.size(), r * r);
+    auto a = brush.center;
+    for (const auto b : brush.trail) {
+      const auto lo = [&](int p, int q) {
+        return std::max(-1, (std::min(p, q) - brush.radius) / step - 1);
+      };
+      const auto hi = [&](int p, int q) {
+        return std::min(cells + 1, (std::max(p, q) + brush.radius) / step + 1);
+      };
+      for (int y = lo(a.y - start.y, b.y - start.y); y <= hi(a.y - start.y, b.y - start.y); ++y) {
+        for (int x = lo(a.x - start.x, b.x - start.x); x <= hi(a.x - start.x, b.x - start.x); ++x) {
+          auto& d =
+              nearest[static_cast<std::size_t>(y + 1) * stride + static_cast<std::size_t>(x + 1)];
+          d = std::min(d, segment_distance_sq(static_cast<float>(start.x + x * step),
+                                              static_cast<float>(start.y + y * step), a, b));
+        }
+      }
+      a = b;
+    }
+    return nearest;
+  }
+
   void sculpt(const detail::Brush& brush, std::uint32_t seed) {
+    const auto trail = sweep(brush);
     for (int y = -1; y <= cells + 1; ++y) {
       const int py = start.y + y * step;
-      if (std::abs(py - brush.center.y) >= brush.radius) {
+      if (trail.empty() && std::abs(py - brush.center.y) >= brush.radius) {
         continue;
       }
       for (int x = -1; x <= cells + 1; ++x) {
         const int px = start.x + x * step;
         const auto dx = static_cast<float>(px - brush.center.x);
         const auto dy = static_cast<float>(py - brush.center.y);
-        const float t = 1.0F - std::sqrt(dx * dx + dy * dy) / static_cast<float>(brush.radius);
+        const float d =
+            trail.empty()
+                ? dx * dx + dy * dy
+                : trail[static_cast<std::size_t>(y + 1) * stride + static_cast<std::size_t>(x + 1)];
+        const float t = 1.0F - std::sqrt(d) / static_cast<float>(brush.radius);
         if (t <= 0.0F) {
           continue;
         }
@@ -141,14 +186,7 @@ bool on_path(float x, float y, const detail::Route& route) {
   for (std::size_t i = 1; i < route.points.size(); ++i) {
     const auto a = route.points[i - 1];
     const auto b = route.points[i];
-    const auto vx = static_cast<float>(b.x - a.x);
-    const auto vy = static_cast<float>(b.y - a.y);
-    const float px = x - static_cast<float>(a.x);
-    const float py = y - static_cast<float>(a.y);
-    const float t = std::clamp((px * vx + py * vy) / (vx * vx + vy * vy), 0.0F, 1.0F);
-    const float dx = px - vx * t;
-    const float dy = py - vy * t;
-    if (dx * dx + dy * dy <= radius * radius) {
+    if (segment_distance_sq(x, y, a, b) <= radius * radius) {
       return true;
     }
   }
@@ -241,7 +279,14 @@ Dirty dirty_chunks(const Edit& edit, Generator generator) {
     }
   };
   if (const auto* brush = std::get_if<Brush>(&edit)) {
-    mark(brush->center, brush->center, brush->radius + spacing(generator));
+    auto previous = brush->center;
+    mark(previous, previous, brush->radius + spacing(generator));
+    for (const auto next : brush->trail) {
+      mark(previous, next, brush->radius + spacing(generator));
+      previous = next;
+    }
+  } else if (const auto* change = std::get_if<WaterLevel>(&edit)) {
+    mark(change->center, change->center, change->radius + spacing(generator));
   } else if (const auto* route = std::get_if<Route>(&edit)) {
     for (std::size_t i = 1; i < route->points.size(); ++i) {
       mark(route->points[i - 1], route->points[i], (route->width + 1) / 2);

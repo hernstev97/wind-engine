@@ -1,6 +1,7 @@
 #include "fingerprint.hpp"
 #include "model.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +90,20 @@ struct World::State {
     if (!ids.insert(command.id).second) {
       return {2, "DUPLICATE_ID", "Operation ID already used", path + "/id", command.id};
     }
+    if (auto* change = std::get_if<WaterLevel>(&command.edit)) {
+      for (std::size_t i = 0; i < cursor; ++i) {
+        const auto& entry = *log[history[i].command];
+        const auto* brush = std::get_if<Brush>(&entry.edit);
+        if (entry.id == change->lake && brush && brush->water_level) {
+          change->center = brush->center;
+          change->radius = brush->radius;
+          break;
+        }
+      }
+      if (!change->radius) {
+        return {2, "LAKE_NOT_ACTIVE", "Expected an active lake", path + "/lake_id", command.id};
+      }
+    }
     const auto* control = std::get_if<Control>(&command.edit);
     const bool undo = control && *control == Control::Undo;
     if (undo) {
@@ -166,6 +181,11 @@ struct World::State {
                *brush->water_level,
                brush->wet_band});
         }
+      } else if (const auto* change = std::get_if<WaterLevel>(&edit)) {
+        // Adjust the free surface without digging the bed a second time.
+        auto target = std::ranges::find(next->lakes, change->lake, &Lake::id);
+        target->water_level_mm = change->level;
+        target->center.z = meters(change->level);
       } else if (const auto* route = std::get_if<Route>(&edit)) {
         terrain.push_back(&edit);
         Path path{command.id, {}, meters(route->width)};
