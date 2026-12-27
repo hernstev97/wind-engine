@@ -268,13 +268,20 @@ void ScenePass::render_reflection(View view) {
   mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
-void ScenePass::render_scene() const {
+void ScenePass::render_scene(bool capture) const {
   std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
   // The integer target carries the ID and terrain masks at the same sample as depth.
   for (std::size_t i = 0; i < colors.size(); ++i) {
     const auto mode = formats[i] == VK_FORMAT_R32_UINT ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT
                                                        : VK_RESOLVE_MODE_AVERAGE_BIT;
     targets[i] = resolved(colors[i], msaa_colors_[i], mode);
+    if (!capture && formats[i] == VK_FORMAT_R32_UINT) {
+      // Only a readback consumes the integer ID attachment. Preserve the
+      // identical draw and depth samples, without an unused full-screen copy.
+      targets[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+      targets[i].resolveMode = VK_RESOLVE_MODE_NONE;
+      targets[i].resolveImageView = VK_NULL_HANDLE;
+    }
   }
   // Zero alpha is uncovered sky. Resolve radiance in linear space before the display transform.
   const auto z = resolved(depth, msaa_depth_, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
@@ -331,6 +338,9 @@ void ScenePass::post_process() {
 void ScenePass::record(const Frame& frame, bool capture) {
   auto view = view_constants(frame, mesh_->draw_count, mesh_->relief);
   view.image_height = extent.height;
+  if (capture) {
+    view.features |= 64U;
+  }
   if (mesh_->ball.handle) {
     if (!(frame.ball.radius > 0)) {
       fail(3, "MISSING_POSE", "A rolling ball requires a sampled rigid transform");
@@ -396,7 +406,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
-  render_scene();
+  render_scene(capture);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
   post_process();
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 6);
