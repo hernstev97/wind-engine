@@ -292,18 +292,19 @@ Cameras load_cameras(const fs::path& path) {
 
 } // namespace
 
-void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
+void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode) {
   const auto snapshot = brush ? brush : world->snapshot();
-  const auto tool = editor && (!save || config.headless) && !snapshot->playing
-                        ? editor->footprint()
-                        : render::Footprint{};
+  // A frozen background or rendercheck shot excludes the cursor. A scripted
+  // editor frame keeps it even when the script also requests depth and IDs.
+  const auto tool = editor && mode != Capture::scene && !snapshot->playing ? editor->footprint()
+                                                                           : render::Footprint{};
   const auto& active = brush ? brush_preview : preview;
   const render::Frame frame{*snapshot,      cameras[view],       motion_tick,        config.shadows,
                             config.effects, config.terrain,      active.transform(), model,
                             tool,           active.layout.get(), active.deck()};
-  if (!save) {
+  brush_visible = tool.tool != render::BrushTool::off;
+  if (mode == Capture::display) {
     require(renderer.draw(frame));
-    brush_visible = tool.tool != render::BrushTool::off;
     return;
   }
   auto& shot = shots.emplace_back();
@@ -319,7 +320,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, bool save) {
 void Session::offscreen(render::Renderer& renderer) {
   shots.reserve(cameras.size());
   for (std::size_t i = 0; i < cameras.size(); ++i) {
-    capture(renderer, i, true);
+    capture(renderer, i, Capture::scene);
   }
   if (config.verify_motion) {
     const auto snapshot = world->snapshot();

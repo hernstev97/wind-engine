@@ -57,7 +57,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
     } else if (event.action == Action::toggle_gpu && !paused) {
       brush.reset();
       sync_ui();
-      capture(renderer, selected, true);
+      capture(renderer, selected, Capture::scene);
       frozen = std::move(shots.back());
       shots.pop_back();
       visible = world->snapshot();
@@ -123,7 +123,11 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
         shots.push_back(std::exchange(frozen, {}));
       }
     } else {
-      capture(renderer, selected, planes || (last && !script && !config.output.empty()));
+      const bool save_scene = last && !script && !config.output.empty();
+      capture(renderer, selected,
+              planes       ? Capture::editor_planes
+              : save_scene ? Capture::scene
+                           : Capture::display);
       if (prior_count != reload_count && prior_count < reload_usage.size()) {
         reload_usage[prior_count] = metrics.vram_used_bytes;
       }

@@ -374,12 +374,12 @@ void ScenePass::record(const Frame& frame, bool capture) {
   view.image_height = extent.height;
   if (capture) {
     view.features |= 64U;
-  } else {
-    view.brush_x = frame.brush.x;
-    view.brush_y = frame.brush.y;
-    view.brush_radius = frame.brush.radius_m;
-    view.brush_tool = static_cast<std::uint32_t>(frame.brush.tool);
   }
+  // Reading back depth and IDs must not change the editor's color image.
+  view.brush_x = frame.brush.x;
+  view.brush_y = frame.brush.y;
+  view.brush_radius = frame.brush.radius_m;
+  view.brush_tool = static_cast<std::uint32_t>(frame.brush.tool);
   if (mesh_->poses.handle) {
     if (mesh_->ball_draw < mesh_->draw_count && !(frame.ball.radius_or_bend_m > 0)) {
       fail(3, "MISSING_POSE", "A rolling ball requires a sampled rigid transform");

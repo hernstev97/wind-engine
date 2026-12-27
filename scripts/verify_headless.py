@@ -11,7 +11,7 @@ import time
 import numpy as np
 
 from bridge_window import EXAMPLE, SCENE, START, VIEWS, track_clip
-from editor_window import CLOCK, Proof, check, decoded, ms, revision, safe_gpu, save, sha
+from editor_window import CLOCK, Proof, changed, check, decoded, ms, revision, safe_gpu, save, sha
 from headless_window import audit_native_tests
 
 SCRIPTS = Path("examples/headless")
@@ -91,6 +91,34 @@ def panels(proof):
             rgb = decoded(folder/event["capture"]/"rgb.png")
             check(rgb.shape == (height, height*16//9, 3) and np.ptp(rgb) > 160, "Empty or resized UI")
     return results
+
+
+def plane_parity(proof):
+    # Optional ID/depth readback must never erase the editor's brush on
+    # individual video frames. Keep the pointer over the terrain during pause.
+    events = [{"event": "move", "x": 530, "y": 305, "capture": "over"},
+              {"event": "wait", "frames": 2, "capture": "held"},
+              {"event": "key", "key": "p", "capture": "paused", "expect": {"gpu_paused": True}},
+              {"event": "key", "key": "p", "capture": "resumed", "expect": {"gpu_paused": False}},
+              {"event": "move", "x": 110, "y": 36, "capture": "outside"}]
+    rgb, planes = [fixed(proof, name, {"schema": 1, "events": events, "planes": enabled})
+                   for name, enabled in (("brush-rgb", False), ("brush-planes", True))]
+    check(sha(rgb/"layout.json") == sha(planes/"layout.json"), "Readback changed the UI layout")
+    images = {}
+    for event in events:
+        name = event["capture"]
+        images[name] = decoded(planes/name/"rgb.png")
+        check(np.array_equal(images[name], decoded(rgb/name/"rgb.png")),
+              f"ID/depth readback changed editor pixels at {name}")
+        for plane in ("id.u32.bin", "depth.f32.bin"):
+            path = planes/name/plane
+            check(path.stat().st_size == 960 * 540 * 4 and not (rgb/name/plane).exists() and
+                  sha(path) == sha(planes/"outside"/plane), f"Brush changed {plane} at {name}")
+    ring = changed(images["over"], images["outside"])
+    check(ring > 1000 and not changed(images["paused"], images["outside"]) and
+          all(not changed(images["over"], images[s]) for s in ("held", "resumed")),
+          "Expected a visible brush, clean frozen scene and restored brush")
+    return {"brush_pixels": ring, "matching_frames": len(events)}
 
 
 def workflow(proof, name, video):
@@ -224,7 +252,7 @@ def compare_scripts(first, second):
 
 
 def verify(proof):
-    summary = {"panels": panels(proof)}
+    summary = {"panels": panels(proof), "plane_parity": plane_parity(proof)}
     # Exercise the documented scene-free invocation, including a separate video path.
     standard = fixed(proof, "standard", SCRIPTS/"events.json", "--video", proof.out/"standard.mp4")
     preflight(proof, "standard-motion", "--before", standard/"opening", "--after", standard/"stroke",
