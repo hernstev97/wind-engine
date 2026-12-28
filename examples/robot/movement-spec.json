@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "walk_m_s": 1.04,
+  "sprint_m_s": 2.25,
+  "acceleration_m_s2": 4.8,
+  "walk_steps_hz": 3.1,
+  "sprint_steps_hz": 4.9,
+  "walk_lean_deg": 6,
+  "sprint_lean_deg": 18,
+  "antenna_hz": 3.7
+}

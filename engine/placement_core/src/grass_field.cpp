@@ -51,21 +51,26 @@ nature::Status GrassField::step(nature::Vec2 point_m, double impulse_ns) noexcep
   if (!(impulse_ns >= 0 && std::isfinite(impulse_ns))) {
     return {nature::Error::invalid_input, "Invalid terrain impulse"};
   }
+  // A 0.5 m sphere intersects the 0.3 m canopy in a disk of radius 0.458 m.
+  // Jolt already integrated gravity. Feed only the measured upward reaction.
+  constexpr double footprint_m = .458;
+  const nature::Track track{previous_.value_or(point_m), point_m, footprint_m, 0, impulse_ns};
+  if (auto result = step({&track, impulse_ns > 0 ? 1U : 0U}); !result) {
+    return result;
+  }
+  previous_ = impulse_ns > 0 ? std::optional(point_m) : std::nullopt;
+  return {};
+}
+
+nature::Status GrassField::step(std::span<const nature::Track> contacts) noexcept {
   if (windy_ && wind_.tick() % period == 0) {
     if (auto result = breeze(wind_); !result) {
       return result;
     }
   }
   wind_.step();
-  // A 0.5 m sphere intersects the 0.3 m canopy in a disk of radius 0.458 m.
-  // Jolt already integrated gravity. Feed only the measured upward reaction.
-  constexpr double footprint_m = .458;
-  const nature::Track track{previous_.value_or(point_m), point_m, footprint_m, 0, impulse_ns};
-  if (auto result = field_.step(wind_, {&track, impulse_ns > 0 ? 1U : 0U}); !result) {
-    return result;
-  }
-  previous_ = impulse_ns > 0 ? std::optional(point_m) : std::nullopt;
-  return {};
+  previous_.reset();
+  return field_.step(wind_, contacts);
 }
 
 nature::Status GrassField::pack() noexcept {

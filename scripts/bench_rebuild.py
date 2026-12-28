@@ -41,7 +41,7 @@ def copy_inputs(root):
         ["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT
     ).decode().split("\0")
     for item in map(Path, filter(None, paths)):
-        if item.parts[0] in {"reports", "assets", "docs"}:
+        if item.parts[0] in {"reports", "assets", "docs"} and item != Path("docs/agents/default-robot-spec.json"):
             continue
         (root / item).parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ROOT / item, root / item)
@@ -70,7 +70,7 @@ def setup(root, trace):
         raise RuntimeError(f"Unexpected CPU cache contents: {installed}")
     audit = {}
     build = root / "build/cpu-only"
-    for name in ("worldctl", "sim_tests", "world_tests", "nature_tests"):
+    for name in ("worldctl", "sim_tests", "robot_tests", "world_tests", "nature_tests"):
         binary = build / "bin" / name
         _, listing = run(root, "ldd", binary)
         libs = sorted({Path(line.strip().split()[0]).name for line in listing.splitlines() if line.strip()})

@@ -22,6 +22,8 @@ public:
   [[nodiscard]] nature::Status build(const world::Snapshot& scene,
                                      std::span<const PathSpline> paths, bool wind) noexcept;
   [[nodiscard]] nature::Status step(nature::Vec2 point_m, double impulse_ns) noexcept;
+  // Discrete sole contacts share one clock. Never sweep across a lifted foot.
+  [[nodiscard]] nature::Status step(std::span<const nature::Track> contacts) noexcept;
   [[nodiscard]] nature::Status pack() noexcept;
   [[nodiscard]] const MeadowInstancePacker& meadow() const noexcept {
     return packer_;
