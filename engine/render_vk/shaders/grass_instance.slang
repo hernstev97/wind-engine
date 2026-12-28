@@ -8,3 +8,10 @@ struct Blade {
 };
 
 [[vk::binding(27,0)]] StructuredBuffer<Blade> blades;
+[[vk::binding(38,0)]] StructuredBuffer<float2> bends;
+
+Blade animatedBlade(uint index) {
+    Blade blade = blades[index];
+    blade.bend = bends[index];
+    return blade;
+}

@@ -24,7 +24,10 @@ struct GrassBuffers final {
   void finish(const Meadow* meadow, Readback* output);
 
   Device& gpu;
-  Buffer transfer, instances, visible, parameters, runs, command, readback, tips;
+  Buffer transfer, instances, bends, visible, parameters, runs, command, readback, tips;
+  std::vector<placement::PackedGrassInstance> previous;
+  std::vector<std::array<float, 2>> wind;
+  std::vector<VkBufferCopy> changes;
   const bool direct;
   std::uint32_t count{}, blocks{};
   std::array<std::uint32_t, 2> reference_count{};

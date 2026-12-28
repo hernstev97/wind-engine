@@ -8,6 +8,7 @@
 
 namespace wind::render::detail {
 namespace {
+constexpr std::size_t page = 64; // 4 KiB of packed roots
 struct Parameters {
   std::array<placement::GrassPlane, 6> planes;
   Vec3 eye;
@@ -45,15 +46,21 @@ placement::GrassFrustum frustum(const View& view) {
 } // namespace
 
 GrassBuffers::GrassBuffers(Device& device, const Meadow& meadow, bool direct_draw)
-    : gpu(device), transfer(device), instances(device), visible(device), parameters(device),
-      runs(device), command(device), readback(device), tips(device), direct(direct_draw) {
+    : gpu(device), transfer(device), instances(device), bends(device), visible(device),
+      parameters(device), runs(device), command(device), readback(device), tips(device),
+      direct(direct_draw) {
   count = static_cast<std::uint32_t>(meadow.instances().size());
   const auto bytes = meadow.instances().size_bytes();
+  // Keep the bulk CPU write off the BAR while the prior flight renders.
+  previous.reserve(count);
+  wind.resize(count);
+  changes.reserve((count + page - 1) / page);
+  const auto wind_bytes = std::as_bytes(std::span(wind)).size();
+  transfer.create(bytes + wind_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Buffer::Memory::upload);
+  bends.create(wind_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+               Buffer::Memory::local);
   instances.create(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                   Buffer::Memory::streaming);
-  if (!instances.mapped) {
-    transfer.create(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Buffer::Memory::upload);
-  }
+                   Buffer::Memory::local);
   reference.resize(std::size_t{2} * count);
   indices.resize(std::size_t{2} * count);
   if (direct) {
@@ -82,7 +89,43 @@ void GrassBuffers::prepare(const View& view, const Meadow& meadow, bool capture)
     fail(3, "GRASS_REVISION", "Grass upload differs from allocated revision");
   }
   // This slot's fence has retired every prior GPU reader. Flush before submit.
-  (instances.mapped ? instances : transfer).upload(std::as_bytes(rows));
+  // Wind changes across the meadow. Upload only two floats per root plus
+  // dirty pages for terrain, height and local tracks, even on a same-size edit.
+  changes.clear();
+  using Row = placement::PackedGrassInstance;
+  constexpr auto prefix = offsetof(Row, bend_x_m);
+  constexpr auto suffix = offsetof(Row, lay_x);
+  const auto cached = std::as_bytes(std::span(previous));
+  for (std::size_t start = 0; start < count; start += page) {
+    const auto end = std::min(start + page, rows.size());
+    bool dirty = previous.empty();
+    for (auto i = start; i < end; ++i) {
+      const auto& row = rows[i];
+      wind[i] = {row.bend_x_m, row.bend_y_m};
+      dirty = dirty || std::memcmp(&row, &previous[i], prefix) != 0 ||
+              std::memcmp(std::as_bytes(rows).data() + i * sizeof(Row) + suffix,
+                          cached.data() + i * sizeof(Row) + suffix, sizeof(Row) - suffix) != 0;
+    }
+    if (!dirty) {
+      continue;
+    }
+    const auto offset = start * sizeof(Row);
+    const auto bytes = (end - start) * sizeof(Row);
+    if (!changes.empty() && changes.back().srcOffset + changes.back().size == offset) {
+      changes.back().size += bytes;
+    } else {
+      changes.push_back({offset, offset, bytes});
+    }
+  }
+  if (previous.empty()) {
+    previous.resize(count);
+  }
+  for (const auto& copy : changes) {
+    const auto bytes = std::as_bytes(rows).subspan(copy.srcOffset, copy.size);
+    transfer.upload(bytes, copy.srcOffset);
+    std::memcpy(previous.data() + copy.srcOffset / sizeof(Row), bytes.data(), copy.size);
+  }
+  transfer.upload(std::as_bytes(std::span(wind)), instances.size_bytes);
   auto volume = frustum(view);
   if (!direct) {
     const Parameters params{volume.planes,
@@ -134,14 +177,19 @@ void GrassBuffers::prepare(const View& view, const Meadow& meadow, bool capture)
 }
 
 void GrassBuffers::upload() const {
-  if (instances.mapped) {
-    return;
+  const auto ready = [&](const Buffer& buffer) {
+    buffer_barrier(gpu.cmd(), buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  };
+  if (!changes.empty()) {
+    vkCmdCopyBuffer(gpu.cmd(), transfer.handle, instances.handle,
+                    static_cast<std::uint32_t>(changes.size()), changes.data());
+    ready(instances);
   }
-  const VkBufferCopy copy{0, 0, transfer.size_bytes};
-  vkCmdCopyBuffer(gpu.cmd(), transfer.handle, instances.handle, 1, &copy);
-  buffer_barrier(gpu.cmd(), instances, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+  const VkBufferCopy copy{instances.size_bytes, 0, bends.size_bytes};
+  vkCmdCopyBuffer(gpu.cmd(), transfer.handle, bends.handle, 1, &copy);
+  ready(bends);
 }
 
 void GrassBuffers::cull(VkPipeline classify, VkPipeline compact, bool capture) const {
