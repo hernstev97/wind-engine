@@ -1,3 +1,4 @@
+#include "geometry.hpp"
 #include "surface.hpp"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <numbers>
 #include <optional>
 #include <utility>
+#include <wind/placement/layout.hpp>
 #include <wind/placement/meadow_packer.hpp>
 #include <wind/placement/path_spline.hpp>
 
@@ -182,6 +184,23 @@ Status MeadowInstancePacker::build(const world::Snapshot& scene, std::span<const
   }
 
   MeadowInstancePacker next;
+  // A manually placed bridge need not have a path. Include both approaches
+  // and a small border for overhanging leaves along the deck.
+  struct Deck {
+    detail::Point start, axis;
+    double length;
+  };
+  std::vector<Deck> decks;
+  for (const auto& item : scene.placements) {
+    if (item.prefab == "timber-bridge") {
+      const auto a = detail::wide(item.position), ab = detail::wide(item.end) - a;
+      const auto length = detail::length_xy(ab);
+      if (!(length > 0)) {
+        return {Error::invalid_input, "Missing bridge span"};
+      }
+      decks.push_back({a, ab * (1 / length), length});
+    }
+  }
   next.height_m_ = scatter.height_m;
   next.instances_.reserve(static_cast<std::size_t>(side) * side);
   for (std::uint32_t row = 0; row < side; ++row) {
@@ -197,7 +216,17 @@ Status MeadowInstancePacker::build(const world::Snapshot& scene, std::span<const
       }
       const auto hit = terrain.project(static_cast<float>(x) / 1000, static_cast<float>(y) / 1000);
       if (!hit || hit->normal.z <= 0 || hit->normal.z < scatter.min_normal_z ||
-          wet(scene, hit->position, scatter.shore_clearance_m)) {
+          wet(scene, hit->position, scatter.shore_clearance_m) ||
+          std::ranges::any_of(
+              decks,
+              [&](const Deck& deck) {
+                const auto v = detail::wide(hit->position) - deck.start;
+                const auto along = detail::dot_xy(v, deck.axis);
+                const auto across = v.y * deck.axis.x - v.x * deck.axis.y;
+                const double margin = scatter.path_margin_mm * .001;
+                return along >= -margin && along <= deck.length + margin &&
+                       std::abs(across) <= deck_half_width_m + margin;
+              })) {
         continue;
       }
       const float yaw = static_cast<float>(seed >> 8U) * (2 * std::numbers::pi_v<float> / 16777216);

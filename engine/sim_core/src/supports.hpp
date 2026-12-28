@@ -23,10 +23,11 @@ public:
   ~Supports() override {
     physics_.SetContactListener(nullptr);
   }
-  void track(JPH::BodyID id, SupportContact& contact) {
+  void track(JPH::BodyID id, ContactImpulse& contact, bool terrain = false) {
     contact.impulse_ns = 0;
     contact.point_m = {};
     targets_[id.GetIndex()] = &contact;
+    ground_[id.GetIndex()] = terrain;
   }
   void begin() {
     count_ = 0;
@@ -65,7 +66,8 @@ private:
   };
   JPH::PhysicsSystem& physics_;
   const JPH::BodyID sphere_;
-  std::array<SupportContact*, Simulation::body_capacity> targets_{};
+  std::array<ContactImpulse*, Simulation::body_capacity> targets_{};
+  std::array<bool, Simulation::body_capacity> ground_{};
   std::array<Face, Simulation::body_capacity> contacts_;
   std::size_t count_{};
   float initial_z_{}, inverse_mass_{};
@@ -76,10 +78,10 @@ private:
       return;
     }
     const float up = manifold.mWorldSpaceNormal.GetZ() * (first ? -1.0F : 1.0F);
-    if (up < .90F) {
+    const auto index = (first ? b : a).GetID().GetIndex();
+    if (up < (ground_[index] ? .75F : .90F)) {
       return;
     }
-    const auto index = (first ? b : a).GetID().GetIndex();
     for (std::size_t i = 0; i < count_; ++i) {
       if (contacts_[i].index == index) {
         return;

@@ -72,8 +72,9 @@ struct BallRun::Decks {
     return {};
   }
 
-  Status step(Simulation& sim, const BodyHandle& sphere) {
-    if (auto status = sim.step(sphere, std::span(contacts).first(size * count), water); !status) {
+  Status step(Simulation& sim, const BodyHandle& sphere, ContactImpulse* terrain = nullptr) {
+    if (auto status = sim.step(sphere, std::span(contacts).first(size * count), water, terrain);
+        !status) {
       return status;
     }
     for (std::size_t i = 0; i < size; ++i) {
@@ -206,6 +207,16 @@ Status BallRun::advance(std::uint32_t ticks) noexcept {
     }
   }
   return {};
+}
+
+Result<ContactImpulse> BallRun::advance_tracked() noexcept {
+  if (!sim_) {
+    return {{}, idle};
+  }
+  ContactImpulse load;
+  const auto status =
+      decks_ ? decks_->step(*sim_, sphere_, &load) : sim_->step(sphere_, {}, {}, &load);
+  return {load, status};
 }
 
 Result<BallPose> BallRun::sample() const noexcept {

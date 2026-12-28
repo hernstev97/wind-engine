@@ -48,10 +48,18 @@ add_test(NAME placement.bridge_run COMMAND bridge_physics "${PROJECT_SOURCE_DIR}
 add_test(NAME placement.bridge_replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/replay.py"
          "$<TARGET_FILE:bridge_physics>")
 
+placement_test(grass_field_tests grass_field.cpp)
+target_link_libraries(grass_field_tests PRIVATE sim_core)
+foreach(suite roll controls)
+  add_test(NAME placement.grass_${suite} COMMAND grass_field_tests
+           "${PROJECT_SOURCE_DIR}/examples/grass/scene.json" ${suite})
+endforeach()
+
 placement_test(meadow_allocations meadow_allocations.cpp)
 if(NOT WIND_SANITIZER STREQUAL "address,undefined")
   foreach(symbol malloc calloc realloc aligned_alloc posix_memalign _Znwm _Znam _ZnwmSt11align_val_t _ZnamSt11align_val_t)
     target_link_options(meadow_allocations PRIVATE "LINKER:--wrap=${symbol}")
+    target_link_options(grass_field_tests PRIVATE "LINKER:--wrap=${symbol}")
     target_link_options(bridge_physics PRIVATE "LINKER:--wrap=${symbol}")
   endforeach()
 endif()
@@ -62,4 +70,4 @@ add_test(NAME placement.cpu_links
           "$<TARGET_FILE:placement_core>" "$<TARGET_FILE:placement_tests>"
           "$<TARGET_FILE:placement_bench>" "$<TARGET_FILE:placement_jolt_tests>"
           "$<TARGET_FILE:meadow_packer_tests>" "$<TARGET_FILE:meadow_bench>"
-          "$<TARGET_FILE:meadow_allocations>" "$<TARGET_FILE:layout_tests>" "$<TARGET_FILE:bridge_physics>")
+          "$<TARGET_FILE:grass_field_tests>" "$<TARGET_FILE:meadow_allocations>" "$<TARGET_FILE:layout_tests>" "$<TARGET_FILE:bridge_physics>")

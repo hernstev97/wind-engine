@@ -66,10 +66,13 @@ struct Launch {
   world::Vec3 velocity_m_s{};
 };
 
-struct SupportContact {
-  BodyHandle body;
+struct ContactImpulse {
   world::Vec3 point_m{};
   double impulse_ns{};
+};
+
+struct SupportContact : ContactImpulse {
+  BodyHandle body;
 };
 
 struct WaterPlane {
@@ -117,7 +120,8 @@ public:
   [[nodiscard]] virtual Status step() noexcept = 0;
   // Resolve the rolling sphere's support impulses over the same 60 Hz tick.
   [[nodiscard]] virtual Status step(const BodyHandle& sphere, std::span<SupportContact> supports,
-                                    std::span<const WaterPlane> water = {}) noexcept = 0;
+                                    std::span<const WaterPlane> water = {},
+                                    ContactImpulse* terrain = nullptr) noexcept = 0;
 
 private:
   struct Impl;

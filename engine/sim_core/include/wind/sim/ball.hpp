@@ -51,6 +51,9 @@ public:
   [[nodiscard]] Status start(const world::Snapshot& snapshot, world::Vec3 center,
                              Launch launch = {}) noexcept;
   [[nodiscard]] Status advance(std::uint32_t ticks) noexcept;
+  // One tick, including the impulse-weighted terrain manifold point. Planks,
+  // hulls and free flight contribute no ground load.
+  [[nodiscard]] Result<ContactImpulse> advance_tracked() noexcept;
   [[nodiscard]] Result<BallPose> sample() const noexcept;
   // Six slots in stable order for each placed bridge, including released bodies.
   [[nodiscard]] std::span<const PlankPose> planks() const noexcept;
