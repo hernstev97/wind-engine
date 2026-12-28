@@ -11,7 +11,7 @@ float distanceAt(int2 at) {
 
 // Specialize the native 16-tap path. With fixed strata the compiler can
 // issue the independent depth fetches together, including opposite sides.
-void sampleHorizon(int2 at, float3 position, float3 normal, float3 v, float2 axis,
+void sampleHorizon(int2 at, float3 center, float2 pixelScale, float3 normal, float3 v, float2 axis,
                    float pixels, float radius, float jitter, int step, int steps, int phase,
                    float2 flat, inout float2 horizon) {
     bool stagger = steps == 6 && step >= 2;
@@ -19,10 +19,14 @@ void sampleHorizon(int2 at, float3 position, float3 normal, float3 v, float2 axi
         int stratum = step + (stagger ? (side ^ phase) : 0);
         float u = (stratum + jitter) / steps;
         float2 offset = axis * (1.5 + u*u * pixels);
-        int2 sampleAt = at + int2(round(side == 0 ? -offset : offset));
+        int2 delta = int2(round(side == 0 ? -offset : offset));
+        int2 sampleAt = at + delta;
         int2 tap = clamp(sampleAt,0,int2(imageSize())-1);
         float z = distanceAt(tap);
-        float3 d = rayAt(tap)*z - position;
+        // A ray in the camera basis varies linearly with pixel offset.
+        // Difference the depths first to retain precision on flat ground.
+        float dz = z-center.z;
+        float3 d = float3(center.xy*dz + float2(delta)*pixelScale*z,dz);
         float d2 = dot(d,d);
         // Evaluate both horizons without divergent early exits. The radial
         // fade is exactly zero outside the sphere. Reject clamped taps.
@@ -34,8 +38,12 @@ void sampleHorizon(int2 at, float3 position, float3 normal, float3 v, float2 axi
 }
 
 float groundTruthAO(int2 at, float depth, float3 normal) {
-    float3 position = rayAt(at) * depth;
-    float3 v = normalize(-position);
+    float2 xy = (float2(at)+.5-jitterPixels())*(2./float2(imageSize()))-1;
+    float2 scale = 1./float2(camera.scaleX,camera.scaleY);
+    float2 pixelScale = (2./float2(imageSize()))*scale;
+    float3 center = float3(xy*scale,depth);
+    normal = float3(dot(normal,camera.right),-dot(normal,camera.up),dot(normal,camera.forward));
+    float3 v = normalize(-float3(center.xy,1));
     float radius = enabled(1) ? .48 : .95;
     float pixels = .5 * imageSize().y * camera.scaleY * radius / depth;
     if (pixels < 1.5) return 1;
@@ -43,10 +51,12 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     // away. Share the rotation and radial phase within a small tile so
     // the depth reads stay local. Keep every receiver, tap, tangent test
     // and alternating outer stratum independent at native resolution.
-    int2 seed = terrainEnabled(2048) && imageSize().y >= 1080 ? at / int2(4,2) : at;
+    int2 tile = terrainEnabled(2048) ? int2(4,2) : int2(2,1);
+    int2 seed = imageSize().y >= 1080 ? at / tile : at;
     float angle = pi * frac(52.982 * frac(dot(float2(seed),float2(.06711056,.00583715))));
     float jitter = frac(dot(float2(seed),float2(.75487767,.56984029)));
     float sum = 0, unoccluded = 0;
+    float2 first = float2(cos(angle),sin(angle));
     // At native 1080p keep both close samples on both sides of each
     // slice. Stagger the four outer radial strata between opposite
     // horizons, complementing the neighbouring pixel's pattern. This
@@ -55,8 +65,9 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     int steps = imageSize().y >= 1080 ? 6 : 8;
     [loop] for (int slice = 0; slice < slices; ++slice) {
         float phi = angle + slice * pi/slices;
-        float2 axis = float2(cos(phi), sin(phi));
-        float3 t = axis.x*camera.right - axis.y*camera.up;
+        float2 axis = slices == 2 ? (slice == 0 ? first : float2(-first.y,first.x))
+                                  : float2(cos(phi),sin(phi));
+        float3 t = float3(axis,0);
         t = normalize(t - dot(v,t)*v);
         float2 projected = float2(max(.001,dot(normal,v)),dot(normal,t));
         float magnitude = length(projected);
@@ -68,11 +79,11 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
         if (steps == 6) {
             [ForceUnroll] for (int pair = 0; pair < 4; ++pair) {
                 int step = pair < 3 ? pair : 4;
-                sampleHorizon(at,position,normal,v,axis,pixels,radius,jitter,step,6,phase,flat,horizon);
+                sampleHorizon(at,center,pixelScale,normal,v,axis,pixels,radius,jitter,step,6,phase,flat,horizon);
             }
         } else {
             [loop] for (int step = 0; step < 8; ++step) {
-                sampleHorizon(at,position,normal,v,axis,pixels,radius,jitter,step,8,phase,flat,horizon);
+                sampleHorizon(at,center,pixelScale,normal,v,axis,pixels,radius,jitter,step,8,phase,flat,horizon);
             }
         }
         // cos(2*theta-gamma) from the horizon cosines already in registers.
@@ -91,12 +102,15 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
 [numthreads(16,8,1)]
 void gtaoMain(uint2 at : SV_DispatchThreadID) {
     if (any(at >= imageSize())) return;
+    // Spend the unused three UNORM8 channels on the exact three
+    // resolved normal bytes, including for partly covered neighbours.
+    float3 encoded = geometryBuffer[at].xyz;
     float value = 1;
     if (enabled(2) && depthBuffer[at] < 1 && directBuffer[at].a > .999) {
-        float3 normal = normalize(geometryBuffer[at].xyz*2 - 1);
+        float3 normal = normalize(encoded*2 - 1);
         value = groundTruthAO(int2(at),distanceAt(int2(at)),normal);
     }
-    rawVisibility[at] = float4(value,0,0,1);
+    rawVisibility[at] = float4(value,encoded);
 }
 
 float bilateralVisibility(int2 at, float3 n) {
@@ -106,9 +120,10 @@ float bilateralVisibility(int2 at, float3 n) {
     [unroll] for (int j = -1; j <= 1; ++j) {
         [unroll] for (int i = -1; i <= 1; ++i) {
             int2 q = clamp(at+int2(i,j), int2(0), int2(imageSize())-1);
-            float agreement = saturate(dot(geometryBuffer[q].xyz*2-1,n));
+            float4 tap = visibility[q];
+            float agreement = saturate(dot(tap.gba*2-1,n));
             float w = exp2(-.65*(i*i+j*j) - 48*abs(distanceAt(q)-z)/z) * agreement*agreement;
-            result += w * visibility[q].r;
+            result += w * tap.r;
             weights += w;
         }
     }

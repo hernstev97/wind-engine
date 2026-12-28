@@ -70,7 +70,7 @@ struct Varying {
     [[vk::location(6)]] nointerpolation float metal;
     [[vk::location(7)]] nointerpolation float emission;
     [[vk::location(8)]] centroid float wetnessOrDepth;
-    [[vk::location(9)]] float2 crest;
+    [[vk::location(9)]] float3 crest;
 };
 
 float3 turn(float3 p, float moving) {
@@ -218,16 +218,33 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         }
         displace(at, result);
         if (terrainEnabled(131072)) {
-            // Carry the aeration transition upstream of an open face.
-            // Distance is interpolated per fragment, including at the last edge.
             uint w,h;
             shoreField.GetDimensions(w,h);
             float bed = shoreField[at].x;
+            // A filtered height field can drape a thin second sheet over
+            // the steep banks beside the ballistic one. Reject sustained
+            // slopes into a lower shelf, retaining the level surface at
+            // boulders and the one-sided tangent at the lip itself.
+            float2 slope;
+            float lowHead = bed;
+            [unroll] for (int k=0; k<2; ++k) {
+                int2 step = k==0 ? int2(1,0) : int2(0,1);
+                slope[k] = min(abs(shoreField[max(0,at-step)].x-bed),
+                               abs(shoreField[min(int(w)-1,at+step)].x-bed))/wind[0].z;
+                [unroll] for (int side=-1; side<=1; side+=2) {
+                    float2 q = shoreField[clamp(at+side*6*step,0,int(w)-1)].xy;
+                    lowHead = min(lowHead,q.x+max(0,q.y));
+                }
+            }
+            result.crest.z = smoothstep(.5,1.1,length(slope))*
+                             smoothstep(.04,.16,bed-lowHead);
+            // Carry the aeration transition upstream of an open face.
+            // Distance is interpolated per fragment, including at the last edge.
             [unroll] for (int j=1; j<=6; ++j) {
                 int2 d = int2(j,0);
                 float low = min(min(shoreField[max(0,at-d)].x,shoreField[min(int(w)-1,at+d)].x),
                                 min(shoreField[max(0,at-d.yx)].x,shoreField[min(int(w)-1,at+d.yx)].x));
-                result.crest.x = max(result.crest.x, (7-j)/6. * smoothstep(.26,.55,bed-low));
+                result.crest.x = max(result.crest.x, (7-j)/6. * smoothstep(.26,.55,bed-low-1.5*(j-1)*wind[0].z));
             }
         }
         result.crest.y = result.uv.x;
@@ -246,7 +263,10 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         uint b = bands.Load(32)+instance*80+(v.position.x>0 ? 40 : 0);
         float4 lip = asfloat(bands.Load4(b));
         float4 section = asfloat(bands.Load4(b+16));
-        float t = lerp(lip.w,section.z,v.position.y);
+        // Reserve the first segment for an overlap on the upstream
+        // surface. Detached parcels keep their true flight interval.
+        float u = lip.w == 0 ? v.uv.x : v.position.y;
+        float t = lerp(lip.w,section.z,u);
         float2 axis = section.xy*rsqrt(max(.0001,dot(section.xy,section.xy)));
         float2 side = float2(-axis.y,axis.x);
         // The transverse coordinate must not rotate with the launch velocity.
@@ -262,6 +282,14 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         // actual solid contour at this flight height, including its overhang
         // in projection. Adjacent strips share their endpoint weight.
         float2 edge = asfloat(bands.Load2(b+32));
+        if (lip.w == 0 && v.position.y == 0) {
+            uint w,hRows;
+            shoreField.GetDimensions(w,hRows);
+            float2 q = clamp(lip.xy/wind[0].z - 1.5*axis,0,float(w-1));
+            int2 a = min(int2(q),int(w)-2);
+            float head = localHead(a,frac(q),int2(w-1));
+            result.world = offset+float3(q*wind[0].z,min(lip.z,head)-.004);
+        }
         if (any(edge != 0) && lip.w == 0) {
             uint w,hRows;
             shoreField.GetDimensions(w,hRows);

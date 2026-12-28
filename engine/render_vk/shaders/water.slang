@@ -191,7 +191,7 @@ float causticGain(Background bed, float strength, float pixel) {
 // from the shallow head to the pool. Both primitives evaluate the same
 // wave slope, reflected sky and entrained air at their shared edge.
 void crestLayer(float3 world, float blend, inout float3 direct, inout float3 indirect,
-                inout float3 n, inout float3 geometric) {
+                inout float3 n, inout float3 geometric, inout float4 material) {
     float2 q = world.xy;
     float t = wind[1].z;
     float3 swell = field(q*7-t*float2(6,1));
@@ -205,8 +205,11 @@ void crestLayer(float3 world, float blend, inout float3 direct, inout float3 ind
     float3 body = lerp(float3(.038,.087,.094)*light/pi,env,
                        fresnel(float3(waterF0),dot(normal,v)).x);
     float air = smoothstep(.19,.81,.45*swell.x+.35*curl.x+.2*lace.x);
+    blend = saturate(blend);
     float opacity = smoothstep(0,1,blend+(curl.x-.5)*blend*(1-blend));
     direct = lerp(direct,lerp(body,float3(.72,.83,.85)*light/pi,air),opacity);
+    material = lerp(material,float4(lerp(float3(.055,.13,.14),float3(.72,.83,.85),air),
+                                    .15+.45*air),opacity);
     indirect *= 1-opacity;
     n = normalize(lerp(n,normal,opacity));
     geometric = normalize(lerp(geometric,zenith,opacity));
@@ -256,12 +259,13 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float3 shade = lerp(glass,bubbles,density);
         float3 geometric = n;
         float3 indirect = 0;
-        if(t<.18) crestLayer(input.world,1-t/.18,shade,indirect,n,geometric);
+        float4 material = float4(lerp(float3(.055,.13,.14),float3(.75,.89,.92),density),.13+.47*density);
+        if(t<.18) crestLayer(input.world,(.18-t)/.14,shade,indirect,n,geometric,material);
         Output o = (Output)0;
         o.direct = float4(shade,1);
         o.normals = float4(.5+.5*n,1);
         o.geometry = float4(.5+.5*geometric,1);
-        o.albedoRoughness = float4(lerp(float3(.055,.13,.14),float3(.75,.89,.92),density),.13+.47*density);
+        o.albedoRoughness = material;
         o.id = 9;
         return o;
     }
@@ -303,9 +307,14 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
             // flag. Only the boundary pixel needs partial optical coverage.
             float gap = viewZ(bedDepth[int2(input.position.xy)])
                       - dot(input.world-camera.eye,camera.forward);
-            float width = max(.001,fwidth(gap));
+            // Depth derivatives across a waterfall include the full
+            // drop. Only the local fraction of a cell represents coverage.
+            float width = clamp(fwidth(gap),.001,.5*wind[0].z);
             shore *= smoothstep(0,width,gap);
-            if (gap <= .0005 || geometric.z < .15) {
+            // Interpolate support across the triangle. A fragment
+            // rejected here reveals the depth-tested sheet or rock,
+            // never an opaque snapshot pasted over falling water.
+            if (gap <= .0005 || geometric.z < .15 || input.crest.z > .35) {
                 mask = 0;
                 return (Output)0;
             }
@@ -407,15 +416,15 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         direct = lerp(direct,bubbles,froth);
         indirect *= 1-froth;
     }
-    if (fieldEnabled(131072) && input.crest.x>0)
-        crestLayer(input.world,input.crest.x*shore,direct,indirect,n,geometric);
-    brushRing(input.world,direct,indirect);
     Output o;
-    o.direct = float4(direct,1);
-    o.indirect = float4(indirect,0);
     o.albedoRoughness = float4(srgb(input.material.rgb),rough);
     if (fieldEnabled(65536|262144))
         o.albedoRoughness = float4(froth,input.tangent.y,sediment,exp(-extinction*bed.column));
+    if (fieldEnabled(131072) && input.crest.x>0)
+        crestLayer(input.world,1.5*input.crest.x*shore,direct,indirect,n,geometric,o.albedoRoughness);
+    brushRing(input.world,direct,indirect);
+    o.direct = float4(direct,1);
+    o.indirect = float4(indirect,0);
     o.normals = float4(n*.5+.5,1);
     o.geometry = float4(geometric*.5+.5,shadow);
     // Sample-zero proof: ID, Fresnel, lower tap relative to pixel, rejected

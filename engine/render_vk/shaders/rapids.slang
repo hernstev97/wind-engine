@@ -115,6 +115,9 @@ void sphJets(uint id : SV_DispatchThreadID) {
     if(state.w==0) return;
     float4 launch = flights[id+p.count];
     if(state.w>0) {
+        // The airborne record stores the launch index as an exact float.
+        // Check before conversion and before addressing either buffer.
+        if (!(launch.w >= 0 && launch.w < float(p.side*p.side))) return;
         uint cell = uint(launch.w);
         uint b = binBase(cell);
         float3 moment = float3(launch.xy,launch.z-ground[cell].x);
