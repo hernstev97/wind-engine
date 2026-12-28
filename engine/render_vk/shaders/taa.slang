@@ -112,8 +112,9 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         float3 fresh = max(0,color + limitedSlope(left,color,right)*offset.x
                                    + limitedSlope(bottom,color,top)*offset.y);
         float4 old = history[at];
-        bool edge = surfaceClass(objectId[l]) != kind || surfaceClass(objectId[r]) != kind ||
-                    surfaceClass(objectId[b]) != kind || surfaceClass(objectId[t]) != kind;
+        uint4 neighbours = uint4(surfaceClass(objectId[l]),surfaceClass(objectId[r]),
+                                 surfaceClass(objectId[b]),surfaceClass(objectId[t]));
+        bool edge = any(neighbours != kind);
         // The axial samples already belong to the slope estimate. Complete
         // the footprint with just the four missing corners, in raster order.
         float3 taps[9] = {
@@ -162,18 +163,25 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                     float limit = max(glint,smoothstep(.22,.62,variation));
                     float3 fine = centre*clamp(.82*contrast,-.22,.22);
                     detail += lerp(fine,.32*(min(mean,centre*2)-centre),limit);
-                } else if (exposed) {
-                    // Adjacent pixels can still contain the departing
-                    // droplet. Neither its box average nor its history is
-                    // a sample of the newly exposed rock.
-                    detail = 0;
                 } else if (spray || old.a==sprayTag) {
                     // A translucent fragment can straddle a rock silhouette.
                     // Estimate its coverage from the current footprint. Do
                     // not feed any departed droplet into exposed rock.
                     float3 mean = max(0,fromYCoCg(spatial/9));
                     float3 filtered = coverageMix(color,mean,.75);
-                    detail = .5*(filtered+old.rgb)-color;
+                    if (exposed) {
+                        // Seed history with the current footprint too. A
+                        // lone jittered specular sample would otherwise
+                        // survive release even if removed at display.
+                        // Keep true mixed silhouettes on the coverage path.
+                        if (kind == 6 && all(neighbours == 6 || neighbours == 10)) {
+                            float4 weights = float4(neighbours == 6);
+                            float3 local = weights.x*left + weights.y*right +
+                                           weights.z*bottom + weights.w*top;
+                            color = (local+color)/(1+dot(weights,float4(1)));
+                        }
+                        detail = filtered-color;
+                    } else detail = .5*(filtered+old.rgb)-color;
                 }
             }
         }
