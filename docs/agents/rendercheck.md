@@ -641,3 +641,7 @@ two flights and no capture. Each timing row gives wall, GPU, field upload,
 opaque snapshot, surface, CPU preparation, simulation and opaque shading in
 ms. Sum upload, snapshot and surface per frame before computing P95.
 Material evaluation runs inside opaque shading. The fixed sky LUT is warm.
+For acceptance, supply all three independent timing folders to
+`check_overwash.py` after the proof folder. It prints each measurement
+and exits 3 if any supplied run exceeds a checked budget, including 1 ms
+for water and 1.8 ms for opaque shading. A proof alone checks no timing.

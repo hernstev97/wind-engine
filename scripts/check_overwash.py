@@ -190,7 +190,9 @@ def timings(root, proof):
     data = json.loads((root/"report.json").read_text())
     require(data["binary"] == proof["binary"] and data["device"] == proof["device"]
             and data["frames"] == 2100 and data["budget_checks"] >= 2100
-            and not data["validation"] and (data["width"], data["height"]) == (W, H),
+            and data["mode"] == "benchmark" and data["samples"] == 4
+            and not data["validation"] and not any(data[k] for k in ("errors", "warnings", "sync"))
+            and (data["width"], data["height"]) == (W, H),
             "mismatched or incomplete run")
     samples = np.asarray(data["timings_ms"])
     require(samples.shape == (1800, 8) and np.isfinite(samples).all() and samples.min() > 0,
@@ -200,10 +202,22 @@ def timings(root, proof):
     def p95(values):
         return float(np.sort(values)[1709])
 
-    return dict(fps=data["fps"], gpu_ms=p95(gpu), water_ms=p95(upload+snapshot+surface),
+    water = upload + snapshot + surface
+    return dict(fps=data["fps"], gpu_ms=p95(gpu), water_ms=p95(water),
+                water_over_1ms=int(np.count_nonzero(water > 1)),
                 upload_ms=p95(upload), snapshot_ms=p95(snapshot), surface_ms=p95(surface),
                 opaque_ms=p95(opaque), prepare_ms=p95(prepare), simulation_ms=p95(sim),
-                frame_p99_ms=float(np.sort(wall)[1781]), peak_bytes=data["peak_bytes"])
+                frame_p99_ms=float(np.sort(wall)[1781]), over_33ms=int(np.count_nonzero(wall > 33.33)),
+                peak_bytes=data["peak_bytes"])
+
+
+def budget_failures(row):
+    limits = dict(gpu_ms=8, water_ms=1, opaque_ms=1.8, frame_p99_ms=16.67, over_33ms=1,
+                  simulation_ms=3, prepare_ms=3, peak_bytes=4*1024**3)
+    failed = [f"{key} {row[key]} > {limit}" for key, limit in limits.items() if row[key] > limit]
+    if not 100 <= row["fps"] < float("inf"):
+        failed.append(f"invalid or low FPS {row['fps']}")
+    return failed
 
 
 if __name__ == "__main__":
@@ -212,4 +226,10 @@ if __name__ == "__main__":
     if len(sys.argv) > 2:
         reference = json.loads((path/"report.json").read_text())
         result["timings"] = [timings(Path(folder), reference) for folder in sys.argv[2:]]
+        result["budget_failures"] = {folder: failed for folder, row in zip(sys.argv[2:], result["timings"])
+                                     if (failed := budget_failures(row))}
+    # Preserve the measurements, including every failing series, for diagnosis.
     print(json.dumps(result, indent=2))
+    if result.get("budget_failures"):
+        print("1080p budget exceeded", file=sys.stderr)
+        sys.exit(3)
