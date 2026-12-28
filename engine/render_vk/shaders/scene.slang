@@ -104,6 +104,23 @@ float2 surfaceSample(int2 at, int2 last) {
     return float2(s.x+s.y, s.y>0 ? 1 : 0);
 }
 
+bool flipCrest(int2 a, int2 last) {
+    return terrainEnabled(8192) &&
+        surfaceSample(a,last).x + surfaceSample(a+1,last).x <
+        surfaceSample(a+int2(1,0),last).x + surfaceSample(a+int2(0,1),last).x;
+}
+
+float localHead(int2 a, float2 f, int2 last) {
+    if (flipCrest(a,last)) {
+        float s = f.x+f.y;
+        return surfaceSample(a+int2(1,0),last).x*min(f.x,1-f.y)
+             + surfaceSample(a+int2(0,1),last).x*min(f.y,1-f.x)
+             + surfaceSample(a+int(s>1),last).x*abs(1-s);
+    }
+    return surfaceSample(a,last).x*(1-max(f.x,f.y)) + surfaceSample(a+1,last).x*min(f.x,f.y)
+        + surfaceSample(a+(f.x>f.y ? int2(1,0) : int2(0,1)),last).x*abs(f.x-f.y);
+}
+
 void displace(int2 at, inout Varying result) {
     uint w,h;
     shoreField.GetDimensions(w,h);
@@ -136,8 +153,19 @@ void displace(int2 at, inout Varying result) {
     result.uv.x = min(1,length(bend)/wind[0].z);
 }
 
+// One height texture, sampled in metres from the southwest corner.
+// Outside the selected pond the authored planar surface remains unchanged.
+float lakeOffset(float2 p, float datum) {
+    float4 grid = wind[290];
+    uint w,h;
+    shoreField.GetDimensions(w,h);
+    float2 uv = (p-grid.xy)/(grid.z*float2(w,h));
+    if (abs(grid.w-datum)>.0005 || any(uv<0) || any(uv>1)) return 0;
+    return shoreField.SampleLevel(linearSampler,uv,0).x;
+}
+
 [shader("vertex")]
-Varying vertexMain(Vertex v) {
+Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
     Varying result;
     result.world = positionOf(v);
     result.id = v.id;
@@ -157,7 +185,30 @@ Varying vertexMain(Vertex v) {
     result.material = v.material;
     result.wetnessOrDepth = v.wetnessOrDepth;
     if (v.id == 2 && terrainEnabled(1024)) {
-        displace(int2(v.uv), result);
+        int2 at = int2(v.uv);
+        if (terrainEnabled(8192)) {
+            uint w,h;
+            shoreField.GetDimensions(w,h);
+            int2 corner = int2(v.pivot.xy);
+            if (flipCrest(at,int2(w-1))) corner = int2(1-corner.y,corner.x);
+            at += corner;
+            result.world.xy = wind[0].xy+(float2(at)+.5)*wind[0].z;
+        }
+        displace(at, result);
+    } else if (v.id == 2) {
+        result.uv.y = v.position.z;
+        if (terrainEnabled(16384)) result.world.z += lakeOffset(result.world.xy,v.position.z);
+    } else if (v.id == 8) {
+        float3 center = wind[291+2*instance].xyz;
+        float3 velocity = wind[292+2*instance].xyz;
+        float2 motion = float2(dot(camera.right,velocity),dot(camera.up,velocity));
+        float speed = length(motion);
+        float2 axis = speed>.001 ? motion/speed : float2(0,1);
+        // Screen-facing ellipse. A 6 ms exposure extends the two ends equally.
+        float2 delta = axis*v.position.y*(.009+.003*speed)
+                     + float2(axis.y,-axis.x)*v.position.x*.009;
+        result.world = center + camera.right*delta.x + camera.up*delta.y;
+        result.uv = v.position.xy;
     }
     float3 rel = result.world - camera.eye;
     float z = dot(rel, camera.forward);
@@ -270,8 +321,7 @@ float shoreFilm(float3 p, out float immersed) {
     if (terrainEnabled(2048)) {
         float z = p.z-grid.w-wind[1].w;
         int2 last = int2(w,h)-1;
-        float current = surfaceSample(a,last).x*(1-max(f.x,f.y)) + surfaceSample(a+1,last).x*min(f.x,f.y)
-            + surfaceSample(a+(f.x>f.y ? int2(1,0) : int2(0,1)),last).x*abs(f.x-f.y);
+        float current = localHead(a,f,last);
         immersed = smoothstep(.003,.035,current-z);
         if (immersed == 1) return 1;
         float4 wx = filmWeights(f.x), wy = filmWeights(f.y);

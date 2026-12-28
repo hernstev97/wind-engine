@@ -36,6 +36,9 @@ public:
   }
   [[nodiscard]] world::Status advance(std::uint32_t ticks);
   [[nodiscard]] render::RigidTransform transform() const;
+  [[nodiscard]] const nature::LakeWaveField* waves() const {
+    return robot_ ? character_.waves() : run_.waves();
+  }
   [[nodiscard]] bool has_actor() const {
     return id != 0;
   }

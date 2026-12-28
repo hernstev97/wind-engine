@@ -5,6 +5,8 @@
 #include <cmath>
 #include <utility>
 #include <vector>
+#include <wind/nature/lake_wave_field.hpp>
+#include <wind/nature/wind_field.hpp>
 #include <wind/placement/bridge_assembly.hpp>
 #include <wind/placement/layout.hpp>
 #include <wind/sim/ball.hpp>
@@ -26,6 +28,13 @@ struct Decks {
   std::array<SupportContact, placement::max_bridges * count> contacts;
   std::array<PlankPose, placement::max_bridges * count> poses;
   std::vector<WaterPlane> water;
+  std::unique_ptr<nature::LakeWaveField> waves;
+  Status advance_water() {
+    if (waves && !waves->step(nature::WindField{})) {
+      return {Error::update, "Lake propagation failed"};
+    }
+    return {};
+  }
   std::size_t size{};
 
   Status build(Simulation& sim, const world::Placement& item, float timber_kg_m3) {
@@ -72,6 +81,9 @@ struct Decks {
   Status step(Simulation& sim, const BodyHandle& sphere, ContactImpulse* terrain = nullptr) {
     if (auto status = sim.step(sphere, std::span(contacts).first(size * count), water, terrain);
         !status) {
+      return status;
+    }
+    if (auto status = advance_water(); !status) {
       return status;
     }
     return apply(sim);
@@ -127,6 +139,64 @@ struct Decks {
   }
 };
 
+// Rasterize the authored water triangles once. Never infer the wet mask
+// from a terrain height array or extend a disk through a dry bank.
+inline Status build_water(Decks& decks, const world::Snapshot& snapshot) {
+  if (snapshot.lakes.empty()) {
+    return {};
+  }
+  const auto& pond = snapshot.lakes.front();
+  constexpr std::size_t n = 144;
+  const double dx = std::max(.05, 2. * pond.radius / (n - 2));
+  nature::LakeGrid grid{
+      n, n, {pond.center.x - n * .5 * dx, pond.center.y - n * .5 * dx}, dx, pond.center.z};
+  std::vector<double> depth(n * n);
+  for (const auto& chunk : snapshot.chunks) {
+    for (const auto& triangle : chunk->water) {
+      const auto& [a, b, c] = triangle;
+      if (a.position.z != pond.center.z) {
+        continue;
+      }
+      const auto point = [&](world::Vec3 v) {
+        return nature::Vec2{(v.x - grid.origin_m.x) / dx - .5, (v.y - grid.origin_m.y) / dx - .5};
+      };
+      const auto u = point(a.position), v = point(b.position), w = point(c.position);
+      const auto edge = [](nature::Vec2 l, nature::Vec2 r, nature::Vec2 p) {
+        return (r.x - l.x) * (p.y - l.y) - (r.y - l.y) * (p.x - l.x);
+      };
+      const auto area = edge(u, v, w);
+      if (std::abs(area) < 1e-10) {
+        continue;
+      }
+      const auto first = [](double x) {
+        return static_cast<std::size_t>(std::max(0., std::ceil(x)));
+      };
+      for (auto y = first(std::min({u.y, v.y, w.y}));
+           y < n && static_cast<double>(y) <= std::max({u.y, v.y, w.y}); ++y) {
+        for (auto x = first(std::min({u.x, v.x, w.x}));
+             x < n && static_cast<double>(x) <= std::max({u.x, v.x, w.x}); ++x) {
+          const nature::Vec2 p{static_cast<double>(x), static_cast<double>(y)};
+          const auto l = edge(v, w, p) / area, m = edge(w, u, p) / area, r = 1 - l - m;
+          if (std::min({l, m, r}) >= -1e-8) {
+            const auto d = l * a.depth_m + m * b.depth_m + r * c.depth_m;
+            if (d > .003) {
+              depth[y * n + x] = std::min(d, 100.);
+            }
+          }
+        }
+      }
+    }
+  }
+  decks.waves = std::make_unique<nature::LakeWaveField>();
+  if (!decks.waves->reset(grid, depth)) {
+    return {Error::initialization, "Invalid pond"};
+  }
+  for (const auto& lake : snapshot.lakes) {
+    decks.water.push_back({lake.center, lake.radius, &lake == &pond ? decks.waves.get() : nullptr});
+  }
+  return {};
+}
+
 inline Status build_scene(Simulation& sim, const world::Snapshot& snapshot, float timber_kg_m3,
                           std::array<BodyHandle, Simulation::terrain_capacity>& ground,
                           Decks* decks) {
@@ -141,8 +211,8 @@ inline Status build_scene(Simulation& sim, const world::Snapshot& snapshot, floa
     ground[i] = std::move(collider.value);
   }
   if (decks) {
-    for (const auto& lake : snapshot.lakes) {
-      decks->water.push_back({lake.center, lake.radius});
+    if (auto result = build_water(*decks, snapshot); !result) {
+      return result;
     }
   }
   for (const auto& item : snapshot.placements) {

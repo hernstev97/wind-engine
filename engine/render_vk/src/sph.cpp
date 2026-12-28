@@ -14,6 +14,7 @@
 #include "shaders/sphSurface.hpp"
 
 #include <cstring>
+#include <wind/nature/lake_wave_field.hpp>
 
 namespace wind::render::detail {
 namespace {
@@ -49,7 +50,7 @@ void barrier(VkCommandBuffer cmd) {
 
 Sph::Sph(Device& gpu)
     : device(gpu), seeds(gpu), ground(gpu), particles(gpu), incoming(gpu), counts(gpu), starts(gpu),
-      sums(gpu), gather(gpu), blurred(gpu), film(gpu), flow(gpu), read(gpu) {}
+      sums(gpu), gather(gpu), blurred(gpu), film(gpu), flow(gpu), read(gpu), impulses(gpu) {}
 Sph::~Sph() {
   for (auto pipeline : passes) {
     vkDestroyPipeline(device.handle, pipeline, nullptr);
@@ -61,7 +62,7 @@ Sph::~Sph() {
 
 void Sph::descriptors() {
   const std::array buffers{&seeds, &ground, &particles, &incoming, &counts, &starts,
-                           &sums,  &gather, &blurred,   &film,     &flow};
+                           &sums,  &gather, &blurred,   &film,     &flow,   &impulses};
   constexpr auto type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
   std::array<VkDescriptorSetLayoutBinding, buffers.size()> slots{};
   for (std::uint32_t i = 0; i < buffers.size(); ++i) {
@@ -151,6 +152,7 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   blurred.create(cells * 16, storage, local);
   film.create(cells * 16 * planes, probe, local);
   flow.create(cells * 16, probe, local);
+  impulses.create(VkDeviceSize{128} * 32, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
   descriptors();
   passes[0] = make_compute(device, layout, "sphHash", spirv::sphHash);
   passes[1] = make_compute(device, layout, "sphScan", spirv::sphScan);
@@ -221,6 +223,35 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
     tick = 0;
   }
   if (*tick != frame.motion_tick) {
+    p.contacts = 0;
+    if (frame.waves) {
+      // The command buffer owns this snapshot. No host overwrite while
+      // the previous flight is still integrating its contact set.
+      std::array<std::array<float, 8>, 128> data{};
+      const auto g = surface_grid(frame);
+      for (const auto& c : frame.waves->read().contacts) {
+        const double r = std::max(g.cell_m, c.radius_m);
+        const double x = c.position_m.x - g.origin_m.x - .5 * g.cell_m;
+        const double y = c.position_m.y - g.origin_m.y - .5 * g.cell_m;
+        const auto dx = c.duration_s * c.travel_m_s.x, dy = c.duration_s * c.travel_m_s.y;
+        const double fade = std::exp(-c.immersion_m);
+        data.at(p.contacts++) = {
+            static_cast<float>(x),
+            static_cast<float>(y),
+            static_cast<float>(r),
+            static_cast<float>(fade *
+                               (c.entry_m_s + .25 * std::hypot(c.travel_m_s.x, c.travel_m_s.y) *
+                                                  std::min(1., std::hypot(dx, dy) / r))),
+            static_cast<float>(dx),
+            static_cast<float>(dy),
+            static_cast<float>(c.reaction_ns.x),
+            static_cast<float>(c.reaction_ns.y)};
+      }
+      if (p.contacts) {
+        vkCmdUpdateBuffer(cmd, impulses.handle, 0, sizeof(data[0]) * p.contacts, data.data());
+        barrier(cmd);
+      }
+    }
     push(0);
     for (std::uint32_t s = 0; s < steps; ++s) {
       dispatch(force, groups);
@@ -238,6 +269,32 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
   image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   vkCmdCopyBufferToImage(cmd, film.handle, image.handle, image.layout, 1, &copy);
   image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  auto& slot = samples[device.index];
+  slot.count = 0;
+  slot.tick = frame.motion_tick;
+  if (!frame.flow_queries.empty()) {
+    if (!slot.buffer) {
+      slot.buffer = std::make_unique<Buffer>(device);
+      slot.buffer->create(slot.probes.size() * 32, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                          Buffer::Memory::readback);
+    }
+    const auto g = surface_grid(frame);
+    for (auto at : frame.flow_queries) {
+      const auto x = std::floor((at.x - g.origin_m.x) / g.cell_m);
+      const auto y = std::floor((at.y - g.origin_m.y) / g.cell_m);
+      if (!(x >= 0 && y >= 0 && x < p.side && y < p.side)) {
+        continue;
+      }
+      const VkDeviceSize offset =
+          (static_cast<VkDeviceSize>(y) * p.side + static_cast<VkDeviceSize>(x)) * 16;
+      const VkBufferCopy a{offset, slot.count * 32, 16}, b{offset, slot.count * 32 + 16, 16};
+      vkCmdCopyBuffer(cmd, flow.handle, slot.buffer->handle, 1, &a);
+      vkCmdCopyBuffer(cmd, film.handle, slot.buffer->handle, 1, &b);
+      slot.probes.at(slot.count++).position_m = at;
+    }
+    buffer_barrier(cmd, *slot.buffer, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+  }
   audited = audit;
   if (audit) {
     if (!read.handle) {
@@ -253,6 +310,25 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
     }
     buffer_barrier(cmd, read, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+  }
+}
+
+void Sph::collect_flow(Metrics& metrics) const {
+  const auto& slot = samples[device.index];
+  metrics.flow_tick = slot.tick;
+  metrics.flow_revision = revision;
+  metrics.flow_count = slot.count;
+  if (!slot.count) {
+    return;
+  }
+  slot.buffer->invalidate();
+  for (std::size_t i = 0; i < slot.count; ++i) {
+    const auto* values = static_cast<const float*>(slot.buffer->mapped) + 8 * i;
+    auto& result = metrics.flow[i];
+    result = slot.probes[i];
+    result.velocity_m_s = {values[0], values[1], 0};
+    result.depth_m = std::max(0.F, values[5]);
+    result.position_m.z = static_cast<float>(datum) + values[4] + values[5];
   }
 }
 

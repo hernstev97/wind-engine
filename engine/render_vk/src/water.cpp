@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <utility>
+#include <wind/nature/lake_wave_field.hpp>
 #include <wind/nature/overwash.hpp>
 #include <wind/placement/grass_field.hpp>
 
@@ -49,7 +50,8 @@ ScenePass::Water::Water(Device& device, VkExtent2D size)
                sampled | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                size);
-  wind.create(sizeof(Flow), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Memory::upload);
+  wind.create(sizeof(Flow) + VkDeviceSize{16} * (1 + 2 * 256), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+              Buffer::Memory::upload);
 }
 
 void ScenePass::Water::update(std::uint64_t tick, bool windy) const {
@@ -113,6 +115,44 @@ void ScenePass::Water::upload_field(const nature::OverwashView& state, Mesh& mes
   copy.imageExtent = {image.dimensions.width, image.dimensions.height, 1};
   image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   vkCmdCopyBufferToImage(device.cmd(), src.handle, image.handle, image.layout, 1, &copy);
+  image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
+void ScenePass::Water::upload_waves(const Frame& frame, Mesh& mesh) {
+  const auto lake = frame.waves->read();
+  const auto& g = lake.grid;
+  using Row = std::array<float, 4>;
+  std::array<Row, 513> rows;
+  rows[0] = {static_cast<float>(g.origin_m.x), static_cast<float>(g.origin_m.y),
+             static_cast<float>(g.cell_m), static_cast<float>(g.level_m)};
+  if (frame.spray) {
+    for (const auto& d : lake.droplets) {
+      if (d.remaining_s <= 0) {
+        continue;
+      }
+      const auto& p = d.position_m;
+      const auto& v = d.velocity_m_s;
+      rows[1 + 2 * airborne] = {static_cast<float>(p.x), static_cast<float>(p.y),
+                                static_cast<float>(p.z), 0};
+      rows[2 + 2 * airborne] = {static_cast<float>(v.x), static_cast<float>(v.y),
+                                static_cast<float>(v.z), 0};
+      ++airborne;
+    }
+  }
+  wind.upload(std::as_bytes(std::span(rows).first(1 + 2 * airborne)), sizeof(Flow));
+  if (!mesh.waves) {
+    return;
+  }
+  auto& src = *mesh.waves->transfer;
+  auto& image = mesh.waves->image;
+  auto* dst = static_cast<float*>(src.mapped);
+  std::ranges::transform(lake.height_m, dst, [](double h) { return static_cast<float>(h); });
+  check(vmaFlushAllocation(src.gpu.allocator, src.allocation, 0, src.size_bytes), "Flush waves");
+  VkBufferImageCopy copy{};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {image.dimensions.width, image.dimensions.height, 1};
+  image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  vkCmdCopyBufferToImage(src.gpu.cmd(), src.handle, image.handle, image.layout, 1, &copy);
   image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
@@ -336,6 +376,11 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   vkCmdDrawIndexedIndirect(
       gpu.cmd(), mesh_->commands.handle, sizeof(VkDrawIndexedIndirectCommand) * mesh_->caster_draws,
       mesh_->draw_count - mesh_->caster_draws, sizeof(VkDrawIndexedIndirectCommand));
+  if (water_->airborne) {
+    const VkRect2D full{{}, extent};
+    vkCmdSetScissor(gpu.cmd(), 0, 1, &full);
+    vkCmdDraw(gpu.cmd(), 6, water_->airborne, mesh_->spray_first, 0);
+  }
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 9);
   vkCmdEndRendering(gpu.cmd());
 }

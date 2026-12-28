@@ -82,7 +82,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   render::Readback first, last;
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   Series grass_cull{}, grass_draw{}, grass{};
-  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{};
+  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, upload{};
   Series ball_x{}, ball_y{}, ground_impulse{};
   std::array<std::uint32_t, lap * runs> drawn{};
   std::array<Series, render::Metrics::pass_count> passes{};
@@ -106,7 +106,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     for (std::size_t pass = 0; pass < passes.size(); ++pass) {
       passes[pass][i] = metrics.pass_ms[pass];
     }
-    water[i] = metrics.pass_ms[2] + metrics.pass_ms[3];
+    upload[i] = metrics.field_upload_ms;
+    water[i] = metrics.pass_ms[2] + metrics.pass_ms[3] + upload[i];
     opaque[i] = metrics.opaque_ms;
     snapshot[i] = metrics.snapshot_ms;
     surface[i] = metrics.surface_ms;
@@ -138,6 +139,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       frame.robot = preview.robot_frame();
       frame.layout = preview.layout.get();
       frame.planks = preview.deck();
+      frame.waves = preview.waves();
       frame.meadow = preview.meadow();
       frame.motion_tick = tick + 1;
       if (bridge) {
@@ -315,6 +317,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       result["taa_display_ms"] = resolve_display;
       result["taa_display_p95_ms"] = percentile(resolve_display, 95);
     }
+    // Nested within the cull timestamp, hence no extra full-frame pass.
+    result["field_upload_ms"] = upload;
     result["scene_intervals_ms"] = {
         {"opaque", opaque}, {"snapshot", snapshot}, {"surface", surface}, {"resolve", resolve}};
     const auto fps = 1000.0 * static_cast<double>(gpu.size()) / elapsed;

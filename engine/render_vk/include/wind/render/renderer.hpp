@@ -14,7 +14,8 @@
 
 namespace wind::nature {
 struct OverwashView;
-}
+class LakeWaveField;
+} // namespace wind::nature
 
 namespace wind::placement {
 class MeadowInstancePacker;
@@ -57,7 +58,12 @@ struct GrassMetrics {
   std::uint32_t valid{}, drawn{}, detail{}, sampled{}, untouched{}, deflected{}, pressed{};
 };
 
+using FlowProbe = world::FlowProbe;
 struct Metrics {
+  std::array<FlowProbe, 8> flow{};
+  std::size_t flow_count{};
+  std::uint64_t flow_tick{};
+  std::uint32_t flow_revision{};
   GrassMetrics grass{};
   std::string device;
   std::string validation_message;
@@ -131,12 +137,15 @@ struct Frame {
   WaterTier water_tier{WaterTier::off};   // overwash provides the revision-local seed at tick zero
   float water_sill_m{.34F};               // solid contour relative to datum
   float contact_offset_m{};               // wetting-plane negative control
-  bool water_audit{};      // enable profiling, particle probes only on explicit capture
-  bool freeze_at_preset{}; // Software pause source at the startup dimensions.
+  bool water_audit{}; // enable profiling, particle probes only on explicit capture
+  const nature::LakeWaveField* waves{}; // immutable contact field at motion_tick
+  bool spray{true};
+  std::span<const world::Vec3> flow_queries{}; // XY only, returned on flight retirement
+  bool freeze_at_preset{};                     // Software pause source at the startup dimensions.
 };
 
 struct TerrainSample {
-  std::uint8_t wetness{}, rock{}, reflection{};
+  std::uint8_t wetness{}, rock{}, reflection{}, reactive{};
 };
 
 // Owned host copies survive the next frame and GPU shutdown. All attachments share one frame and

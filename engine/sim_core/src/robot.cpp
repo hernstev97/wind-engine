@@ -434,7 +434,8 @@ Status RobotRun::step(RobotInput input) noexcept {
   const auto delta = target - s.velocity;
   const auto accel = dt * m.acceleration_m_s2 * (pose.grounded ? 1.0F : .23F);
   s.velocity += delta.NormalizedOr(V::sZero()) * std::min(delta.Length(), accel);
-  const auto result = s.sim->drive_character(point(s.velocity), input.jump && !s.jump_down);
+  const auto result =
+      s.sim->drive_character(point(s.velocity), input.jump && !s.jump_down, s.decks.water);
   if (!result) {
     return result.status;
   }
@@ -453,7 +454,40 @@ Status RobotRun::step(RobotInput input) noexcept {
     const auto turn = std::clamp(std::remainder(direction - pose.yaw_rad, tau), -.14F, .14F);
     pose.yaw_rad = std::remainder(pose.yaw_rad + turn, tau);
   }
-  return s.animate(result.value.impulse_ns, input.look_yaw_rad);
+  const auto previous = pose.joints;
+  if (auto status = s.animate(result.value.impulse_ns, input.look_yaw_rad); !status) {
+    return status;
+  }
+  if (auto* lake = s.decks.waves.get()) {
+    for (const auto side : {std::size_t{}, Rig::mirror}) {
+      const auto a = previous[Rig::ankle + side].position_m;
+      const auto b = pose.joints[Rig::ankle + side].position_m;
+      const auto surface = lake->sample({b.x, b.y});
+      const double depth = surface.elevation_m - b.z + sole_m;
+      if (surface.depth_m <= 0 || depth <= 0 || depth > .6) {
+        continue;
+      }
+      const auto velocity = (vec(b) - vec(a)) / dt;
+      const auto old = lake->sample({a.x, a.y});
+      const bool entry = old.depth_m <= 0 || a.z - sole_m >= old.elevation_m;
+      if (!lake->add_body_contact({{b.x, b.y},
+                                   {velocity.GetX(), velocity.GetY()},
+                                   .15,
+                                   .036,
+                                   mass_kg * .5,
+                                   entry ? std::max(0.F, -velocity.GetZ()) : 0.F,
+                                   {},
+                                   dt,
+                                   depth})) {
+        return {Error::update, "Invalid boot contact"};
+      }
+    }
+  }
+  return s.decks.advance_water();
+}
+
+const nature::LakeWaveField* RobotRun::waves() const noexcept {
+  return state_ ? state_->decks.waves.get() : nullptr;
 }
 
 const RobotPose& RobotRun::pose() const noexcept {

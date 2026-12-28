@@ -65,7 +65,8 @@ private:
     std::vector<RigidTransform> rest, transforms;
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
-    std::unique_ptr<Texture> field;
+    std::unique_ptr<Texture> field, waves;
+    std::uint32_t spray_first{};
     std::shared_ptr<Sph> sph;
     Vec3 grid{}; // first corner XY and spacing
     std::shared_ptr<Texture> texture;
@@ -74,7 +75,7 @@ private:
     std::unique_ptr<GrassBuffers> grass;
     VkDeviceSize index_offset{};
     std::uint32_t draw_count{}, caster_indices{}, caster_draws{}, ball_draw{};
-    bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{}, draw_robot{};
+    bool crests{}, water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{}, draw_robot{};
     Vec3 water_low{}, water_high{};
     std::optional<float> mirror_level;
     std::string hash;
@@ -86,6 +87,8 @@ private:
     Vec3 low{}, high{};
     void update(std::uint64_t tick, bool windy) const;
     void upload_field(const nature::OverwashView& state, Mesh& mesh);
+    void upload_waves(const Frame& frame, Mesh& mesh);
+    std::uint32_t airborne{};
     void probe();
     void readback() const;
     void unpack(Readback& output) const;

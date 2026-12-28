@@ -111,3 +111,15 @@ dries. Choose `64k`, `128k` or `250k` to change the number of moving
 water particles. The experiment covers a fixed area around the rock.
 The [full check](../agents/rendercheck.md#particle-overwash-wind-24)
 also records flow arrows, close-ups and the dry summit test.
+
+## Walk through the pond
+
+During Play, watch the reflection of a tree as the robot steps into
+shallow water. A fast footfall throws drops above the surface. The
+ripples travel past the trunk while the distant bank stays still.
+A loose plank follows the current and leaves a wake.
+
+For a [windowless comparison](../agents/rendercheck.md#wading-and-current-wind-17),
+run `build/release/bin/rendercheck wading --headless proof runs/ford`.
+Compare `flat/view-0/rgb.png` and `rings/view-0/rgb.png` under that
+directory. The robot appears in `boots-65/view-0/rgb.png`.

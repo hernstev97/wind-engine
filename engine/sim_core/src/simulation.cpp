@@ -42,7 +42,7 @@
 #include <new>
 #include <optional>
 #include <utility>
-#include <wind/nature/types.hpp>
+#include <wind/nature/lake_wave_field.hpp>
 
 namespace wind::sim {
 namespace {
@@ -151,7 +151,8 @@ JPH::Vec3 physical(world::Vec3 p) {
 struct BodyHandle::Generation {
   JPH::BodyID id;
   std::optional<std::uint32_t> chunk_id;
-  bool releasable{}, sphere{};
+  bool releasable{}, sphere{}, wet{};
+  std::optional<world::Vec3> previous;
 };
 
 struct Simulation::Impl final : Simulation {
@@ -179,7 +180,7 @@ struct Simulation::Impl final : Simulation {
   JPH::TempAllocatorImpl scratch{constraint_bytes + std::size_t{4} * 1024U * 1024U};
   JPH::PhysicsSystem physics;
   std::unique_ptr<JPH::CharacterVirtual> character;
-  std::array<std::shared_ptr<const BodyHandle::Generation>, body_capacity> bodies;
+  std::array<std::shared_ptr<BodyHandle::Generation>, body_capacity> bodies;
   std::uint64_t tick{};
   bool invalid{};
 
@@ -518,8 +519,9 @@ struct Simulation::Impl final : Simulation {
     return hit.HadHit() ? std::clamp(hit.mHit.mFraction, 0.0F, 1.0F) : 1.0F;
   }
 
-  [[nodiscard]] Result<CharacterStep> drive_character(world::Vec3 horizontal,
-                                                      bool jump) noexcept override try {
+  [[nodiscard]] Result<CharacterStep>
+  drive_character(world::Vec3 horizontal, bool jump,
+                  std::span<const WaterPlane> water) noexcept override try {
     if (!character || !valid(horizontal) || horizontal.z != 0 || invalid) {
       return {{}, {Error::update, "Invalid character step"}};
     }
@@ -555,6 +557,14 @@ struct Simulation::Impl final : Simulation {
     // Reacquire support only through a real sweep, never during a jump.
     if (supported && !launch && !actor.IsSupported() && actor.GetPosition().GetZ() > was.GetZ()) {
       actor.StickToFloor({0, 0, -.015F}, {}, {}, {}, {}, scratch);
+    }
+    if (!water.empty()) {
+      for (const auto& board : bodies) {
+        if (board && board->releasable && !buoyancy(board->id, water, dt)) {
+          invalid = true;
+          return {{}, failed};
+        }
+      }
     }
     if (auto result = step(); !result) {
       return {{}, result};
@@ -673,11 +683,11 @@ struct Simulation::Impl final : Simulation {
     return {Error::update, "Physics update failed. Discard this simulation"};
   }
 
-  void buoyancy(JPH::BodyID id, std::span<const WaterPlane> water, float dt_s) {
+  bool buoyancy(JPH::BodyID id, std::span<const WaterPlane> water, float dt_s) {
     JPH::BodyLockWrite lock(physics.GetBodyLockInterface(), id);
     auto& body = lock.GetBody();
-    if (!body.IsDynamic() || !body.IsActive()) {
-      return;
+    if (!body.IsDynamic()) {
+      return true;
     }
     // Clip the actual oriented shape at the highest lake plane under its centre.
     // The dry bank is already a solid collider. The disk bounds the water laterally.
@@ -691,14 +701,62 @@ struct Simulation::Impl final : Simulation {
         surface = &lake;
       }
     }
-    if (surface && body.GetWorldSpaceBounds().mMin.GetZ() < surface->center_m.z) {
-      constexpr float fresh_water_kg_m3 = 1000;
-      const auto ratio = fresh_water_kg_m3 * body.GetShape()->GetVolume() *
-                         body.GetMotionProperties()->GetInverseMass();
-      const float drag = body.GetShape()->GetSubType() == JPH::EShapeSubType::Sphere ? .47F : 1.1F;
-      body.ApplyBuoyancyImpulse(physical(surface->center_m), JPH::Vec3::sAxisZ(), ratio, drag, 1.0F,
-                                JPH::Vec3::sZero(), physics.GetGravity(), dt_s);
+    auto& history = *bodies[id.GetIndex()];
+    const auto old = history.previous.value_or(vector(p));
+    history.previous = vector(p);
+    const bool was_wet = std::exchange(history.wet, false);
+    if (!surface) {
+      return true;
     }
+    auto sample = surface->field ? surface->field->sample({p.GetX(), p.GetY()})
+                                 : nature::WaterSample{{}, surface->center_m.z, 1};
+    float closest = .15F * .15F;
+    for (const auto& cell : surface->observations) {
+      const auto dx = p.GetX() - cell.position_m.x, dy = p.GetY() - cell.position_m.y;
+      if (dx * dx + dy * dy < closest && valid(cell.velocity_m_s) && valid(cell.position_m) &&
+          cell.depth_m >= 0 && cell.depth_m <= 1000) {
+        closest = dx * dx + dy * dy;
+        sample = {{cell.velocity_m_s.x, cell.velocity_m_s.y}, cell.position_m.z, cell.depth_m};
+      }
+    }
+    const auto level = static_cast<float>(sample.elevation_m);
+    const auto immersion = level - body.GetWorldSpaceBounds().mMin.GetZ();
+    if (sample.depth_m <= 0 || immersion <= 0) {
+      return true;
+    }
+    history.wet = true;
+    const JPH::Vec3 flow{static_cast<float>(sample.flow_m_s.x),
+                         static_cast<float>(sample.flow_m_s.y), 0};
+    if (!body.IsActive()) {
+      if (flow.LengthSq() < 1e-4F) {
+        return true;
+      }
+      physics.GetBodyInterfaceNoLock().ActivateBody(id);
+    }
+    const auto before = body.GetLinearVelocity();
+    const float mass = 1.F / body.GetMotionProperties()->GetInverseMass();
+    const float ratio = 1000.F * body.GetShape()->GetVolume() / mass;
+    const bool sphere = body.GetShape()->GetSubType() == JPH::EShapeSubType::Sphere;
+    body.ApplyBuoyancyImpulse({p.GetX(), p.GetY(), level}, JPH::Vec3::sAxisZ(), ratio,
+                              sphere ? .47F : 1.1F, 1.F, flow, physics.GetGravity(), dt_s);
+    if (!surface->field) {
+      return true;
+    }
+    const auto reaction = (before - body.GetLinearVelocity()) * mass;
+    const auto size = body.GetShape()->GetLocalBounds().GetSize();
+    const auto area = size.GetX() * size.GetY() * (sphere ? .785398F : 1.F);
+    const double radius = .5 * std::min(size.GetX(), size.GetY());
+    const auto velocity = (p - physical(old)) / dt_s;
+    const nature::BodyContact contact{{p.GetX(), p.GetY()},
+                                      {velocity.GetX(), velocity.GetY()},
+                                      radius,
+                                      area,
+                                      mass,
+                                      was_wet ? 0 : std::max(0.F, -before.GetZ()),
+                                      {reaction.GetX(), reaction.GetY()},
+                                      dt_s,
+                                      std::max(0., immersion - 2 * radius)};
+    return static_cast<bool>(surface->field->add_body_contact(contact));
   }
 
   [[nodiscard]] Status step(const BodyHandle& sphere, std::span<SupportContact> supports,
@@ -740,11 +798,17 @@ struct Simulation::Impl final : Simulation {
     const float dt_s = 1.0F / (ticks_per_second * static_cast<float>(collision_steps));
     for (int substep = 0; substep < collision_steps; ++substep) {
       if (!water.empty()) {
-        buoyancy(actor, water, dt_s);
+        if (!buoyancy(actor, water, dt_s)) {
+          invalid = true;
+          return failed;
+        }
         for (const auto& support : supports) {
           const auto id = resolve(support.body);
           if (bodies[id.GetIndex()]->releasable) {
-            buoyancy(id, water, dt_s);
+            if (!buoyancy(id, water, dt_s)) {
+              invalid = true;
+              return failed;
+            }
           }
         }
       }

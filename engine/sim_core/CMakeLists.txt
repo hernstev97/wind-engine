@@ -4,7 +4,7 @@ wind_add_jolt()
 add_library(sim_core STATIC src/simulation.cpp src/ball.cpp src/contact.cpp src/robot.cpp src/robot_spec.cpp)
 wind_target(sim_core)
 target_include_directories(sim_core PUBLIC include)
-target_link_libraries(sim_core PUBLIC world_core PRIVATE Jolt::Jolt placement_core wind_json)
+target_link_libraries(sim_core PUBLIC world_core nature_sim PRIVATE Jolt::Jolt placement_core wind_json)
 
 set(WIND_EXTERNAL_PHYSICS_DIR "" CACHE PATH "Optional source tree providing a static ExternalPhysicsCore target")
 if(NOT WIND_EXTERNAL_PHYSICS_DIR STREQUAL "")

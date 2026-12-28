@@ -125,6 +125,7 @@ public:
   [[nodiscard]] float sight_fraction(world::Vec3 eye_m) const noexcept;
   // Diagnostic query on the solved rigid pose, signed positive above the support.
   [[nodiscard]] std::optional<float> sole_gap_mm(std::size_t foot) const noexcept;
+  [[nodiscard]] const nature::LakeWaveField* waves() const noexcept;
   [[nodiscard]] std::span<const PlankPose> planks() const noexcept;
 
 private:

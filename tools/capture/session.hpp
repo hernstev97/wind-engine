@@ -40,6 +40,7 @@ struct Arguments {
   PreviewMaterials materials;
   std::optional<std::uint64_t> tick;
   std::uint64_t frames{}, sequence{};
+  bool contact_waves{true};
   bool headless{}, bench{}, return_trip{}, watch{}, verify_motion{}, freeze{}, shadows{true};
 };
 
