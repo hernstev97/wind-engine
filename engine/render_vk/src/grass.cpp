@@ -123,7 +123,8 @@ void GrassBuffers::prepare(const View& view, const Meadow& meadow, bool capture)
   for (const auto& copy : changes) {
     const auto bytes = std::as_bytes(rows).subspan(copy.srcOffset, copy.size);
     transfer.upload(bytes, copy.srcOffset);
-    std::memcpy(previous.data() + copy.srcOffset / sizeof(Row), bytes.data(), copy.size);
+    const auto first_row = copy.srcOffset / sizeof(Row);
+    std::memcpy(previous.data() + first_row, bytes.data(), copy.size);
   }
   transfer.upload(std::as_bytes(std::span(wind)), instances.size_bytes);
   auto volume = frustum(view);
