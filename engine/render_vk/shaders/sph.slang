@@ -3,7 +3,8 @@
 struct Params {
     uint count, stride; float inverseRadius; uint side;
     float radius, volume, dx, dt;
-    uint reset, blocks, contacts;
+    uint reset, blocks, contacts, flags;
+    float current; uint tickMod;
 };
 [[vk::push_constant]] ConstantBuffer<Params> p;
 [[vk::binding(0,0)]] StructuredBuffer<float2> seed;
@@ -21,6 +22,12 @@ struct Params {
 
 [[vk::binding(11,0)]] StructuredBuffer<float4> impulses;
 
+// Flight records are indexed by immutable identity, never by sorted rank.
+// The reserved last scan bin is outside every fluid neighbour stencil.
+[[vk::binding(12,0)]] RWStructuredBuffer<float4> flights;
+[[vk::binding(13,0)]] RWByteAddressBuffer jets;
+[[vk::binding(14,0)]] RWStructuredBuffer<uint> impacts;
+bool option(uint bit) { return (p.flags & bit) != 0; }
 static const float gravity = 9.81;
 static const float pi = 3.14159265;
 uint key(float2 pos) {
@@ -28,16 +35,21 @@ uint key(float2 pos) {
     return c.x + c.y * p.stride;
 }
 
+uint binOf(uint i) {
+    if (option(2) && flights[uint(incoming[i+2*p.count].x)].w>0) return p.blocks*256-1;
+    return key(incoming[i]);
+}
+
 [numthreads(256,1,1)]
 void sphHash(uint i : SV_DispatchThreadID) {
     if (i >= p.count) return;
     if (p.reset != 0) {
         incoming[i] = seed[i];
-        incoming[i+p.count] = 0;
+        incoming[i+p.count] = float2(p.current,0);
         incoming[i+2*p.count] = float2(float(i),0);
         incoming[i+3*p.count] = 0;
     }
-    InterlockedAdd(counts[key(incoming[i])],1);
+    InterlockedAdd(counts[binOf(i)],1);
 }
 
 // Two-level exclusive scan. All 256 lanes participate including padded bins.
@@ -79,7 +91,7 @@ void sphSort(uint i : SV_DispatchThreadID) {
     if (i >= p.count) return;
     float2 pos = incoming[i];
     uint dst;
-    InterlockedAdd(counts[key(pos)],1,dst);
+    InterlockedAdd(counts[binOf(i)],1,dst);
     particles[dst] = pos;
     particles[dst+p.count] = incoming[i+p.count];
     particles[dst+2*p.count] = incoming[i+2*p.count];
@@ -104,6 +116,11 @@ float poly6(float2 d) {
 [numthreads(128,1,1)]
 void sphDensity(uint i : SV_DispatchThreadID) {
     if (i >= p.count) return;
+    if (option(2) && i>=starts[p.blocks*256-1]) {
+        particles[i+3*p.count] = float2(0,particles[i+2*p.count].y);
+        particles[i+2*p.count].y = 0;
+        return;
+    }
     float2 x = particles[i];
     uint k = key(x)-p.stride-1;
     float w = 0;
@@ -122,6 +139,13 @@ void sphForce(uint i : SV_DispatchThreadID) {
     if (i >= p.count) return;
     float2 x = particles[i], v = particles[i+p.count];
     float2 idDepth = particles[i+2*p.count];
+    if (option(2) && i>=starts[p.blocks*256-1]) {
+        incoming[i] = x + v*p.dt;
+        incoming[i+p.count] = v;
+        incoming[i+2*p.count] = float2(idDepth.x,particles[i+3*p.count].y);
+        incoming[i+3*p.count] = particles[i+4*p.count];
+        return;
+    }
     uint k = key(x)-p.stride-1;
     float2 pressure = 0, viscosity = 0;
     float weight = 0;
@@ -137,7 +161,15 @@ void sphForce(uint i : SV_DispatchThreadID) {
         }
     }
     // -g grad(h+H), normalized positive Laplacian viscosity and bed drag.
-    float2 grad = terrain(x).yz - pressure*(30*p.volume/(pi*p.radius*p.radius*p.radius));
+    float2 slope = terrain(x).yz;
+    float2 grad = slope - pressure*(30*p.volume/(pi*p.radius*p.radius*p.radius));
+    if (option(2)) {
+        // At an open ledge the kernel loses its downstream neighbours.
+        // Bound the one-sided pressure slope as well as the bed term by
+        // the resolved face slope. Gravity beyond it belongs to the jet.
+        float2 hydraulic = grad-slope;
+        grad = select(abs(slope)>1.5,clamp(hydraulic,-1.5,1.5),grad);
+    }
     v += .32*viscosity/max(1,weight) - p.dt*gravity*grad;
     // Closest point on each swept segment. Split the once-per-tick
     // impulse over the SPH steps and normalize the quadratic disk kernel.
@@ -150,6 +182,19 @@ void sphForce(uint i : SV_DispatchThreadID) {
         float mass = 1000*pi*end.z*end.z*max(.03,idDepth.y)/3;
         float2 kick = .55*end.w*d + sweep.zw/mass;
         v += w*w*(60*p.dt)*kick;
+    }
+    if (option(4)) {
+        // Relax perturbations, preserving the pump's mean discharge.
+        float edge = min(x.x,float(p.side-1)*p.dx-x.x);
+        float layer = saturate(1-edge/(10*p.dx));
+        float2 target = float2(p.current,0);
+        v += target*(.65*p.dt);
+        v = lerp(v,target,1-exp(-22*p.dt*layer*layer));
+    }
+    if (p.flags!=0 && idDepth.y < p.dx) {
+        // Under-resolved runup: damp the uphill component only.
+        float2 n = slope*rsqrt(max(1e-8,dot(slope,slope)));
+        v -= n*max(0,dot(n,v))*(1-saturate(idDepth.y/p.dx));
     }
     v /= 1 + p.dt*.65;
     float wave = sqrt(gravity*idDepth.y);
@@ -167,6 +212,51 @@ void sphContact(uint i : SV_DispatchThreadID) {
     if (i >= p.count) return;
     float2 x = incoming[i], v = incoming[i+p.count];
     float limit = float(p.side-1)*p.dx;
+    if (option(2)) {
+        uint id = uint(incoming[i+2*p.count].x);
+        float4 jet = flights[id];
+        uint2 cell = uint2(round(clamp(x,0,limit)/p.dx));
+        uint k = cell.x+cell.y*p.side;
+        float bed = ground[k].x;
+        float level = bed+max(0,film[k].y);
+        if (jet.w>0) {
+            float4 launch = flights[id+p.count];
+            jet.w += p.dt;
+            jet.z = launch.z - .5*gravity*jet.w*jet.w;
+            jet.xy = x;
+            if (jet.z>level && all(x>=0) && all(x<=limit)) {
+                flights[id] = jet;
+                return;
+            }
+            // Return this exact column and horizontal momentum to the hash.
+            // Vertical kinetic energy aerates the receiving cell.
+            InterlockedAdd(impacts[k],1);
+            flights[id+p.count].w = jet.w;
+            jet.w = -p.dt;
+            flights[id] = jet;
+        } else {
+            if (jet.w<0) flights[id].w = jet.w<-.42 ? 0 : jet.w-p.dt;
+            uint2 old = uint2(round(particles[i]/p.dx));
+            uint j = old.x+old.y*p.side;
+            float high = ground[j].x;
+            float gap = length(float2(cell)-float2(old))*p.dx;
+            if (high-bed>1.5*gap && high>level && ground[j].w>0 && ground[k].w>0) {
+                float height = high + max(.003,film[j].y);
+                flights[id] = float4(x,height,.000001);
+                flights[id+p.count] = float4(v,height,0);
+                return;
+            }
+            if (bed-high>1.5*gap && bed>high+max(0,film[j].y)) {
+                if (old.x!=cell.x) v.x=0;
+                if (old.y!=cell.y) v.y=0;
+                x = particles[i];
+            }
+        }
+    }
+    if (option(4) && x.x>limit) {
+        x.x -= limit;
+        v = float2(p.current,0);
+    }
     float2 wall = clamp(x,0,limit);
     v = select(x==wall,v,float2(0));
     x = wall;
@@ -214,6 +304,7 @@ float4 filterAxis(uint i, bool vertical) {
     float4 a = 0;
     [unroll] for (int j=-12; j<=12; ++j) {
         int at = int(i)+(clamp(x+j,0,int(p.side)-1)-x)*step;
+        if (option(2) && abs(ground[i].x-ground[at].x)>1.5*max(1,abs(j))*p.dx) continue;
         a += (vertical ? blurred[at] : gather[at])*exp(-.032*float(j*j));
     }
     return a;
@@ -234,6 +325,27 @@ void sphSurface(uint i : SV_DispatchThreadID) {
     // triangle. The depth test clips its exact intersection, independent
     // of which of its three vertices happened to be wet.
     float d = lerp(-.01,head-bed,smoothstep(.85,5.5,a.w));
+    if (option(4)) {
+        // Split-field absorbing strip on the reconstructed head. Restore
+        // the seeded depth and retain transverse divergence in phi. The
+        // momentum strip in sphForce acts on the actual mobile columns;
+        // never change their volume to damp the display boundary.
+        uint x = i%p.side;
+        float layer = saturate(1-float(min(x,p.side-1-x))/10);
+        if (layer>0) {
+            uint at = i+p.side*p.side;
+            float2 memory = p.reset!=0 ? float2(max(d,0),0) : blurred[at].xy;
+            float sigma = 22*layer*layer;
+            float dv = flow[i+p.side<p.side*p.side ? i+p.side : i].y-flow[i>=p.side ? i-p.side : i].y;
+            memory.y = .9*(memory.y-.1*sigma*dv/(120*p.dx));
+            if(d>0 && memory.x>0) {
+                d += (-sigma*(d-memory.x)+memory.y*memory.x)/60;
+                d = max(0,d);
+                head=bed+d;
+            }
+            blurred[at] = float4(memory,0,0);
+        }
+    }
     float decay = exp2(-1./60);
     float2 contact = 0;
     if (p.reset == 0) contact = film[i].zw*float2(1,decay);
@@ -254,3 +366,5 @@ void sphSurface(uint i : SV_DispatchThreadID) {
         film[at] = wet;
     }
 }
+
+#include "rapids.slang"

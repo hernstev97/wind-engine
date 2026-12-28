@@ -16,6 +16,7 @@
 #include "shaders/taaMain.hpp"
 #include "shaders/vertexMain.hpp"
 #include "shaders/waterMain.hpp"
+#include "sph.hpp"
 
 #include <algorithm>
 #include <array>
@@ -66,7 +67,7 @@ constexpr std::array types{
     storage, sampled, buffer,  buffer,       sampled, sampled, storage, sampled, sampled,
     sampled, storage, storage, storage,      sampled, sampled, sampled, buffer,  sampled,
     buffer,  buffer,  buffer,  buffer,       buffer,  buffer,  sampled, sampled, sampled,
-    buffer,  sampled, buffer,  sampled,      storage, sampled, sampled, sampled};
+    buffer,  sampled, buffer,  sampled,      storage, sampled, sampled, sampled, buffer};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -81,6 +82,9 @@ void ScenePass::create_descriptors() {
     }
     if (i == 8 || i == 25 || i == 27 || i == 28 || i == 38) {
       access |= VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    if (i == 44) {
+      access = VK_SHADER_STAGE_VERTEX_BIT;
     }
     if (i == 43 || i == 36) {
       access = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -196,6 +200,8 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(35, water_ ? water_->depth : shadow);
   buffers[36] = {water_ ? water_->wind.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   image(37, mesh.robot_maps ? mesh.robot_maps->image : sky);
+  buffers[44] = {mesh.sph && mesh.sph->bands() ? mesh.sph->bands() : mesh.bounds.handle, 0,
+                 VK_WHOLE_SIZE};
   image(43, mesh.field ? mesh.field->image : mesh.waves ? mesh.waves->image : sky);
   if (slot.history.handle) {
     static_assert(Device::flight_count == 2);
@@ -206,8 +212,9 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   }
   if (!slot.history.handle) {
     writes[39] = writes[43];
+    writes[40] = writes[44];
   }
-  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : 40U, writes.data(), 0,
+  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : 41U, writes.data(), 0,
                          nullptr);
 }
 
@@ -406,6 +413,14 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
     color.colorWriteMask = VkColorComponentFlags{VK_COLOR_COMPONENT_R_BIT} |
                            VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                            VK_COLOR_COMPONENT_A_BIT;
+  }
+  if (pass == Pass::water && gpu.independent_blend) {
+    auto& target_color = blend[0];
+    target_color.blendEnable = VK_TRUE;
+    target_color.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    target_color.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    target_color.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    target_color.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
   }
   auto color = info<VkPipelineColorBlendStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);

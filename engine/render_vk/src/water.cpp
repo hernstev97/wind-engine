@@ -1,5 +1,6 @@
 #include "error.hpp"
 #include "scene_pass.hpp"
+#include "sph.hpp"
 
 #include <algorithm>
 #include <array>
@@ -380,6 +381,11 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   vkCmdDrawIndexedIndirect(
       gpu.cmd(), mesh_->commands.handle, sizeof(VkDrawIndexedIndirectCommand) * mesh_->caster_draws,
       mesh_->draw_count - mesh_->caster_draws, sizeof(VkDrawIndexedIndirectCommand));
+  if (mesh_->sph && mesh_->sph->bands()) {
+    const VkRect2D full{{}, extent};
+    vkCmdSetScissor(gpu.cmd(), 0, 1, &full);
+    vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), 0, 1, sizeof(VkDrawIndirectCommand));
+  }
   if (water_->airborne) {
     const VkRect2D full{{}, extent};
     vkCmdSetScissor(gpu.cmd(), 0, 1, &full);

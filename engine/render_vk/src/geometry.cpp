@@ -587,7 +587,10 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
       (frame_data.terrain.absorption ? 64U : 0U) | (frame_data.terrain.caustics ? 128U : 0U) |
       (frame_data.terrain.meniscus ? 256U : 0U) | (frame_data.terrain.water ? 512U : 0U) |
       (frame_data.overwash && frame_data.terrain.water ? 1024U : 0U) |
-      (frame_data.water_tier != WaterTier::off ? 2048U : 0U);
+      (frame_data.water_tier != WaterTier::off ? 2048U : 0U) |
+      (frame_data.rapids.foam ? 65536U : 0U) | (frame_data.rapids.falls ? 131072U : 0U) |
+      (frame_data.rapids.sediment > 0 ? 262144U : 0U) |
+      (frame_data.rapids.uniform_sediment ? 524288U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};

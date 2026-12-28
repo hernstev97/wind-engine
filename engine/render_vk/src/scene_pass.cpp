@@ -224,6 +224,11 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   }
   const bool pond = waves && !field;
   const bool sph = frame.terrain.water && frame.water_tier != WaterTier::off;
+  const auto& r = frame.rapids;
+  if (!(r.sediment >= 0 && r.sediment <= 1 && r.current_m_s >= 0 && r.current_m_s <= 4) ||
+      (!sph && r != Rapids{}) || (r.tracer && (!r.foam || !frame.water_audit))) {
+    fail(2, "INVALID_OVERWASH", "Invalid rapids settings");
+  }
   if (frame.flow_queries.size() > gpu.metrics.flow.size() ||
       (!sph && !frame.flow_queries.empty())) {
     fail(2, "INVALID_OVERWASH", "Expected up to eight flow probes on a particle patch");
@@ -259,7 +264,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     grid = {static_cast<float>(surface.origin_m.x), static_cast<float>(surface.origin_m.y),
             static_cast<float>(surface.cell_m)};
   }
-  const auto field_rows = static_cast<std::uint32_t>(surface.rows) * (sph ? Sph::planes : 1U);
+  const auto field_rows = static_cast<std::uint32_t>(surface.rows) * (sph ? Sph::layers(r) : 1U);
   const auto& previous =
       frames_[(gpu.index + Device::flight_count - 1) % Device::flight_count].mesh;
   auto solver =
@@ -385,6 +390,13 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       v.position = corner;
       v.object_id = 8;
       scene.vertices.push_back(v);
+    }
+  }
+  if (frame.rapids.falls && scene.caster_draws < scene.draws.size()) {
+    for (unsigned i = 0; i < 6; ++i) {
+      auto corner = scene.vertices[next->spray_first + i];
+      corner.object_id = 9;
+      scene.vertices.push_back(corner);
     }
   }
   const auto vertices = std::as_bytes(std::span(scene.vertices));
@@ -745,13 +757,16 @@ void ScenePass::record(const Frame& frame, bool capture) {
       const auto datum = static_cast<float>(frame.overwash->datum_m);
       const std::array<float, 4> mapping{mesh_->grid.x, mesh_->grid.y, mesh_->grid.z, datum};
       water_->wind.upload(std::as_bytes(std::span(mapping)));
-      const std::array<float, 4> control{0, 0, 0, frame.contact_offset_m};
+      const std::array<float, 4> control{float(frame.motion_tick % 30) / 30.F,
+                                         frame.rapids.sediment, float(frame.motion_tick) / 60.F,
+                                         frame.contact_offset_m};
       water_->wind.upload(std::as_bytes(std::span(control)), sizeof(mapping));
       water_->low.z = datum - 1024;
       water_->high.z = datum + 2024;
       const std::array sphere{water_->low.x, water_->low.y, datum, 2048.F};
       mesh_->bounds.upload(std::as_bytes(std::span(sphere)), mesh_->caster_draws * sizeof(Draw));
-      mesh_->sph->record(frame, mesh_->field->image, capture && frame.water_audit);
+      mesh_->sph->record(frame, mesh_->field->image, capture && frame.water_audit,
+                         mesh_->spray_first + 6);
       vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
     } else {
       water_->upload_field(*frame.overwash, *mesh_);

@@ -5,13 +5,16 @@
 #include "shaders/sphBlur.hpp"
 #include "shaders/sphContact.hpp"
 #include "shaders/sphDensity.hpp"
+#include "shaders/sphDetail.hpp"
 #include "shaders/sphForce.hpp"
 #include "shaders/sphGather.hpp"
 #include "shaders/sphHash.hpp"
+#include "shaders/sphJets.hpp"
 #include "shaders/sphOffsets.hpp"
 #include "shaders/sphScan.hpp"
 #include "shaders/sphSort.hpp"
 #include "shaders/sphSurface.hpp"
+#include "shaders/sphTransport.hpp"
 
 #include <cstring>
 #include <wind/nature/lake_wave_field.hpp>
@@ -31,7 +34,10 @@ enum Pass : std::uint8_t {
   contact,
   splat,
   blur,
-  surface
+  surface,
+  transport,
+  detail_pass,
+  emit
 };
 
 void barrier(VkCommandBuffer cmd) {
@@ -50,7 +56,8 @@ void barrier(VkCommandBuffer cmd) {
 
 Sph::Sph(Device& gpu)
     : device(gpu), seeds(gpu), ground(gpu), particles(gpu), incoming(gpu), counts(gpu), starts(gpu),
-      sums(gpu), gather(gpu), blurred(gpu), film(gpu), flow(gpu), read(gpu), impulses(gpu) {}
+      sums(gpu), gather(gpu), blurred(gpu), film(gpu), flow(gpu), read(gpu), impulses(gpu),
+      flight_state(gpu), jets(gpu), impact(gpu), coordinates(gpu), froth(gpu) {}
 Sph::~Sph() {
   for (auto pipeline : passes) {
     vkDestroyPipeline(device.handle, pipeline, nullptr);
@@ -61,22 +68,25 @@ Sph::~Sph() {
 }
 
 void Sph::descriptors() {
-  const std::array buffers{&seeds, &ground, &particles, &incoming, &counts, &starts,
-                           &sums,  &gather, &blurred,   &film,     &flow,   &impulses};
+  const std::array buffers{&seeds,        &ground, &particles, &incoming,   &counts, &starts,
+                           &sums,         &gather, &blurred,   &film,       &flow,   &impulses,
+                           &flight_state, &jets,   &impact,    &coordinates};
   constexpr auto type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-  std::array<VkDescriptorSetLayoutBinding, buffers.size()> slots{};
+  std::array<VkDescriptorSetLayoutBinding, buffers.size() + 1> slots{};
   for (std::uint32_t i = 0; i < buffers.size(); ++i) {
     slots[i] = {i, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   }
+  slots.back() = {16, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
   auto spec =
       info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
   spec.bindingCount = slots.size();
   spec.pBindings = slots.data();
   check(vkCreateDescriptorSetLayout(device.handle, &spec, nullptr, &bindings), "SPH bindings");
-  VkDescriptorPoolSize size{type, slots.size()};
+  VkDescriptorPoolSize sizes[]{{type, buffers.size()}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
   auto pool_info = info<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
-  pool_info.maxSets = pool_info.poolSizeCount = 1;
-  pool_info.pPoolSizes = &size;
+  pool_info.maxSets = 1;
+  pool_info.poolSizeCount = 2;
+  pool_info.pPoolSizes = sizes;
   check(vkCreateDescriptorPool(device.handle, &pool_info, nullptr, &pool), "SPH pool");
   auto alloc = info<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
   alloc.descriptorPool = pool;
@@ -84,13 +94,24 @@ void Sph::descriptors() {
   alloc.pSetLayouts = &bindings;
   check(vkAllocateDescriptorSets(device.handle, &alloc, &set), "SPH set");
   for (std::uint32_t i = 0; i < buffers.size(); ++i) {
-    const VkDescriptorBufferInfo buffer{buffers[i]->handle, 0, VK_WHOLE_SIZE};
+    const VkDescriptorBufferInfo buffer{buffers[i]->handle ? buffers[i]->handle : impulses.handle,
+                                        0, VK_WHOLE_SIZE};
     auto write = info<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
     write.dstSet = set;
     write.dstBinding = i;
     write.descriptorCount = 1;
     write.descriptorType = type;
     write.pBufferInfo = &buffer;
+    vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+  }
+  if (froth.handle) {
+    const VkDescriptorImageInfo image{VK_NULL_HANDLE, froth.view, VK_IMAGE_LAYOUT_GENERAL};
+    auto write = info<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+    write.dstSet = set;
+    write.dstBinding = slots.back().binding;
+    write.descriptorCount = 1;
+    write.descriptorType = slots.back().descriptorType;
+    write.pImageInfo = &image;
     vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
   }
   auto pipeline = info<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
@@ -107,7 +128,10 @@ bool Sph::matches(const Frame& frame) const {
          p.count == static_cast<std::uint32_t>(frame.water_tier) && p.side == 3 * g.rows - 2 &&
          origin.x == g.origin_m.x && origin.y == g.origin_m.y &&
          p.dx == static_cast<float>(g.cell_m / 3) && datum == frame.overwash->datum_m &&
-         sill == frame.water_sill_m;
+         sill == frame.water_sill_m && channel == (g.open_west && g.open_east) &&
+         rapids.foam == frame.rapids.foam && rapids.falls == frame.rapids.falls &&
+         rapids.tracer == frame.rapids.tracer && rapids.current_m_s == frame.rapids.current_m_s &&
+         layers(rapids) == layers(frame.rapids);
 }
 
 void Sph::init(const Frame& frame, const Geometry& scene) {
@@ -116,6 +140,11 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   origin = frame.overwash->grid.origin_m;
   datum = frame.overwash->datum_m;
   sill = frame.water_sill_m;
+  rapids = frame.rapids;
+  channel = frame.overwash->grid.open_west && frame.overwash->grid.open_east;
+  p.flags = (rapids.foam ? 1U : 0U) | (rapids.falls ? 2U : 0U) | (channel ? 4U : 0U) |
+            (rapids.tracer ? 8U : 0U);
+  p.current = rapids.current_m_s;
   const auto data = rasterize_water(frame, scene);
   const auto g = surface_grid(frame);
   p.count = static_cast<std::uint32_t>(frame.water_tier);
@@ -149,10 +178,28 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   sums.create(VkDeviceSize{256} * 4, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
   const auto cells = VkDeviceSize{p.side} * p.side;
   gather.create(cells * 16, storage, local);
-  blurred.create(cells * 16, storage, local);
-  film.create(cells * 16 * planes, probe, local);
+  blurred.create(cells * (channel ? 32 : 16), storage, local);
+  film.create(cells * 16 * layers(rapids), probe, local);
   flow.create(cells * 16, probe, local);
   impulses.create(VkDeviceSize{128} * 32, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
+  if (rapids.falls) {
+    if (!device.independent_blend) {
+      fail(5, "UNSUPPORTED_BLEND", "Independent spray blending unavailable");
+    }
+    flight_state.create(VkDeviceSize{p.count} * 32, probe | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                        local);
+    jets.create(16 + VkDeviceSize{p.count} * 32,
+                storage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                local);
+    impact.create(cells * 4, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
+  }
+  if (layers(rapids) > planes) {
+    if (!device.extended_storage) {
+      fail(5, "UNSUPPORTED_FORMAT", "R16F storage unavailable");
+    }
+    froth.create(VK_FORMAT_R16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT, {p.side, 2 * p.side});
+    coordinates.create(cells * 2 * 3 * 8, storage, local);
+  }
   descriptors();
   passes[0] = make_compute(device, layout, "sphHash", spirv::sphHash);
   passes[1] = make_compute(device, layout, "sphScan", spirv::sphScan);
@@ -165,9 +212,16 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   passes[8] = make_compute(device, layout, "sphGather", spirv::sphGather);
   passes[9] = make_compute(device, layout, "sphBlur", spirv::sphBlur);
   passes[10] = make_compute(device, layout, "sphSurface", spirv::sphSurface);
+  if (froth.handle) {
+    passes[transport] = make_compute(device, layout, "sphTransport", spirv::sphTransport);
+    passes[detail_pass] = make_compute(device, layout, "sphDetail", spirv::sphDetail);
+  }
+  if (jets.handle) {
+    passes[emit] = make_compute(device, layout, "sphJets", spirv::sphJets);
+  }
 }
 
-void Sph::record(const Frame& frame, Image& image, bool audit) {
+void Sph::record(const Frame& frame, Image& image, bool audit, std::uint32_t first) {
   const auto cmd = device.cmd();
   auto& flight = device.flights[device.index];
   auto stamp = [&](std::uint32_t stage) {
@@ -203,9 +257,25 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
     fail(2, "INVALID_OVERWASH", "Submit consecutive particle ticks");
   }
   barrier(cmd);
+  if (froth.handle && froth.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+    froth.transition(VK_IMAGE_LAYOUT_GENERAL);
+  }
+  if (jets.handle) {
+    buffer_barrier(cmd, jets,
+                   VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdFillBuffer(cmd, impact.handle, 0, VK_WHOLE_SIZE, 0);
+    if (!tick || frame.motion_tick < *tick) {
+      vkCmdFillBuffer(cmd, flight_state.handle, 0, VK_WHOLE_SIZE, 0);
+    }
+    barrier(cmd);
+  }
   vkCmdBindDescriptorSets(cmd, compute, layout, 0, 1, &set, 0, nullptr);
   const auto push = [&](std::uint32_t reset) {
     p.reset = reset;
+    p.tick_mod = reset ? 0U : static_cast<std::uint32_t>(frame.motion_tick % 60);
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(p), &p);
   };
   const auto reconstruct = [&] {
@@ -213,6 +283,16 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
     dispatch(splat, tiles);
     dispatch(blur, tiles);
     dispatch(surface, tiles);
+    if (froth.handle) {
+      dispatch(transport, tiles);
+      dispatch(detail_pass, tiles);
+    }
+    if (jets.handle) {
+      const VkDrawIndirectCommand draw{6, 0, first, 0};
+      vkCmdUpdateBuffer(cmd, jets.handle, 0, sizeof(draw), &draw);
+      barrier(cmd);
+      dispatch(emit, groups);
+    }
     stamp(5);
   };
   if (!tick || frame.motion_tick < *tick) {
@@ -263,9 +343,16 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
     reconstruct();
     tick = frame.motion_tick;
   }
+  if (jets.handle) {
+    buffer_barrier(cmd, jets,
+                   VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+  }
   VkBufferImageCopy copy{};
   copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  copy.imageExtent = {p.side, p.side * planes, 1};
+  copy.imageExtent = {p.side, p.side * layers(rapids), 1};
   image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   vkCmdCopyBufferToImage(cmd, film.handle, image.handle, image.layout, 1, &copy);
   image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -298,15 +385,25 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
   audited = audit;
   if (audit) {
     if (!read.handle) {
-      read.create(particles.size_bytes + 2 * flow.size_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                  Buffer::Memory::readback);
+      read.create(particles.size_bytes + (froth.handle ? 3 : 2) * flow.size_bytes +
+                      flight_state.size_bytes,
+                  VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
     }
     VkDeviceSize offset = 0;
     for (const auto* src : {&particles, &film, &flow}) {
-      const auto bytes = src == &film ? film.size_bytes / planes : src->size_bytes;
+      const auto bytes = src == &film ? flow.size_bytes : src->size_bytes;
       const VkBufferCopy region{0, offset, bytes};
       vkCmdCopyBuffer(cmd, src->handle, read.handle, 1, &region);
       offset += bytes;
+    }
+    if (froth.handle) {
+      const VkBufferCopy region{planes * flow.size_bytes, offset, flow.size_bytes};
+      vkCmdCopyBuffer(cmd, film.handle, read.handle, 1, &region);
+      offset += flow.size_bytes;
+    }
+    if (jets.handle) {
+      const VkBufferCopy region{0, offset, flight_state.size_bytes};
+      vkCmdCopyBuffer(cmd, flight_state.handle, read.handle, 1, &region);
     }
     buffer_barrier(cmd, read, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -343,12 +440,21 @@ void Sph::unpack(Readback& output) const {
   output.shore.resize(std::size_t{p.side} * p.side);
   output.flow.resize(std::size_t{p.side} * p.side);
   std::memcpy(output.columns.data(), data, particles.size_bytes);
-  std::memcpy(output.shore.data(), data + particles.size_bytes, film.size_bytes / planes);
+  std::memcpy(output.shore.data(), data + particles.size_bytes, flow.size_bytes);
   // The draw consumes signed clearance. The hydraulic probe reports depth.
   for (auto& c : output.shore) {
     c[1] = std::max(c[1], 0.F);
   }
-  std::memcpy(output.flow.data(), data + particles.size_bytes + film.size_bytes / planes,
-              flow.size_bytes);
+  std::memcpy(output.flow.data(), data + particles.size_bytes + flow.size_bytes, flow.size_bytes);
+  auto offset = particles.size_bytes + 2 * flow.size_bytes;
+  output.whitewater.resize(froth.handle ? output.flow.size() : 0);
+  output.flights.resize(jets.handle ? 2 * p.count : 0);
+  if (froth.handle) {
+    std::memcpy(output.whitewater.data(), data + offset, flow.size_bytes);
+    offset += flow.size_bytes;
+  }
+  if (jets.handle) {
+    std::memcpy(output.flights.data(), data + offset, flight_state.size_bytes);
+  }
 }
 } // namespace wind::render::detail

@@ -783,3 +783,76 @@ columns in milliseconds are wall time, direct GPU, water including
 compute, simulation, preparation, post, opaque and the three post subintervals (GTAO,
 composition, TAA with display transform). Check each run against
 the [pass budgets](fidelity-and-benchmarks.md).
+
+## Rapids and cascades (WIND-18)
+
+Use a fresh directory per launch. The proof uses the real Vulkan queue with
+synchronization validation. All of these commands are offscreen.
+
+```sh
+set -e
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+out=runs/rapids
+python3 scripts/wind_doctor.py
+$tool rapids --headless views "$out/views"
+python3 scripts/preflight_visual.py "$out/views/main" --require-id 6 --min-pixels 500
+for mode in proof movie --no-taa demo; do
+  $tool rapids --headless "$mode" "$out/$mode"
+done
+for n in 1 2 3; do
+  build/release/bin/rendercheck_allocations rapids --headless benchmark "$out/perf-$n"
+done
+python3 scripts/check_rapids.py "$out" --out "$out" --timings "$out"/perf-{1,2,3}
+```
+
+The movie and control contain 480 RGBA8 frames, 1280 × 720 at 60 Hz after
+60 warmup ticks. The camera pans for two seconds, holds for four and
+returns for two. The sharpness ratio uses adjacent RGB differences on
+shared moving reactive water pixels during the entire hold. The shimmer
+map includes real motion. Run the independent static silhouette and
+Meadow shimmer checks in addition. The demo changes sediment in the
+first shot and cuts to the impact pool at four seconds.
+
+Use `Frame::rapids` on a particle patch. Set `foam`, `falls` and
+`sediment` (0 to 1) independently. Default values retain the closed
+flume. Changing the allocated layers, pump speed or ballistic mode
+requires a new seed at tick zero. With foam enabled, sediment can change
+every tick without restarting the solver. The example uses a driven
+recirculating channel. With both west and east open, eastward discharge
+returns through the west face, with a prescribed inlet velocity in m/s.
+The pump supplies energy and the banks deflect the stream. A quadratic
+ten-cell damping strip relaxes velocity toward that current. The
+reconstructed head uses the seeded rest depth and a transverse divergence
+memory term. This adapts the absorbing layer to fixed-volume columns.
+It does not remove mass or implement a general open-world source network.
+
+* The R16F image has two alternating slices. The 60 Hz backward trace
+  rejects dry crossings and applies a 42-tick half-life. The isolated
+  tracer prescribes a 1 m/s velocity for transport and turns off new
+  sources. The rock and free channel pair instead use reconstructed SPH
+  velocity, pressure, slope and solid proximity. The three displacement
+  charts reset ten ticks apart, with cosine weights and a Green-strain
+  spectral fade. These advect procedural detail normals.
+* When a moving column crosses a bed drop steeper than 1.5 and the lower
+  head is below the lip, its ID moves to a reserved sort bin outside the
+  neighbour stencils. It retains horizontal momentum. Flight uses gravity
+  at 9.81 m/s² until the column reaches the previous reconstructed head or
+  bed. The same ID then rejoins the solver. Impact seeds foam and a
+  short-lived optical spray parcel. There is no 3D SPH solve. The
+  indirect draw uses the scene depth test, with IDs 9 and 10 for bands
+  and mist. The central 3 m step test excludes the banks. The wall
+  control must obscure both IDs in a shot that otherwise shows both.
+* Sediment scales additional extinction by ln(2) per metre and changes
+  in-scattering and caustic contrast. The local fraction depends on
+  agitation independently of foam. Uniform concentration is available
+  for controlled depth tests. In these diagnostic views the water
+  albedo channels show visible foam, local source and sediment. The
+  roughness byte shows the caustic contrast multiplier. The slab check
+  uses opaque and surface depth, with an 8-bit readback tolerance.
+* The benchmark measures 1,800 frames after 300 warmup frames at native
+  1080p with TAA. Columns are wall time, direct GPU, water including all
+  compute and the opaque snapshot, post, CPU preparation, field compute,
+  opaque and shadows in ms. Heap counts cover the executable and static
+  archives. CPU gameplay simulation is measured separately in Meadow.
+  The extra readback after timing must show active bands and foam.

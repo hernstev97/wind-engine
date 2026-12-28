@@ -41,6 +41,8 @@ void cullMain(uint index : SV_DispatchThreadID) {
 [[vk::binding(43,0)]] Texture2D<float4> shoreField;
 [[vk::binding(36,0)]] StructuredBuffer<float4> wind;
 
+[[vk::binding(44,0)]] ByteAddressBuffer bands;
+
 struct Vertex {
     [[vk::location(0)]] float3 position;
     [[vk::location(1)]] float3 normal;
@@ -195,9 +197,31 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
             result.world.xy = wind[0].xy+(float2(at)+.5)*wind[0].z;
         }
         displace(at, result);
+        if(terrainEnabled(65536|262144)) {
+            uint w,h;
+            shoreField.GetDimensions(w,h);
+            result.tangent = shoreField[at+int2(0,9*w)];
+            result.material = shoreField[at+int2(0,10*w)];
+            result.emission = result.uv.x;
+            result.uv = shoreField[at+int2(0,11*w)].xy;
+        }
     } else if (v.id == 2) {
         result.uv.y = v.position.z;
         if (terrainEnabled(16384)) result.world.z += lakeOffset(result.world.xy,v.position.z);
+    } else if (v.id == 9) {
+        float4 jet = asfloat(bands.Load4(16+32*instance));
+        float4 speed = asfloat(bands.Load4(32+32*instance));
+        float3 center = jet.xyz+float3(wind[0].xy+.5*wind[0].z,wind[0].w);
+        float2 motion = float2(dot(camera.right,speed.xyz),dot(camera.up,speed.xyz));
+        float2 axis = motion*rsqrt(max(1e-8,dot(motion,motion)));
+        float width = jet.w>0 ? .013 : .004+.055*speed.w*speed.w;
+        float2 delta = axis*v.position.y*(width+.012*length(motion))
+                     + float2(axis.y,-axis.x)*v.position.x*width;
+        result.world = center + camera.right*delta.x + camera.up*delta.y;
+        result.uv = v.position.xy;
+        result.metal = jet.w;
+        result.emission = speed.w;
+        result.id = jet.w>0 ? 9 : 10;
     } else if (v.id == 8) {
         float3 center = wind[291+2*instance].xyz;
         float3 velocity = wind[292+2*instance].xyz;
