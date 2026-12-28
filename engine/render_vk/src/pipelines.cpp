@@ -282,7 +282,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 14> handles{};
+    std::array<VkPipeline, 15> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -292,10 +292,10 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
   } pending{gpu.handle};
   auto& next = pending.handles;
-  const std::array targets{&composite_,      &ao_,           &cull_,       &sky_pipeline_,
-                           &projection_,     &sun_,          &shade_,      &reflect_,
-                           &grass_draw_,     &grass_shadow_, &grass_cull_, &grass_compact_,
-                           &water_pipeline_, &temporal_};
+  const std::array targets{&composite_,      &ao_,           &cull_,         &sky_pipeline_,
+                           &projection_,     &sun_,          &shade_,        &reflect_,
+                           &grass_draw_,     &grass_shadow_, &grass_cull_,   &grass_compact_,
+                           &water_pipeline_, &temporal_,     &mist_pipeline_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -308,6 +308,9 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     next[10] = compute_pipeline(names[12], code[12]);
     next[11] = compute_pipeline(names[13], code[13]);
     graphics_pipeline(Pass::water, next[12], code[5], code[14]);
+    if (mist_pipeline_) {
+      graphics_pipeline(Pass::mist, next[14], code[5], code[14]);
+    }
     next[13] = compute_pipeline(names[15], code[15]);
     sky_light_ = {};
   }
@@ -326,7 +329,8 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                                   std::span<const std::uint32_t> fragment) const {
   const bool shadow_only = pass == Pass::shadow || pass == Pass::grass_shadow;
   const bool grass = pass == Pass::grass || pass == Pass::grass_shadow;
-  const bool main_view = pass == Pass::scene || pass == Pass::grass || pass == Pass::water;
+  const bool liquid = pass == Pass::water || pass == Pass::mist;
+  const bool main_view = pass == Pass::scene || pass == Pass::grass || liquid;
   const bool reflection = pass == Pass::reflection;
   if (grass && vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::grassShadow)
@@ -336,9 +340,9 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   if (vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
                          : std::span<const std::uint32_t>(spirv::vertexMain);
-    fragment = pass == Pass::water ? std::span<const std::uint32_t>(spirv::waterMain)
-               : reflection        ? std::span<const std::uint32_t>(spirv::reflectionMain)
-                                   : std::span<const std::uint32_t>(spirv::pixelMain);
+    fragment = liquid       ? std::span<const std::uint32_t>(spirv::waterMain)
+               : reflection ? std::span<const std::uint32_t>(spirv::reflectionMain)
+                            : std::span<const std::uint32_t>(spirv::pixelMain);
   }
   const Shader vs(gpu.handle, vertex);
   const Shader fs(gpu.handle, fragment);
@@ -346,7 +350,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, grass ? (shadow_only ? "grassShadow" : "grassVertex")
                                                  : (shadow_only ? "shadowMain" : "vertexMain")),
       fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, grass ? "grassPixel"
-                                             : pass == Pass::water
+                                             : liquid
                                                  ? "waterMain"
                                                  : (reflection ? "reflectionMain" : "pixelMain"))};
   constexpr VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
@@ -399,7 +403,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   auto test = info<VkPipelineDepthStencilStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
   test.depthTestEnable = VK_TRUE;
-  test.depthWriteEnable = VK_TRUE;
+  test.depthWriteEnable = pass == Pass::mist ? VK_FALSE : VK_TRUE;
   test.depthCompareOp = VK_COMPARE_OP_LESS;
   constexpr std::array states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
                               VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
@@ -414,7 +418,12 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                            VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                            VK_COLOR_COMPONENT_A_BIT;
   }
-  if (pass == Pass::water && gpu.independent_blend) {
+  if (pass == Pass::mist) {
+    // Mist attenuates direct radiance without stamping a disc into the receiver's
+    // normal, AO, depth or indirect lighting. Preserve its ID for temporal rejection.
+    for (std::size_t i = 2; i < blend.size(); ++i) {
+      blend[i].colorWriteMask = 0;
+    }
     auto& target_color = blend[0];
     target_color.blendEnable = VK_TRUE;
     target_color.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;

@@ -385,6 +385,10 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     const VkRect2D full{{}, extent};
     vkCmdSetScissor(gpu.cmd(), 0, 1, &full);
     vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), 0, 1, sizeof(VkDrawIndirectCommand));
+    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, mist_pipeline_);
+    vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), sizeof(VkDrawIndirectCommand), 1,
+                      sizeof(VkDrawIndirectCommand));
+    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, water_pipeline_);
   }
   if (water_->airborne) {
     const VkRect2D full{{}, extent};

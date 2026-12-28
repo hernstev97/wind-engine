@@ -146,9 +146,9 @@ private:
   VkDescriptorSetLayout bindings_{};
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
-  VkPipeline water_pipeline_{}, shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{},
-      projection_{}, ao_{}, composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{},
-      grass_cull_{}, grass_compact_{};
+  VkPipeline water_pipeline_{}, mist_pipeline_{}, shade_{}, sun_{}, reflect_{}, cull_{},
+      sky_pipeline_{}, projection_{}, ao_{}, composite_{}, temporal_{}, grass_draw_{},
+      grass_shadow_{}, grass_cull_{}, grass_compact_{};
 
   void load_materials();
   void upload_materials() const;
@@ -161,7 +161,7 @@ private:
   void create_descriptors();
   void bind_mesh(const Resources& slot, const Mesh& mesh) const;
   void pipelines();
-  enum class Pass : std::uint8_t { shadow, reflection, scene, water, grass, grass_shadow };
+  enum class Pass : std::uint8_t { shadow, reflection, scene, water, mist, grass, grass_shadow };
   void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},
                          std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);

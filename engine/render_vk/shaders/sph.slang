@@ -240,10 +240,10 @@ void sphContact(uint i : SV_DispatchThreadID) {
             uint j = old.x+old.y*p.side;
             float high = ground[j].x;
             float gap = length(float2(cell)-float2(old))*p.dx;
-            if (high-bed>1.5*gap && high>level && ground[j].w>0 && ground[k].w>0) {
+            if (high-bed>1.5*gap && high>level && film[j].y>0 && ground[j].w>0 && ground[k].w>0) {
                 float height = high + max(.003,film[j].y);
                 flights[id] = float4(x,height,.000001);
-                flights[id+p.count] = float4(v,height,0);
+                flights[id+p.count] = float4(v,height,float(j));
                 return;
             }
             if (bed-high>1.5*gap && bed>high+max(0,film[j].y)) {
@@ -287,7 +287,10 @@ void sphGather(uint i : SV_DispatchThreadID) {
         for (uint j=starts[k]; j<end; ++j) {
             float w = poly6((x-particles[j])/p.radius);
             float h = particles[j+2*p.count].y;
-            float eta = particles[j+3*p.count].x+h;
+            float base = particles[j+3*p.count].x;
+            // Do not smooth the pool into the upstream head across an air gap.
+            if (option(2) && abs(base-ground[i].x) > max(.22, 3*p.dx)) w = 0;
+            float eta = base+h;
             a += w*float4(eta,particles[j+p.count],1);
             peak = max(peak,w>0 ? h : 0);
         }
@@ -304,7 +307,7 @@ float4 filterAxis(uint i, bool vertical) {
     float4 a = 0;
     [unroll] for (int j=-12; j<=12; ++j) {
         int at = int(i)+(clamp(x+j,0,int(p.side)-1)-x)*step;
-        if (option(2) && abs(ground[i].x-ground[at].x)>1.5*max(1,abs(j))*p.dx) continue;
+        if (option(2) && abs(ground[i].x-ground[at].x)>max(.22,1.5*max(1,abs(j))*p.dx)) continue;
         a += (vertical ? blurred[at] : gather[at])*exp(-.032*float(j*j));
     }
     return a;
