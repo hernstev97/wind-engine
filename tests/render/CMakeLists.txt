@@ -22,13 +22,15 @@ add_test(NAME editor.cpu_links COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE
 
 # Same headless command as rendercheck. Only the probe executable wraps
 # allocations from the linked application and its static archives.
-if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT WIND_SANITIZER)
-  add_executable(rendercheck_allocations grass_allocations.cpp)
-  wind_target(rendercheck_allocations)
-  target_link_libraries(rendercheck_allocations PRIVATE wind_capture)
+add_executable(rendercheck_allocations grass_allocations.cpp)
+wind_target(rendercheck_allocations)
+target_link_libraries(rendercheck_allocations PRIVATE wind_capture)
+if(NOT WIND_SANITIZER STREQUAL "address,undefined")
   foreach(symbol malloc calloc realloc aligned_alloc posix_memalign _Znwm _Znam _ZnwmSt11align_val_t _ZnamSt11align_val_t)
     target_link_options(rendercheck_allocations PRIVATE "LINKER:--wrap=${symbol}")
   endforeach()
+endif()
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT WIND_SANITIZER)
   add_custom_target(grass-check
     COMMAND "${Python3_EXECUTABLE}" -B scripts/verify_grass.py --bin "$<TARGET_FILE_DIR:rendercheck>"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

@@ -4,9 +4,15 @@
 #include <cstddef>
 #include <span>
 
-// Run the stock rendercheck path with link-time heap interposition. Do
-// not instrument normal builds, the Vulkan driver or validation layers.
+// The Release probe wraps calls from the capture executable and its static
+// archives. A sanitizer build also sees allocations from shared libraries.
 int main(int argc, char** argv) {
+#if __has_feature(address_sanitizer)
+  if (__sanitizer_install_malloc_and_free_hooks([](const volatile void*, std::size_t) { ++calls; },
+                                                [](const volatile void*) {}) <= 0) {
+    return 1;
+  }
+#endif
   return wind::capture::run(std::span(argv, static_cast<std::size_t>(argc)).subspan(1), nullptr,
                             []() noexcept { return calls.load(); });
 }

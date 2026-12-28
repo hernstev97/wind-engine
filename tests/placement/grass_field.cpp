@@ -5,7 +5,11 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <future>
+#include <span>
+#include <vector>
 #include <wind/placement/grass_field.hpp>
 #include <wind/placement/layout.hpp>
 #include <wind/sim/ball.hpp>
@@ -57,12 +61,36 @@ double mean_depth(const placement::GrassField& field, double y) {
   return sum * 1000 / static_cast<double>(n);
 }
 
-void traverse(const world::Snapshot& scene) {
+// Compare the native editor with an independent run that steps Jolt every
+// tick but packs on a different schedule. Read files outside the heap probe.
+std::vector<char> readback(const std::filesystem::path& film, const char* step, std::size_t bytes) {
+  if (film.empty()) {
+    return {};
+  }
+  std::ifstream input(film / step / "grass.std430.bin", std::ios::binary);
+  std::vector<char> data(bytes);
+  require(input.read(data.data(), static_cast<std::streamsize>(bytes)) &&
+              input.peek() == std::char_traits<char>::eof(),
+          "Missing, short or oversized grass readback");
+  return data;
+}
+
+void compare(std::span<const char> captured, const placement::GrassField& grass) {
+  require(captured.empty() || std::ranges::equal(std::as_bytes(captured),
+                                                 std::as_bytes(grass.meadow().instances())),
+          "Captured grass differs from tick-by-tick playback");
+}
+
+void traverse(const world::Snapshot& scene, const std::filesystem::path& film = {}) {
   sim::BallRun ball;
   checked(ball.start(scene, scene.placements.at(0).position));
   placement::GrassField grass;
   checked(grass.build(scene, {}, true));
   scatter(scene, grass);
+  const auto bytes = grass.meadow().instances().size_bytes();
+  compare(readback(film, "opening", bytes), grass);
+  const auto outward = readback(film, "first", bytes);
+  const auto returning = readback(film, "second", bytes);
   const auto before = calls.load();
   require(before > 0, "Allocation hooks not active");
   std::size_t contacts = 0;
@@ -84,6 +112,7 @@ void traverse(const world::Snapshot& scene) {
       checked(grass.pack());
     }
     if (tick == 240 || tick == 500) {
+      compare(tick == 240 ? outward : returning, grass);
       const auto pose = ball.sample();
       checked(pose.status);
       const auto field = grass.read();
@@ -195,14 +224,19 @@ int main(int argc, char** argv) {
               [](const volatile void*, std::size_t) { ++calls; }, [](const volatile void*) {}) > 0,
           "Missing ASan allocation hook");
 #endif
-  require(argc == 3, "Expected scene and test");
+  require(argc == 3 || (argc == 4 && std::string_view(argv[2]) == "evidence"),
+          "Expected scene and test or evidence directory");
   world::World world;
   checked(world.load_file(argv[1]));
   if (std::string_view(argv[2]) == "roll") {
     traverse(*world.snapshot());
   } else if (std::string_view(argv[2]) == "anchors") {
     anchors(*world.snapshot());
-  } else {
+  } else if (std::string_view(argv[2]) == "controls") {
     controls(*world.snapshot());
+  } else {
+    require(argc == 4, "Unknown grass test");
+    traverse(*world.snapshot(), argv[3]);
+    anchors(*world.snapshot());
   }
 }
