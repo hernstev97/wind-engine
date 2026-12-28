@@ -7,6 +7,10 @@
 3. **Triplanar Terrain Shading:** Active from day one so steep slopes and future 3D voxel/SDF cuts never stretch UVs.
 4. **Reference-Lock Verification:** Every visual milestone freezes a target reference image at matched sun angle and gameplay distance. `rendercheck` outputs three synchronized 960×540 views (color PNG, linear Float32 depth in meters, UInt32 object IDs) plus debug passes (Albedo, Roughness, Normal, Lighting) in `< 2.0 s`.
 
+All visual look-development and water test scenes must use the
+[4K CC0 nature library](nature-assets.md) for visible rock, bank and bed
+surfaces. Keep low-poly heightfield blocks and proxy shapes out of beauty views.
+
 ## Phase 0 Hard Gates (Linux / Vulkan 1.3 / RTX 4070 Ti)
 
 | Metric | Pass Threshold |

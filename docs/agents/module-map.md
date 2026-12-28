@@ -69,7 +69,11 @@ integer millimeters in JSON, simulate in meters, use Z up and the XY ground plan
   [`grass_field_tests`](../../tests/placement/grass_field.cpp) checks every
   anchor, the return pass, allocation count, deck masks and edge coordinates.
 
-## Full build only
+## Asset tools and full build
+
+The first two targets and `rock_tests` also build with `WIND_GRAPHICS=OFF`
+and `WIND_IMPORTER=ON`. See [CPU asset setup](nature-assets.md). The remaining
+targets require the full build.
 
 | Target | Interface | Direct links and use |
 | --- | --- | --- |

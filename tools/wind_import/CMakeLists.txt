@@ -25,11 +25,19 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mikk_corrected.c"
 add_library(wind_mikk STATIC "${CMAKE_CURRENT_BINARY_DIR}/mikk_corrected.c")
 target_include_directories(wind_mikk SYSTEM PUBLIC "${deps}/mikktspace")
 
-add_executable(wind_import main.cpp)
+add_executable(wind_import main.cpp lod.cpp)
 wind_target(wind_import)
 target_link_libraries(wind_import PRIVATE wind_assets fastgltf::fastgltf wind_mikk wind_json)
 target_include_directories(wind_import PRIVATE "${PROJECT_SOURCE_DIR}/engine/common")
 if(BUILD_TESTING)
+  add_executable(rock_tests test_proxy.cpp)
+  wind_target(rock_tests)
+  target_link_libraries(rock_tests PRIVATE wind_assets)
+  if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/.cache/pbr/imported")
+    add_test(NAME assets.nature COMMAND "${Python3_EXECUTABLE}" -B
+      "${PROJECT_SOURCE_DIR}/scripts/test_nature_assets.py" "$<TARGET_FILE:wind_import>")
+    add_test(NAME assets.proxy COMMAND rock_tests "${PROJECT_SOURCE_DIR}/.cache/pbr/imported")
+  endif()
   add_test(NAME assets.import COMMAND "${Python3_EXECUTABLE}" -B
     "${PROJECT_SOURCE_DIR}/scripts/test_import.py" "$<TARGET_FILE:wind_import>")
   add_test(NAME assets.cpu_links COMMAND "${Python3_EXECUTABLE}"

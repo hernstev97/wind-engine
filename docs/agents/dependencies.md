@@ -48,6 +48,10 @@ for offline tests. All paths are relative to the checkout.
 
 ## Optional outdoor reference
 
+For the additional [4K CC0 nature group](nature-assets.md), use
+`--cpu-only --with-importer` during dependency setup. This adds only fastgltf,
+simdjson, simdutf, MikkTSpace and SHA-256 to the minimal CPU set.
+
 `python3 scripts/setup_pbr.py` needs the built importer, NumPy and Pillow.
 It uses the [Poly Haven API](https://polyhaven.com/our-api) to fetch about
 92 MiB of [CC0 assets](https://polyhaven.com/license) into `.cache/pbr/source`.

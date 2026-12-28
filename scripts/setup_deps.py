@@ -23,8 +23,9 @@ DEPS = CACHE / "deps"
 ARCHIVES = CACHE / "downloads"
 NOTICES = ROOT / "THIRD_PARTY_NOTICES.md"
 CPU = {"jolt", "json"}
-FULL = CPU | {"sdl", "imgui", "vulkan-headers", "loader", "volk", "vma", "lodepng",
-              "fastgltf", "simdjson", "simdutf", "mikktspace", "sha256", "slang", "validation"}
+IMPORT = {"fastgltf", "simdjson", "simdutf", "mikktspace", "sha256"}
+FULL = CPU | IMPORT | {"sdl", "imgui", "vulkan-headers", "loader", "volk", "vma", "lodepng",
+              "slang", "validation"}
 
 
 def require(condition, message):
@@ -154,6 +155,7 @@ def notice_index(deps):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpu-only", action="store_true", help="only Jolt and nlohmann/json")
+    parser.add_argument("--with-importer", action="store_true", help="include CPU glTF and hashing dependencies")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check-ready", action="store_true", help="check installed trees offline")
     modes.add_argument("--verify-only", action="store_true", help="also verify archives offline")
@@ -178,7 +180,7 @@ def main():
                 and re.fullmatch(r"[0-9a-f]{64}", dep["sha256"])
                 and re.fullmatch(r"[0-9a-f]{64}", dep["tree_sha256"])
                 and dep["url"].startswith("https://"), f"invalid dependency pin for {key}")
-        if args.cpu_only and key not in CPU:
+        if args.cpu_only and key not in CPU and not (args.with_importer and key in IMPORT):
             continue
         tree = DEPS / key
         if not args.check_ready:

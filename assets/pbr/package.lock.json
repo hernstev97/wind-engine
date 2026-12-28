@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "asset_id": "boulder_01",
-  "manifest_sha256": "73bf8917bee44b2a39016d481fbcec21b864ed6ca15bd8f4c2244182049a070b",
+  "manifest_sha256": "b9d692b4fd9035ebeb591e24f279e1654756c2f006e19620a963b91db4a2ff62",
   "mesh_sha256": "ea244dcf4bc546d7da0c1ce7ce5aba4a94aceca04a94157d3ce91f39dcf37fc8",
   "axes": "x,-z,y",
   "material_slot": 0,

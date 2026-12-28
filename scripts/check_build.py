@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from setup_deps import IMPORT
 from build_modules import PROJECT_DIRS, ROOT, SOURCES, arguments, commands, cpu_modules, project_file
 
 STRICT = set("-std=c++20 -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion "
@@ -25,7 +26,8 @@ def check(build, graphics, sanitizer):
         project = project_file(source)
         jolt = source.is_relative_to(ROOT / ".cache/deps/jolt/Jolt")
         if not graphics and source.is_relative_to(ROOT / ".cache/deps") and not jolt:
-            raise ValueError(f"Non-CPU dependency: {source}")
+            if "wind_import" not in cpu.binaries or source.relative_to(ROOT / ".cache/deps").parts[0] not in IMPORT:
+                raise ValueError(f"Non-CPU dependency: {source}")
         if not (project or jolt):
             continue
         args = arguments(entry)

@@ -82,6 +82,12 @@ void inspect(Scan& scan) {
     const auto& c = scan.corners[i];
     expect(c.tangent[3] == scan.corners[i - i % 3].tangent[3], "INVALID_BASIS",
            "mixed tangent handedness within a triangle");
+    if (i % 3 == 0) {
+      const auto a = c.position, b = scan.corners[i + 1].position, d = scan.corners[i + 2].position;
+      const world::Vec3 u{b.x - a.x, b.y - a.y, b.z - a.z}, v{d.x - a.x, d.y - a.y, d.z - a.z};
+      expect(length2({u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x}) > 0,
+             "INVALID_MESH", "degenerate triangle");
+    }
     const auto p = c.position;
     const auto n = c.normal;
     const world::Vec3 t{c.tangent[0], c.tangent[1], c.tangent[2]};
@@ -126,7 +132,7 @@ std::string digest(std::string_view bytes) {
   return result;
 }
 
-world::Status sources(const fs::path& directory, Sources& result) noexcept {
+world::Status sources(const fs::path& directory, Sources& result, std::string_view model) noexcept {
   return checked([&] {
     const auto manifest = read(directory / "manifest.json", 65536, "LICENSE_REQUIRED");
     const auto data = metadata(manifest);
@@ -136,10 +142,20 @@ world::Status sources(const fs::path& directory, Sources& result) noexcept {
            "symlinked source directory");
     Sources candidate;
     candidate.manifest_hash = digest(manifest);
-    for (std::size_t i = 0; i < 2; ++i) {
-      const auto& asset = data.at("assets").at(i);
-      const std::string id = i == 0 ? "boulder_01" : "stony_dirt_path";
-      expect(asset.at("id") == id && asset.at("kind") == (i == 0 ? "model" : "ground") &&
+    if (!model.empty()) {
+      expect(candidate.manifest_hash == WIND_SCAN_MANIFEST, "LICENSE_REQUIRED",
+             "unreviewed nature manifest", model);
+    }
+    const auto& group = data.at(model.empty() || model == "boulder_01" ? "assets" : "nature");
+    for (std::size_t i = 0; i < group.size(); ++i) {
+      const auto& asset = group.at(i);
+      if (!model.empty() && asset.at("id") != model) {
+        continue;
+      }
+      const std::string id =
+          model.empty() ? (i == 0 ? "boulder_01" : "stony_dirt_path") : std::string(model);
+      const bool rock = !model.empty() || i == 0;
+      expect(asset.at("id") == id && asset.at("kind") == (rock ? "model" : "ground") &&
                  asset.value("license", "") == "CC0-1.0" &&
                  asset.value("source_url", "") == "https://polyhaven.com/a/" + id,
              "LICENSE_REQUIRED", "missing CC0 provenance", id);
@@ -147,9 +163,9 @@ world::Status sources(const fs::path& directory, Sources& result) noexcept {
       for (const auto* slot : {"arm", "diff", "nor_gl"}) {
         required.insert("textures/" + id + "_" + slot + "_4k.jpg");
       }
-      if (i == 0) {
-        required.insert("boulder_01.bin");
-        required.insert("boulder_01_4k.gltf");
+      if (rock) {
+        required.insert(id + ".bin");
+        required.insert(id + "_4k.gltf");
       }
       const auto& files = asset.at("files");
       expect(files.is_array(), "LICENSE_REQUIRED", "missing files", id);
@@ -172,6 +188,7 @@ world::Status sources(const fs::path& directory, Sources& result) noexcept {
       }
       expect(required.empty(), "LICENSE_REQUIRED", "incomplete manifest", id);
     }
+    expect(!candidate.gltf.empty(), "LICENSE_REQUIRED", "unknown scan", model);
     result = std::move(candidate);
   });
 }
@@ -198,6 +215,38 @@ world::Status read_mesh(const fs::path& path, std::string_view expected, Scan& r
     std::memcpy(candidate.corners.data(), bytes.data(), bytes.size());
     inspect(candidate);
     result = std::move(candidate);
+  });
+}
+
+world::Status load_rock(const fs::path& imported, std::string_view id, Rock& result) noexcept {
+  return checked([&] {
+    const auto lock = read(imported / "nature.lock.json", 65536, "MISSING_PACK", id);
+    expect(!fs::is_symlink(imported) && digest(lock) == WIND_NATURE_PACKAGE, "ASSET_HASH",
+           "nature lock", id);
+    const auto package = metadata(lock);
+    const auto& files = package.at("files");
+    const auto dir = imported / id;
+    const auto pin = [&](const std::string& name) {
+      return files.at(std::string(id) + "/" + name).get<std::string>();
+    };
+    expect(package.at("manifest_sha256") == WIND_SCAN_MANIFEST &&
+               files.contains(std::string(id) + "/proxy.bin") && !fs::is_symlink(dir),
+           "INVALID_ASSET", "unknown or stale rock", id);
+    Rock next;
+    for (std::size_t i = 0; i < next.levels.size(); ++i) {
+      const auto name = "lod" + std::to_string(i) + ".mesh";
+      auto& scan = next.levels[i];
+      if (auto status = read_mesh(dir / name, pin(name), scan); !status) {
+        throw Failure{std::move(status)};
+      }
+      expect(i == 0 || scan.corners.size() < next.levels[i - 1].corners.size(), "INVALID_MESH",
+             "LOD order", id);
+    }
+    const auto bytes = read(dir / "proxy.bin", sizeof(RockProxy), "INVALID_MESH", id);
+    expect(bytes.size() == sizeof(RockProxy) && digest(bytes) == pin("proxy.bin"), "ASSET_HASH",
+           "proxy", id);
+    std::memcpy(&next.proxy, bytes.data(), sizeof(RockProxy));
+    result = std::move(next);
   });
 }
 
