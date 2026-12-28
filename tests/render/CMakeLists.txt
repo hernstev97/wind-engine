@@ -31,7 +31,7 @@ add_test(NAME editor.cpu_links COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE
 # allocations from the linked application and its static archives.
 add_executable(water_allocations water_allocations.cpp ../../tools/rendercheck/basin.cpp)
 wind_target(water_allocations)
-target_link_libraries(water_allocations PRIVATE wind_capture)
+target_link_libraries(water_allocations PRIVATE wind_capture sim_core)
 add_executable(rendercheck_allocations grass_allocations.cpp)
 wind_target(rendercheck_allocations)
 target_link_libraries(rendercheck_allocations PRIVATE wind_capture)

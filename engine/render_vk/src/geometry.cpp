@@ -458,7 +458,11 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
   if (water) {
     builder.origin = {};
     builder.id = water_id;
-    bool multiple_levels = false;
+    // A second level must not invalidate the selected pond. Other levels
+    // use sky radiance and never sample this projection.
+    if (!snapshot.lakes.empty()) {
+      builder.scene.mirror_level = snapshot.lakes.front().center.z;
+    }
     for (const auto& chunk : snapshot.chunks) {
       if (chunk->water.empty()) {
         continue;
@@ -468,10 +472,9 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       for (const auto& face : chunk->water) {
         for (const auto& vertex : face) {
           const float level = vertex.position.z;
-          if (builder.scene.mirror_level && *builder.scene.mirror_level != level) {
-            multiple_levels = true;
+          if (!builder.scene.mirror_level) {
+            builder.scene.mirror_level = level;
           }
-          builder.scene.mirror_level = level;
           builder.add(vertex.position, z_axis, pool, vertex.depth_m);
           const auto offset = vertex.position - center;
           radius_squared = std::max(radius_squared, dot(offset, offset));
@@ -479,9 +482,7 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       }
       builder.end_draw(center, std::sqrt(radius_squared));
     }
-    // A single planar projection is valid only for coplanar pools. In a scene
-    // with multiple levels, reflect the sky without reusing mismatched geometry.
-    if (multiple_levels) {
+    if (builder.scene.caster_draws == builder.scene.draws.size()) {
       builder.scene.mirror_level.reset();
     }
   }
@@ -525,6 +526,24 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
     builder.origin = {};
     for (std::uint32_t y = 0; y < g.rows; ++y) {
       for (std::uint32_t x = 0; x < g.columns; ++x) {
+        if (data.waves && data.water_tier != WaterTier::off) {
+          if (!x || !y) {
+            continue;
+          }
+          // Four private corners per quad permit a cyclic vertex permutation
+          // when the higher diagonal changes, without rewriting the index buffer.
+          const auto a = static_cast<std::uint32_t>(builder.scene.vertices.size());
+          for (auto c : std::array<std::array<unsigned, 2>, 4>{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}}) {
+            builder.add({static_cast<float>(g.origin_m.x + (x - .5 + c[0]) * g.cell_m),
+                         static_cast<float>(g.origin_m.y + (y - .5 + c[1]) * g.cell_m), 0},
+                        z_axis, pool);
+            auto& v = builder.scene.vertices.back();
+            v.uv = {static_cast<float>(x - 1), static_cast<float>(y - 1)};
+            v.pivot = {static_cast<float>(c[0]), static_cast<float>(c[1]), 0};
+          }
+          indices.insert(indices.end(), {a, a + 1, a + 2, a, a + 2, a + 3});
+          continue;
+        }
         builder.add({static_cast<float>(g.origin_m.x + (x + .5) * g.cell_m),
                      static_cast<float>(g.origin_m.y + (y + .5) * g.cell_m), 0},
                     z_axis, pool);

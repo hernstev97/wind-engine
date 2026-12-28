@@ -61,8 +61,9 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     // deck) have no camera-only correspondence. Reject them on BOTH sides.
     // Refraction and the displaced free surface also have no rigid
     // reprojection. Exclude placement and grass IDs with the same low byte.
-    bool water = (id & 0x600000ffu) == 2;
-    bool reactive = enabled(2048) && (water || id == 7 || (id & 0xc0000000u) == 0xc0000000u);
+    bool water = (id & 0x600000ffu) == 0x82;
+    bool reactive = water || id == 8 ||
+        (enabled(2048) && (id == 7 || (id & 0xc0000000u) == 0xc0000000u));
     bool grass = (id & 0x60000000u) == 0x20000000u;
     float3 color = current[at].rgb;
     float3 detail = 0;

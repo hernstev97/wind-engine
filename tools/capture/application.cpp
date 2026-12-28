@@ -195,6 +195,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       }
       config.terrain.grass = true;
       config.terrain.direct_grass = key == "--direct-grass";
+    } else if (key == "--no-contact-waves") {
+      config.contact_waves = false;
     } else if (key == "--no-wind") {
       config.terrain.wind = false;
     } else if (key == "--no-tracks") {
@@ -298,7 +300,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   if (config.return_trip && !config.bench) {
     invalid("Return trip requires a benchmark");
   }
-  if (config.bench && (config.gpu.single_sample || config.terrain.water_probe)) {
+  if (config.bench &&
+      (!config.contact_waves || config.gpu.single_sample || config.terrain.water_probe)) {
     invalid("Probe readback and forced single sampling are capture controls");
   }
   if (config.bench && (!config.output.empty() || config.freeze || config.verify_motion ||
@@ -409,6 +412,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
                       active.transform(),  model,          tool,
                       active.layout.get(), active.deck(),  active.meadow(),
                       active.robot_frame()};
+  frame.waves = config.contact_waves ? active.waves() : nullptr;
   frame.effects.taa &= config.sequence || (show_tool && !config.freeze && !config.tick);
   brush_visible = tool.tool != render::BrushTool::off;
   if (mode == Capture::display) {
@@ -437,20 +441,13 @@ void Session::offscreen(render::Renderer& renderer) {
     Playback moved;
     require(moved.load(*snapshot, advanced, config.terrain, config.materials));
     render::Readback next;
-    require(renderer.draw({*snapshot,
-                           cameras.front(),
-                           advanced,
-                           config.shadows,
-                           config.effects,
-                           config.terrain,
-                           moved.transform(),
-                           model,
-                           {},
-                           moved.layout.get(),
-                           moved.deck(),
-                           moved.meadow(),
-                           moved.robot_frame()},
-                          &next));
+    render::Frame next_frame{*snapshot,          cameras.front(), advanced,
+                             config.shadows,     config.effects,  config.terrain,
+                             moved.transform(),  model,           {},
+                             moved.layout.get(), moved.deck(),    moved.meadow(),
+                             moved.robot_frame()};
+    next_frame.waves = config.contact_waves ? moved.waves() : nullptr;
+    require(renderer.draw(next_frame, &next));
     const auto ticks = advanced - motion_tick;
     const auto a = preview.pose.body.position;
     const auto b = moved.pose.body.position;
@@ -634,6 +631,7 @@ Json Session::report(const Status& status) const {
       {"caustics", config.terrain.caustics},
       {"meniscus", config.terrain.meniscus},
       {"water_probe", config.terrain.water_probe},
+      {"contact_waves", config.contact_waves},
       {"paths", config.terrain.paths},
       {"crossings", config.terrain.crossings},
       {"draw_bridges", config.terrain.bridges},

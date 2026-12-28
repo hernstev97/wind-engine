@@ -211,7 +211,7 @@ def glints(proof):
     for key, flags in (("gust-film", ()), ("calm-film", ("--no-wind",))):
         movie = proof.out/key/"window.mp4"
         folder = fixed(proof, key, EXAMPLE/"breeze.json", SCENE, "--views", EXAMPLE/"optics.json",
-                       *SUNK, *flags, "--video", movie, height=1080, timeout=120)
+                       *SUNK, "--no-contact-waves", *flags, "--video", movie, height=1080, timeout=120)
         events = rows(folder)
         check(events[2]["camera_pose"] == events[3]["camera_pose"] and
               events[2]["motion_tick"] == 244 and events[3]["motion_tick"] == 276 and

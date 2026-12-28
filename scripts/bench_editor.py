@@ -187,6 +187,11 @@ def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
     for name, first, second in (("water", "reflection", "water"), ("main_view", "water", "scene"),
                                 ("post", "gtao", "composite")):
         times = np.add(passes[first], passes[second])
+        if name == "water":
+            upload = np.asarray(metrics["field_upload_ms"])
+            check(upload.shape == times.shape and np.all((upload >= 0) & (upload <= passes["cull"])),
+                  "Invalid water upload subinterval")
+            times += upload
         check(p95(times) == metrics[f"{name}_p95_ms"], f"Wrong {name} aggregate")
         if name == "post":
             check(np.array_equal(times, metrics["post_ms"]), "Wrong post-processing series")

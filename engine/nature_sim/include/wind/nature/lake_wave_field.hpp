@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -17,11 +18,19 @@ struct LakeGrid {
   std::uint32_t seed{1};
   double air_drag_per_s{1.2};
   bool secondary_waves{true};
+  Vec2 current_m_s{}; // maintained through-flow, separate from perturbation flux
 };
 
 struct BodyContact {
   Vec2 position_m{}, travel_m_s{};
   double radius_m{}, area_m2{}, mass_kg{}, entry_m_s{}; // positive down
+  Vec2 reaction_ns{}; // opposite of the actual horizontal rigid-body impulse
+  double duration_s{step_s}, immersion_m{};
+};
+
+struct WaterSample {
+  Vec2 flow_m_s{};
+  double elevation_m{}, depth_m{};
 };
 
 struct Droplet {
@@ -36,6 +45,7 @@ struct LakeView {
   double courant{};
   std::span<const double> water_depth_m, height_m, velocity_m_s, foam;
   std::span<const Droplet> droplets;
+  std::span<const BodyContact> contacts; // last completed tick
 };
 
 class LakeWaveField {
@@ -48,7 +58,12 @@ public:
 
   // Copies the row-major (+X fastest) still-water depth. Zero is a sealed shore.
   [[nodiscard]] Status reset(LakeGrid grid, std::span<const double> water_depth_m) noexcept;
-  // Submit entry once and horizontal travel each tick. Returns number emitted.
+  [[nodiscard]] WaterSample sample(Vec2 position_m) const noexcept;
+  [[nodiscard]] bool active() const noexcept {
+    return active_;
+  }
+  // Position ends the swept interval. Submit entry only on crossing.
+  // The result counts emitted drops.
   [[nodiscard]] Result<std::size_t> add_body_contact(BodyContact contact) noexcept;
   // The caller owns and advances the shared wind clock.
   [[nodiscard]] Status step(const WindField& wind) noexcept;
@@ -73,6 +88,9 @@ private:
   std::vector<double> depth_, height_, velocity_, foam_;
   Faces east_, north_;
   std::vector<Droplet> drops_;
+  std::array<BodyContact, 128> pending_{}, completed_{};
+  std::size_t pending_count_{}, completed_count_{};
+  bool active_{};
 };
 
 } // namespace wind::nature

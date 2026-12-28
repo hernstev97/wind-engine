@@ -3,7 +3,7 @@
 struct Params {
     uint count, stride; float inverseRadius; uint side;
     float radius, volume, dx, dt;
-    uint reset, blocks;
+    uint reset, blocks, contacts;
 };
 [[vk::push_constant]] ConstantBuffer<Params> p;
 [[vk::binding(0,0)]] StructuredBuffer<float2> seed;
@@ -18,6 +18,8 @@ struct Params {
 [[vk::binding(9,0)]] RWStructuredBuffer<float4> film;
 // WIND-18 read-only producer interface: velocity XY, peak pressure Pa, kernel support.
 [[vk::binding(10,0)]] RWStructuredBuffer<float4> flow;
+
+[[vk::binding(11,0)]] StructuredBuffer<float4> impulses;
 
 static const float gravity = 9.81;
 static const float pi = 3.14159265;
@@ -137,6 +139,18 @@ void sphForce(uint i : SV_DispatchThreadID) {
     // -g grad(h+H), normalized positive Laplacian viscosity and bed drag.
     float2 grad = terrain(x).yz - pressure*(30*p.volume/(pi*p.radius*p.radius*p.radius));
     v += .32*viscosity/max(1,weight) - p.dt*gravity*grad;
+    // Closest point on each swept segment. Split the once-per-tick
+    // impulse over the SPH steps and normalize the quadratic disk kernel.
+    for (uint j=0; j<p.contacts; ++j) {
+        float4 end = impulses[2*j], sweep = impulses[2*j+1];
+        float2 delta = x-end.xy;
+        delta += sweep.xy*saturate(-dot(delta,sweep.xy)/max(1e-8,dot(sweep.xy,sweep.xy)));
+        float2 d = delta/end.z;
+        float w = saturate(1-dot(d,d));
+        float mass = 1000*pi*end.z*end.z*max(.03,idDepth.y)/3;
+        float2 kick = .55*end.w*d + sweep.zw/mass;
+        v += w*w*(60*p.dt)*kick;
+    }
     v /= 1 + p.dt*.65;
     float wave = sqrt(gravity*idDepth.y);
     float cap = max(0,.82*p.radius/p.dt-wave);

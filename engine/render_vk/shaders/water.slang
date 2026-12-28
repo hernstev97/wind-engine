@@ -55,8 +55,22 @@ float viewZ(float d) {
 // opaque sample must already be under water there. Reject clear depth.
 bool below(int2 tap, float level) {
     float z = bedDepth[tap];
-    float slope = rayAt(tap).z + abs(camera.up.z)/(camera.scaleY*imageSize().y);
-    return z < 1 && slope < 0 && camera.eye.z + slope*viewZ(z) < level - .002;
+    float3 ray = rayAt(tap) + camera.up/(camera.scaleY*imageSize().y);
+    float3 hit = camera.eye + ray*viewZ(z);
+    if (z >= 1 || ray.z >= 0) return false;
+    if (terrainEnabled(1024)) {
+        float4 grid = wind[0];
+        float2 q = (hit.xy-grid.xy)/grid.z-.5;
+        uint w,h;
+        shoreField.GetDimensions(w,h);
+        if (terrainEnabled(2048)) h = w;
+        if (any(q<0) || any(q>float2(w-1,h-1))) return false;
+        int2 a = min(int2(q),int2(w,h)-2);
+        float2 f = q-float2(a);
+        int2 last = int2(w,h)-1;
+        level = grid.w + localHead(a,f,last);
+    } else if (terrainEnabled(16384)) level += lakeOffset(hit.xy,level);
+    return hit.z < level - .002;
 }
 
 struct Background {
@@ -72,13 +86,13 @@ Background throughSurface(Varying input, float3 n) {
     float z = viewZ(bedDepth[at]);
     float surfaceZ = dot(input.world - camera.eye, camera.forward);
     float column = max(0, input.world.z - camera.eye.z - ray.z*z);
-    float shore = smoothstep(.01,.19,min(input.wetnessOrDepth,column));
+    float shore = smoothstep(.01,terrainEnabled(4096) ? .06 : .19,min(input.wetnessOrDepth,column));
     float2 tilt = float2(dot(-n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
     float2 shift = tilt * (.165 * imageSize().y * camera.scaleY * shore)
                          * min(.53, column/max(.1,surfaceZ));
     shift = clamp(shift, -14, 14);
     int2 base = at + int2(floor(shift));
-    float level = input.world.z;
+    float level = terrainEnabled(1024) ? input.world.z : input.uv.y;
     bool requested = terrainEnabled(32) && dot(shift,shift) > .0001;
     bool use = false;
     if (requested && all(base >= 0) && all(base+1 < int2(imageSize()))) {
@@ -106,7 +120,7 @@ Background throughSurface(Varying input, float3 n) {
         b.indirect = bedIndirect[at].rgb;
     }
     b.hit = camera.eye + ray*z;
-    b.column = max(0,level-b.hit.z);
+    b.column = max(0,input.world.z-b.hit.z);
     b.path = b.column > 0 ? distance(b.hit,input.world) : 0;
     return b;
 }
@@ -121,7 +135,7 @@ float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
         float spread = .16 + .52*input.uv.x;
         sky = lerp(sunlight[10].rgb,upperSky(dir),smoothstep(-spread,spread,dir.z));
     }
-    if (!terrainEnabled(8) || !enabled(32)) return sky;
+    if (!terrainEnabled(8) || !enabled(32) || abs(input.uv.y-camera.mirrorLevel)>.0005) return sky;
     float2 uv = input.position.xy / float2(imageSize());
     float2 tilt = float2(dot(n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
     // The projected lake scissor includes this maximum excursion.
@@ -161,13 +175,28 @@ float causticGain(Background bed, float strength, float pixel) {
 [shader("fragment")]
 Output waterMain(Varying input, out uint mask : SV_Coverage) {
     mask = 0xffffffffu;
+    if (input.id == 8) {
+        float r2 = dot(input.uv,input.uv);
+        if (r2>1) { mask = 0; return (Output)0; }
+        float3 normal = normalize(camera.right*input.uv.x + camera.up*input.uv.y
+                                  - camera.forward*sqrt(saturate(1-r2)));
+        float glint = pow(saturate(dot(normal,normalize(camera.towardLight-camera.forward))),12);
+        Output drop = (Output)0;
+        drop.direct = float4(float3(.33,.56,.67)*(.55+1.6*r2) + sunlight[9].rgb*(.08+glint),1);
+        drop.normals = drop.geometry = float4(.5*normal+.5,1);
+        drop.albedoRoughness = float4(.73,.88,.95,.08);
+        drop.id = 8;
+        return drop;
+    }
     float3 v = normalize(camera.eye-input.world);
     float pixel = max(length(ddx(input.world)),length(ddy(input.world)));
     float strength, coverage;
     // A centimetre-scale run-up already has an air/water interface.
     // Fade its reflection only within the thin wet/dry transition.
-    float shore = smoothstep(0,terrainEnabled(1024) ? .018 : .14,input.wetnessOrDepth);
+    float shore = smoothstep(0,terrainEnabled(1024) ? .018 :
+                               (terrainEnabled(4096) ? .06 : .14),input.wetnessOrDepth);
     float3 n, geometric = zenith;
+    bool disturbed = false;
     if (terrainEnabled(1024)) {
         float3 face = cross(ddy(input.world),ddx(input.world));
         geometric = normalize(face.z < 0 ? -face : face);
@@ -177,7 +206,17 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
             mask = 0;
             return (Output)0;
         }
-    } else n = ripple(input.world.xy,pixel,shore,strength);
+    } else {
+        n = ripple(input.world.xy,pixel,shore,strength);
+        if (terrainEnabled(16384)) {
+            float2 d = float2(wind[290].z,0);
+            float2 xy = input.world.xy;
+            float2 gradient = float2(lakeOffset(xy+d,input.uv.y)-lakeOffset(xy-d,input.uv.y),
+                                     lakeOffset(xy+d.yx,input.uv.y)-lakeOffset(xy-d.yx,input.uv.y))/(2*d.x);
+            disturbed = any(abs(gradient)>.00001);
+            n = normalize(n-float3(gradient*shore,0));
+        }
+    }
     Background bed = throughSurface(input,n);
     float fade = shore*smoothstep(0,terrainEnabled(1024) ? .018 : .092,bed.column);
     float shadow = sunVisibility(input.world,zenith);
@@ -215,7 +254,10 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     o.geometry = float4(geometric*.5+.5,shadow);
     // Sample-zero proof: ID, Fresnel, lower tap relative to pixel, rejected
     // footprint, sampled footprint, lit caustic and planar environment.
-    o.id = 2u | (uint(round(F*255))<<8) | (uint(bed.offset.x+15)<<16)
+    // Bit 7 is private to fixed surface IDs. Preserve the planar coverage bit.
+    bool reactive = terrainEnabled(1024) || disturbed
+                    || (enabled(2048) && (strength>0 || !terrainEnabled(4096)));
+    o.id = 2u | (uint(reactive)<<7) | (uint(round(F*255))<<8) | (uint(bed.offset.x+15)<<16)
          | (uint(bed.offset.y+15)<<21) | (uint(bed.blocked)<<26)
          | (uint(bed.refracted)<<27) | (uint(gain>.025 && any(bed.direct>.01))<<28)
          | (uint(coverage>.5 && F>0)<<31);

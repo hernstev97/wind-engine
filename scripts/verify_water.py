@@ -29,8 +29,10 @@ class WaterProof(Proof):
 
     def lake(self, label, *extra, cameras="views", tick=244):
         root = self.out/label
+        # WIND-9 checks a planar optical interface, including with a sunk load.
+        # Isolate that pass from contact normals. Live interactions use check_wading.py.
         report, _ = self.capture(SCENE, root, "--views", EXAMPLE/(cameras+".json"),
-                                 "--inputs", PLAYBACK, *SUNK, "--water-probe", *extra, tick=tick)
+                                 "--inputs", PLAYBACK, *SUNK, "--water-probe", "--no-contact-waves", *extra, tick=tick)
         check(report["samples"] == (1 if "--single-sample" in extra else 4) and
               report["motion_tick"] == tick and report["validate_sync"] and report["grass_path"] == "indirect"
               and all(v["grass"]["valid"] >= 100000 for v in report["views"]),

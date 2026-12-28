@@ -60,6 +60,7 @@ public:
   [[nodiscard]] Result<ContactImpulse> advance_tracked() noexcept;
   [[nodiscard]] Result<BallPose> sample() const noexcept;
   // Six slots in stable order for each placed bridge, including released bodies.
+  [[nodiscard]] const nature::LakeWaveField* waves() const noexcept;
   [[nodiscard]] std::span<const PlankPose> planks() const noexcept;
 
 private:

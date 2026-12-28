@@ -35,7 +35,7 @@ Status BallRun::start(const world::Snapshot& snapshot, world::Vec3 center, Launc
     return candidate.status;
   }
   std::array<BodyHandle, Simulation::terrain_capacity> ground;
-  auto decks = bridge ? std::make_unique<detail::Decks>() : nullptr;
+  auto decks = (bridge || !snapshot.lakes.empty()) ? std::make_unique<detail::Decks>() : nullptr;
   if (bridge && launch.mass_kg == 0) {
     launch.mass_kg = mass_kg;
   }
@@ -55,6 +55,10 @@ Status BallRun::start(const world::Snapshot& snapshot, world::Vec3 center, Launc
   return {};
 } catch (...) {
   return {Error::initialization, "Failed to allocate preview"};
+}
+
+const nature::LakeWaveField* BallRun::waves() const noexcept {
+  return decks_ ? decks_->waves.get() : nullptr;
 }
 
 std::span<const PlankPose> BallRun::planks() const noexcept {

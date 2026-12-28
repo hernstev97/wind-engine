@@ -30,8 +30,8 @@ Status LakeWaveField::reset(LakeGrid grid, std::span<const double> water_depth_m
   if (water_depth_m.size() != count || !detail::bounded(grid.origin_m, 5e5) ||
       !detail::within(grid.cell_m, 0.05, 100) ||
       static_cast<double>(std::max(grid.rows, grid.columns)) * grid.cell_m > 4e5 ||
-      !detail::within(grid.level_m, -1e5, 1e5) || !detail::within(grid.damping_per_s, 0, 60) ||
-      !detail::within(grid.air_drag_per_s, 0, 60)) {
+      !detail::bounded(grid.current_m_s, 100) || !detail::within(grid.level_m, -1e5, 1e5) ||
+      !detail::within(grid.damping_per_s, 0, 60) || !detail::within(grid.air_drag_per_s, 0, 60)) {
     return {Error::invalid_input, "Invalid lake parameters"};
   }
   double deepest = 0;
@@ -129,31 +129,85 @@ double LakeWaveField::random_unit() noexcept {
   return static_cast<double>(state_) * 0x1p-32;
 }
 
-Result<std::size_t> LakeWaveField::add_body_contact(BodyContact c) noexcept {
-  if (depth_.empty() || !detail::bounded(c.position_m) || !detail::bounded(c.travel_m_s, 100) ||
-      !detail::within(c.entry_m_s, 0, 100) || !detail::within(c.area_m2, 1e-6, 1e4) ||
-      !detail::within(c.mass_kg, 1e-6, 1e6) || !detail::within(c.radius_m, 0.001, 100)) {
-    return {0, {Error::invalid_input, "Invalid lake contact"}};
+WaterSample LakeWaveField::sample(Vec2 position) const noexcept {
+  if (depth_.empty() || !detail::bounded(position)) {
+    return {};
   }
-  const auto i = cell(c.position_m);
+  const auto i = cell(position);
   if (i == depth_.size() || depth_[i] == 0) {
     return {};
   }
+  const double u = .5 * (east_.speed[i] + (i ? east_.speed[i - 1] : 0));
+  const double v =
+      .5 * (north_.speed[i] + (i >= grid_.columns ? north_.speed[i - grid_.columns] : 0));
+  return {{grid_.current_m_s.x + u, grid_.current_m_s.y + v},
+          grid_.level_m + height_[i],
+          std::max(0., depth_[i] + height_[i])};
+}
 
-  // Inelastic transfer to an effective entrained column. Continuous
-  // forcing replaces the fraction of the footprint swept this tick.
-  c.entry_m_s = clean(c.entry_m_s);
-  c.travel_m_s = {clean(c.travel_m_s.x), clean(c.travel_m_s.y)};
+Result<std::size_t> LakeWaveField::add_body_contact(BodyContact c) noexcept {
+  if (depth_.empty() || !detail::bounded(c.position_m) || !detail::bounded(c.travel_m_s, 100) ||
+      !detail::bounded(c.reaction_ns, 1e8) || !detail::within(c.duration_s, 0, step_s + 1e-8) ||
+      !detail::within(c.immersion_m, 0, 100) || !detail::within(c.entry_m_s, 0, 100) ||
+      !detail::within(c.area_m2, 1e-6, 1e4) || !detail::within(c.mass_kg, 1e-6, 1e6) ||
+      !detail::within(c.radius_m, 0.001, 100)) {
+    return {0, {Error::invalid_input, "Invalid lake contact"}};
+  }
   const double travel = std::hypot(c.travel_m_s.x, c.travel_m_s.y);
-  const double swept = std::min(1., travel * step_s / (2 * c.radius_m));
-  const double column = density_kg_m3 * c.area_m2 * std::min(depth_[i], c.radius_m);
-  const double coupling = c.mass_kg / (c.mass_kg + column);
+  const double steps = std::max(1., std::ceil(travel * c.duration_s / grid_.cell_m));
+  const double swept = std::min(1., travel * c.duration_s / (2 * c.radius_m));
   const double coverage = std::min(1., c.area_m2 / (grid_.cell_m * grid_.cell_m));
-  const double drive = coupling * (c.entry_m_s + travel * swept);
-  // Spread transferred momentum over at least one full-depth cell.
-  const double depth_fraction = std::min(1., c.radius_m / depth_[i]);
-  kick(c.position_m, c.radius_m, 0.1 * coverage * depth_fraction * drive, coverage * drive * 0.25);
+  const double decay = std::exp(-c.immersion_m);
+  double coupling = 0, column = 0;
+  auto i = depth_.size();
+  Vec2 launch{};
+  for (int j = 1; j <= steps; ++j) {
+    const double t = (1 - j / steps) * c.duration_s;
+    const Vec2 p{c.position_m.x - t * c.travel_m_s.x, c.position_m.y - t * c.travel_m_s.y};
+    const auto at = cell(p);
+    if (at == depth_.size() || depth_[at] == 0) {
+      continue;
+    }
+    if (i == depth_.size()) {
+      if (pending_count_ == pending_.size()) {
+        return {0, {Error::capacity, "Too many lake contacts"}};
+      }
+      pending_[pending_count_++] = c;
+      active_ = true;
+      i = at;
+      launch = p;
+      column = density_kg_m3 * c.area_m2 * std::min(depth_[i], c.radius_m);
+      coupling = c.mass_kg / (c.mass_kg + column);
+    }
+    const double drive = decay * coupling * (c.entry_m_s + travel * swept) / steps;
+    const double fraction = std::min(1., c.radius_m / depth_[at]);
+    kick(p, c.radius_m, .1 * coverage * fraction * drive, .25 * coverage * drive);
 
+    // Divide the impulse between the two adjacent wet faces per axis.
+    // Bound the near-field velocity change for unresolved, shallow contacts.
+    const auto react = [&](Faces& faces, std::size_t stride, double impulse) {
+      if (impulse == 0) {
+        return;
+      }
+      const double back = at >= stride ? faces.depth[at - stride] : 0;
+      const double mass = density_kg_m3 * grid_.cell_m * grid_.cell_m * (back + faces.depth[at]);
+      if (mass <= 0) {
+        return;
+      }
+      const double du = std::clamp(impulse / (steps * mass), -.25, .25);
+      if (faces.depth[at] > 0) {
+        faces.speed[at] += du;
+      }
+      if (back > 0) {
+        faces.speed[at - stride] += du;
+      }
+    };
+    react(east_, 1, c.reaction_ns.x);
+    react(north_, grid_.columns, c.reaction_ns.y);
+  }
+  if (i == depth_.size() || c.entry_m_s <= 0) {
+    return {};
+  }
   // Spray needs both a fast impact and appreciable transferred momentum.
   const double impact = coupling * (c.entry_m_s + 0.35 * travel);
   const double impulse_ns = column * impact;
@@ -166,11 +220,10 @@ Result<std::size_t> LakeWaveField::add_body_contact(BodyContact c) noexcept {
     const double angle = 2 * std::numbers::pi * random_unit();
     const double radial = impact * (0.15 + 0.3 * random_unit());
     const double up = impact * (0.35 + 0.4 * random_unit());
-    drops_[cursor_] = {
-        {clean(c.position_m.x), clean(c.position_m.y), clean(grid_.level_m + height_[i])},
-        {clean(radial * std::cos(angle) + 0.25 * c.travel_m_s.x),
-         clean(radial * std::sin(angle) + 0.25 * c.travel_m_s.y), up},
-        5};
+    drops_[cursor_] = {{clean(launch.x), clean(launch.y), clean(grid_.level_m + height_[i])},
+                       {clean(radial * std::cos(angle) + 0.25 * c.travel_m_s.x),
+                        clean(radial * std::sin(angle) + 0.25 * c.travel_m_s.y), up},
+                       5};
     cursor_ = (cursor_ + 1) % drops_.size();
   }
   return {count, {}};
@@ -254,6 +307,13 @@ Status LakeWaveField::step(const WindField& wind) noexcept {
   if (depth_.empty()) {
     return {Error::initialization, "Lake not configured"};
   }
+  completed_count_ = std::exchange(pending_count_, 0);
+  std::copy_n(pending_.begin(), completed_count_, completed_.begin());
+  if (!active_) {
+    landings_ = 0;
+    ++tick_;
+    return {};
+  }
   const double dt = step_s / static_cast<double>(substeps_);
   for (std::size_t s = 0; s < substeps_; ++s) {
     propagate(dt);
@@ -264,6 +324,11 @@ Status LakeWaveField::step(const WindField& wind) noexcept {
   if ((tick_ + 1) % ticks_per_second == 0 && std::ranges::all_of(height_, quiet) &&
       std::ranges::all_of(east_.speed, quiet) && std::ranges::all_of(north_.speed, quiet) &&
       std::ranges::all_of(velocity_, quiet)) {
+    if (std::ranges::all_of(foam_, quiet) &&
+        std::ranges::none_of(drops_, [](const auto& d) { return d.remaining_s > 0; })) {
+      std::ranges::fill(foam_, 0.);
+      active_ = false;
+    }
     for (auto* values : {&height_, &east_.speed, &north_.speed, &velocity_}) {
       std::ranges::fill(*values, 0.);
     }
@@ -274,7 +339,17 @@ Status LakeWaveField::step(const WindField& wind) noexcept {
 }
 
 LakeView LakeWaveField::read() const noexcept {
-  return {grid_, tick_, substeps_, landings_, courant_, depth_, height_, velocity_, foam_, drops_};
+  return {grid_,
+          tick_,
+          substeps_,
+          landings_,
+          courant_,
+          depth_,
+          height_,
+          velocity_,
+          foam_,
+          drops_,
+          std::span(completed_).first(completed_count_)};
 }
 
 double LakeWaveField::energy_j() const noexcept {

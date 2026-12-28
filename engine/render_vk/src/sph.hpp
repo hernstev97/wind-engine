@@ -28,6 +28,7 @@ public:
   Sph& operator=(const Sph&) = delete;
   void init(const Frame& frame, const Geometry& scene);
   void record(const Frame& frame, Image& image, bool audit);
+  void collect_flow(Metrics& metrics) const;
   void unpack(Readback& output) const;
   [[nodiscard]] bool matches(const Frame& frame) const;
 
@@ -37,11 +38,18 @@ private:
     float inverse_radius{};
     std::uint32_t side{};
     float radius{}, volume{}, dx{}, dt{};
-    std::uint32_t reset{}, blocks{};
+    std::uint32_t reset{}, blocks{}, contacts{};
   } p;
   Device& device;
   Buffer seeds, ground, particles, incoming, counts, starts, sums, gather, blurred, film, flow,
-      read;
+      read, impulses;
+  struct Samples {
+    std::unique_ptr<Buffer> buffer;
+    std::array<FlowProbe, 8> probes{};
+    std::size_t count{};
+    std::uint64_t tick{};
+  };
+  std::array<Samples, Device::flight_count> samples;
   VkDescriptorSetLayout bindings{};
   VkDescriptorPool pool{};
   VkDescriptorSet set{};

@@ -52,7 +52,7 @@ def intervals(benchmark):
     for label, a, b in (("water", "snapshot", "surface"), ("scene", "opaque", "resolve")):
         check(np.allclose(np.add(split[a], split[b]), passes[label], rtol=0, atol=1e-8),
               f"Unaccounted GPU work in {label}")
-    total = np.add(passes["reflection"], passes["water"])
+    total = np.add(passes["reflection"], passes["water"])+benchmark["field_upload_ms"]
     return dict(stages_p95_ms={k: p95(v) for k, v in split.items()},
                 lake_plus_frame_resolve_p95_ms=float(p95(total+split["resolve"])))
 

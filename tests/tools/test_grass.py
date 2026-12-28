@@ -129,7 +129,7 @@ class GrassBudgets(unittest.TestCase):
                  ball_y_m=[-10.5]*n, ground_impulse_ns=[4.]*n,
                  min_headroom_bytes=2**31, displacement_m=4, changed_ball_pixels=400,
                  ball_pixels=[300, 240], fps=125, over_33_ms=0, frame_ms=[8.]*n, frame_p99_ms=8.,
-                 water_p95_ms=.5, main_view_p95_ms=1.25, passes_p95_ms=times,
+                 field_upload_ms=[.125]*n, water_p95_ms=.625, main_view_p95_ms=1.25, passes_p95_ms=times,
                  passes_ms={k: [v]*n for k, v in times.items()}, grass_instances=[45000]*n,
                  grass_first=dict(valid=106000, drawn=45000, sampled=29000, pressed=1),
                  grass_last=dict(valid=106000, drawn=45000, sampled=29000, pressed=500,
@@ -145,6 +145,16 @@ class GrassBudgets(unittest.TestCase):
                     vram_budget_bytes=3*2**30, budget_source="VK_EXT_memory_budget", grass_path="indirect",
                     wind=True, tracks=True, transmission=True, gtao=True, shadows=True, samples=4,
                     agx=True, reflections=True, water=True, triplanar=True)
+
+    def test_charge_water_upload_once(self):
+        data = self.series()
+        data["benchmark"]["water_p95_ms"] = .5
+        with self.assertRaisesRegex(RuntimeError, "Wrong water aggregate"):
+            budgets(data, False, True)
+        data = self.series()
+        data["benchmark"]["field_upload_ms"][0] = .26
+        with self.assertRaisesRegex(RuntimeError, "Invalid water upload"):
+            budgets(data, False, True)
 
     def test_sum_the_matched_timestamp_intervals(self):
         data = self.series()

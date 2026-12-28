@@ -7,6 +7,10 @@
 #include <string_view>
 #include <wind/world/terrain.hpp>
 
+namespace wind::nature {
+class LakeWaveField;
+}
+
 namespace wind::sim {
 
 enum class Error : std::uint8_t {
@@ -98,6 +102,8 @@ struct CharacterStep {
 struct WaterPlane {
   world::Vec3 center_m{};
   float radius_m{};
+  nature::LakeWaveField* field{};                   // borrowed for the synchronous step only
+  std::span<const world::FlowProbe> observations{}; // completed samples within 15 cm
 };
 
 // Each simulation has one owner thread. Hand off sampled values to other threads.
@@ -128,8 +134,9 @@ public:
   // One Z-up capsule with a queryable kinematic inner body. Its origin is the
   // base of the lower hemisphere. The solver owns vertical velocity.
   [[nodiscard]] virtual Status add_character(world::Vec3 base_m, float mass_kg) noexcept = 0;
-  [[nodiscard]] virtual Result<CharacterStep> drive_character(world::Vec3 horizontal_m_s,
-                                                              bool jump) noexcept = 0;
+  [[nodiscard]] virtual Result<CharacterStep>
+  drive_character(world::Vec3 horizontal_m_s, bool jump,
+                  std::span<const WaterPlane> water = {}) noexcept = 0;
   [[nodiscard]] virtual std::optional<SupportHit> support_below(world::Vec3 from_m,
                                                                 float range_m) const noexcept = 0;
   // Fraction of the segment that is unobstructed, excluding the character itself.

@@ -9,6 +9,8 @@
 #include <numbers>
 #include <span>
 #include <string_view>
+#include <wind/nature/lake_wave_field.hpp>
+#include <wind/nature/wind_field.hpp>
 #include <wind/placement/layout.hpp>
 #include <wind/sim/ball.hpp>
 
@@ -132,6 +134,56 @@ void strike(double requested, bool reinforced, bool binary) {
               << " measured_ns=" << hit.impulse_ns << " step_allocations=" << allocations << '\n';
   }
   require(allocations == 0, "Heap allocation on contact, release or settle");
+}
+
+void channel() {
+  nature::LakeGrid grid{160, 48, {-4, -1.2}, .05};
+  const std::vector<double> depth(grid.rows * grid.columns, .35);
+  nature::LakeWaveField field;
+  for (double current : {1., 0., -1.}) {
+    grid.current_m_s = {current, 0};
+    checked(field.reset(grid, depth));
+    auto solver = sim::Simulation::create(sim::Simulation::Contacts::deck);
+    checked(solver.status);
+    auto& sim = *solver.value;
+    const auto plank = sim.add_box({{0, 0, 0}, {.22F, .64F, .04F}, 0, true});
+    const auto ball = sim.add_sphere({12, 0, 2}, .25F);
+    checked(plank.status);
+    checked(ball.status);
+    std::array<sim::SupportContact, 1> supports{};
+    supports[0].body = plank.value;
+    supports[0].impulse_ns = .01;
+    checked(sim.release_box(supports[0]));
+    const std::array lake{sim::WaterPlane{{}, 5, &field}};
+    double peak = 0, reaction = 0;
+    const auto start = calls.load();
+    for (int tick = 0; tick < 180; ++tick) {
+      checked(sim.step(ball.value, supports, lake));
+      checked(field.step({}));
+      for (auto h : field.read().height_m) {
+        peak = std::max(peak, std::abs(h));
+      }
+      for (auto c : field.read().contacts) {
+        reaction += c.reaction_ns.x;
+      }
+    }
+    const auto pose = sim.sample(plank.value);
+    checked(pose.status);
+    const auto x = pose.value.position.x;
+    require(start == calls.load(), "channel allocated");
+    std::cout << "current_m_s=" << current << " drift_m=" << x << " peak_m=" << peak
+              << " reaction_ns=" << reaction << '\n';
+    require(current == 0 ? std::abs(x) < .05
+                         : x * current >= .5 && peak > 1e-5 && reaction * current < 0,
+            "drift or reaction");
+  }
+  grid.current_m_s = {};
+  checked(field.reset(grid, depth));
+  checked(field.add_body_contact({{.425, .025}, {48, 0}, .015, .002, 2, 0}).status);
+  checked(field.step({}));
+  for (std::size_t x = 74; x <= 88; ++x) {
+    require(field.read().foam[24 * grid.columns + x] > 0, "sweep gap");
+  }
 }
 
 void hydrostatic() {
@@ -350,6 +402,7 @@ int main(int argc, char** argv) {
     strike(5.1, false, false);
     strike(5.1, true, false);
     hydrostatic();
+    channel();
   } else if (mode == "dump" || mode == "changed") {
     strike(4.9, false, true);
     strike(5.1, mode == "changed", true);

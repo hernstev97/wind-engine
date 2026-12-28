@@ -274,7 +274,8 @@ on a 17 × 17 lattice at 4 m spacing. Simulation time drives the fine slopes
 and sun glints. Schlick reflection uses F0 = 0.02037. A half-resolution
 overscanned mirror covers above-water solids at a single lake level.
 Atmospheric radiance from the Hillaire tables fills missing projected
-coverage and the edges. Several simultaneous levels use the sky alone.
+coverage and the edges. The first authored pond retains its mirror even
+when another level is present. Other levels sample the sky.
 The reflection bypasses screen-space ground occlusion. GTAO still applies
 to transmitted indirect illumination. AgX runs once on the final result.
 
@@ -722,3 +723,52 @@ sum all substeps by hash, scan and sort, density, forces and integration,
 contact, and reconstruction including field copy. The former upload column
 now holds this complete compute interval. The heap probe wraps calls from
 the executable and linked static archives. Driver internals are excluded.
+
+## Wading and current (WIND-17)
+
+Run the offscreen captures in separate, new directories. Allow about 5 GiB
+for raw images. The first capture uses sync validation. The film pair uses
+a continuous 60 Hz clock, 120 ticks of pan, 240 stationary and 120 of pan.
+The extra robot film follows the measured sequence.
+
+```sh
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+$tool wading --headless proof runs/ford
+$tool wading --headless movie runs/ford-film
+$tool wading --headless --no-taa runs/ford-control
+python3 scripts/check_wading.py runs/ford runs/ford-film runs/ford-control
+build/release/bin/bridge_physics impulse
+build/release/bin/water_allocations --headless --validate
+for n in 1 2 3; do
+  build/release/bin/water_allocations --headless --coupled > "runs/coupled-$n.txt"
+done
+```
+
+The two scripted impulses land 0.8 m and 18 ticks apart in a windless
+pond. The boot views use the animated robot and the ball enters under
+gravity. Compare the same tick with spray disabled, the contact field
+removed, and the mirror disabled. The checker uses the projected stem
+edge and an undisturbed rock, reprojects four opaque depth taps against
+the local field, and extrapolates zero-drag spray from an earlier tick.
+Droplets have ID 8. The water ID stays 2 after readback. The internal
+reactive bit excludes displaced water from TAA history. The sharpness
+ratio measures adjacent RGB differences on shared, reactive water
+pixels that change by at least three code values in the reference.
+
+In ordinary Play the first pond runs a 144 × 144 wave grid clipped to
+authored water triangles. Jolt reads its horizontal velocity and sends
+drag impulses back to wet faces. The local velocity increment is limited
+to 0.25 m/s per contact sample. The channel test maintains an imposed
+current. Other levels retain planar buoyancy. Use `--no-contact-waves`
+to isolate WIND-9 optical controls while keeping physics active.
+`--no-wind` alone leaves contact waves intact.
+
+A local particle patch can consume the same swept contacts. Request up
+to eight flow samples per frame. Use the retired tick and revision to
+discard stale probes. The 250k validation run compares depth along the
+same path with and without particle impulses. The 1080p TAA benchmark
+uses 300 warmup and 1,800 measured frames. After two header lines the
+columns in milliseconds are wall time, direct GPU, water including
+compute, simulation, preparation, post and opaque. Check each run against
+the [pass budgets](fidelity-and-benchmarks.md).

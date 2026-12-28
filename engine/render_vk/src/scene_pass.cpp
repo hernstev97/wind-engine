@@ -13,6 +13,7 @@
 #include <span>
 #include <utility>
 #include <vector>
+#include <wind/nature/lake_wave_field.hpp>
 #include <wind/nature/overwash.hpp>
 
 namespace wind::render::detail {
@@ -213,7 +214,20 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   const auto* field = frame.terrain.water ? frame.overwash : nullptr;
+  const auto* waves = frame.terrain.water ? frame.waves : nullptr;
+  const auto lake = waves ? waves->read() : nature::LakeView{};
+  if (waves &&
+      (lake.tick != frame.motion_tick || lake.grid.columns < 2 || lake.grid.rows < 2 ||
+       lake.grid.columns > gpu.properties.limits.maxImageDimension2D ||
+       lake.grid.rows > gpu.properties.limits.maxImageDimension2D || lake.droplets.size() > 256)) {
+    fail(2, "INVALID_LAKE", "Expected a matching pond tick and at most 256 spray slots");
+  }
+  const bool pond = waves && !field;
   const bool sph = frame.terrain.water && frame.water_tier != WaterTier::off;
+  if (frame.flow_queries.size() > gpu.metrics.flow.size() ||
+      (!sph && !frame.flow_queries.empty())) {
+    fail(2, "INVALID_OVERWASH", "Expected up to eight flow probes on a particle patch");
+  }
   if (sph && (!field || field->tick != 0 || field->grid.rows != field->grid.columns ||
               field->grid.rows > 100 || field->grid.cell_m > .13 ||
               !(std::abs(frame.water_sill_m) <= 1000) ||
@@ -250,7 +264,13 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       frames_[(gpu.index + Device::flight_count - 1) % Device::flight_count].mesh;
   auto solver =
       sph && previous && previous->sph && previous->sph->matches(frame) ? previous->sph : nullptr;
-  if (mesh_ && mesh_->grid == grid && mesh_->sph == solver && (!sph || solver) &&
+  const bool crests = sph && waves;
+  if (mesh_ && mesh_->crests == crests && bool(mesh_->waves) == pond &&
+      (!pond || (mesh_->waves->image.dimensions.width == lake.grid.columns &&
+                 mesh_->waves->image.dimensions.height == lake.grid.rows &&
+                 (!frame.terrain.reflections ||
+                  mesh_->mirror_level == static_cast<float>(lake.grid.level_m)))) &&
+      mesh_->grid == grid && mesh_->sph == solver && (!sph || solver) &&
       (!field || (mesh_->field->image.dimensions.width == surface.columns &&
                   mesh_->field->image.dimensions.height == field_rows)) &&
       mesh_->model == frame.model && mesh_->robot == frame.robot.asset &&
@@ -271,6 +291,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
+  next->crests = crests;
   if (field) {
     next->grid = grid;
     next->field = std::make_unique<Texture>(gpu);
@@ -287,6 +308,19 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       next->field->transfer = std::make_unique<Buffer>(gpu);
       next->field->transfer->create(field->cells.size() * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                     Buffer::Memory::upload);
+    }
+  }
+  if (pond) {
+    next->waves = std::make_unique<Texture>(gpu);
+    next->waves->image.create(VK_FORMAT_R32_SFLOAT,
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                              {static_cast<std::uint32_t>(lake.grid.columns),
+                               static_cast<std::uint32_t>(lake.grid.rows)});
+    next->waves->transfer = std::make_unique<Buffer>(gpu);
+    next->waves->transfer->create(lake.height_m.size() * sizeof(float),
+                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Buffer::Memory::upload);
+    if (scene.caster_draws < scene.draws.size()) {
+      scene.mirror_level = static_cast<float>(lake.grid.level_m);
     }
   }
   next->hash = frame.snapshot.world_hash;
@@ -343,6 +377,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   // One revision-local upload for shadow, reflection and scene. The
   // index range follows the vertices in the same device-local block.
   next->transfer = std::make_unique<Buffer>(gpu);
+  next->spray_first = static_cast<std::uint32_t>(scene.vertices.size());
+  if (scene.caster_draws < scene.draws.size()) {
+    for (auto corner : std::array<Vec3, 6>{
+             {{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}}) {
+      Vertex v{};
+      v.position = corner;
+      v.object_id = 8;
+      scene.vertices.push_back(v);
+    }
+  }
   const auto vertices = std::as_bytes(std::span(scene.vertices));
   const auto indices = std::as_bytes(std::span(scene.indices));
   next->index_offset = vertices.size();
@@ -390,7 +434,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     if (!water_) {
       water_ = std::make_unique<Water>(gpu, extent);
     }
-    water_->bound(std::span(scene.vertices).subspan(scene.caster_vertices));
+    water_->bound(
+        std::span(scene.vertices).first(next->spray_first).subspan(scene.caster_vertices));
     next->water_low = water_->low;
     next->water_high = water_->high;
   } else {
@@ -593,7 +638,19 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
     mesh_->grass->prepare(view, *frame.meadow, capture);
   }
+  if (mesh_->crests) {
+    view.terrain_flags |= 8192U;
+  }
+  if (mesh_->waves) {
+    view.terrain_flags |= 4096U;
+  }
   temporal_view(view, frame);
+  // A first splash changes individual samples, not the camera history.
+  // Keep the images resident across that transition, even on dry ticks.
+  const bool disturbed = mesh_->waves && water_ && frame.waves->active();
+  if (disturbed) {
+    view.terrain_flags |= 16384U;
+  }
   if (view.shadows && (view.terrain_flags & 1U)) {
     // At this azimuth the projected ground spans +/-44.8 m. Keep the
     // .6% PCF guard inside the 46 m radius while following the eye.
@@ -651,7 +708,18 @@ void ScenePass::record(const Frame& frame, bool capture) {
   vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
   gpu.flights[gpu.index].profile = !mesh_->sph || capture || frame.water_audit;
   gpu.flights[gpu.index].sph_queries = 0;
-  gpu.flights[gpu.index].time_field = bool(mesh_->field);
+  gpu.flights[gpu.index].time_field = mesh_->field || disturbed;
+  if (water_) {
+    water_->airborne = 0;
+    if (disturbed || (frame.waves && mesh_->field)) {
+      water_->upload_waves(frame, *mesh_);
+    } else if (mesh_->waves && mesh_->waves->image.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+      mesh_->waves->image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    if (disturbed) {
+      vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 14);
+    }
+  }
   if (mesh_->field) {
     if (mesh_->sph) {
       const auto datum = static_cast<float>(frame.overwash->datum_m);
@@ -796,6 +864,10 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   frames_[gpu.index].material_upload.reset();
   gpu.metrics.visible_draws = 0;
   gpu.metrics.ball_visible = false;
+  gpu.metrics.flow_count = 0;
+  if (mesh_->sph) {
+    mesh_->sph->collect_flow(gpu.metrics);
+  }
   if (!gpu.current().profile) {
     return;
   }
@@ -853,12 +925,16 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
         const auto rock = static_cast<std::uint8_t>(id >> 16U);
         const auto raw = id;
         id &= 0xffU;
+        if (id == 0x82U) {
+          id = water_id;
+        }
         if (id == terrain_id || id == rock_id) {
           output->terrain[i] = {mask, rock, 0};
         } else if (id == water_id) {
+          output->terrain[i].reactive = (raw & 0x80U) ? 255 : 0;
           output->terrain[i].reflection = (raw & 0x80000000U) ? 255 : 0;
           if (capture_water_) {
-            output->water_optics[i] = raw;
+            output->water_optics[i] = raw & ~0x80U;
           }
         }
       }

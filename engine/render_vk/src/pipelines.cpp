@@ -79,7 +79,7 @@ void ScenePass::create_descriptors() {
     if (i == 8 || i == 10 || i == 12) {
       access |= VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    if (i == 25 || i == 27 || i == 28 || i == 38) {
+    if (i == 8 || i == 25 || i == 27 || i == 28 || i == 38) {
       access |= VK_SHADER_STAGE_VERTEX_BIT;
     }
     if (i == 43 || i == 36) {
@@ -196,7 +196,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(35, water_ ? water_->depth : shadow);
   buffers[36] = {water_ ? water_->wind.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   image(37, mesh.robot_maps ? mesh.robot_maps->image : sky);
-  image(43, mesh.field ? mesh.field->image : sky);
+  image(43, mesh.field ? mesh.field->image : mesh.waves ? mesh.waves->image : sky);
   if (slot.history.handle) {
     static_assert(Device::flight_count == 2);
     image(39, (&slot == &frames_[0] ? frames_[1] : frames_[0]).history);

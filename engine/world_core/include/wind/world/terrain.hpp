@@ -27,6 +27,11 @@ struct Hit {
 };
 
 // The free surface is separate from the solid faces used for collision and queries.
+struct FlowProbe {
+  Vec3 position_m{}, velocity_m_s{}; // XY sample position and free-surface Z
+  float depth_m{};
+};
+
 struct WaterVertex {
   Vec3 position;
   float depth_m{};
