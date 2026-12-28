@@ -114,7 +114,7 @@ void displace(int2 at, inout Varying result) {
     float2 b = surfaceSample(at-int2(0,1),last);
     float2 t = surfaceSample(at+int2(0,1),last);
     float z = column.x+column.y;
-    if (column.y <= 0) {
+    if (column.y <= 0 && !terrainEnabled(2048)) {
         // Extend the free surface into the bank, never up a dry cliff.
         // Include both diagonal neighbours connected by grid edges. A
         // four-neighbour stencil leaves spikes at diagonal shore crossings.
@@ -233,7 +233,7 @@ void dressedTimber(Varying input, inout Material mat) {
 // never-wetted corners from the contact plane, even on a steep face.
 float4 contact(int2 at) {
     float4 cell = shoreField.Load(int3(at,0));
-    return float4(cell.z,cell.w,1,cell.y) * (cell.w > 0 ? 1 : 0);
+    return float4(cell.z,cell.w,1,max(0,cell.y)) * (cell.w > 0 ? 1 : 0);
 }
 
 float shoreFilm(float3 p, out float immersed) {
@@ -247,7 +247,7 @@ float shoreFilm(float3 p, out float immersed) {
     float2 f = q-float2(a);
     float4 history = contact(a)*(1-max(f.x,f.y)) + contact(a+1)*min(f.x,f.y)
         + contact(a+(f.x>f.y ? int2(1,0) : int2(0,1)))*abs(f.x-f.y);
-    float head = history.x-(p.z-grid.w)*history.z;
+    float head = history.x-(p.z-grid.w-wind[1].w)*history.z;
     // A submerged bed has no second glossy air/water interface. Keep
     // the darkening and the contact record as the free surface recedes.
     immersed = smoothstep(.003,.035,min(head,history.w));

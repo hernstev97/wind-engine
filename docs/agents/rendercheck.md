@@ -645,3 +645,74 @@ For acceptance, supply all three independent timing folders to
 `check_overwash.py` after the proof folder. It prints each measurement
 and exits 3 if any supplied run exceeds a checked budget, including 1 ms
 for water and 1.8 ms for opaque shading. A proof alone checks no timing.
+
+### Particle overwash (WIND-24)
+
+Use Bash and a fresh directory per run. The GPU lock, budget guard and separate
+validation run apply to all tiers. The reference is the unchanged WIND-16
+scene, lighting, camera and initial water volume. The primary dynamic
+benchmark uses native TAA (one raster sample, no upscaling). Omit
+`--water-aa taa` for the separate 4× MSAA comparison. The proof always
+uses one unjittered sample to intersect depth rays through pixel centres.
+
+```sh
+set -e
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+build/release/bin/water_allocations --headless
+"$tool" overwash --headless proof runs/grid
+python3 -B scripts/check_overwash.py runs/grid
+for tier in 64k 128k 250k; do
+  "$tool" overwash --headless views runs/views-$tier --water-particles "$tier" --water-aa taa
+  python3 scripts/preflight_visual.py runs/views-$tier/views --require-id 6 --min-pixels 500
+  "$tool" overwash --headless proof runs/$tier --water-particles "$tier"
+done
+for n in 1 2 3; do
+  for tier in 64k 128k 250k; do
+    "$tool" overwash --headless benchmark runs/bench-$tier-$n --water-particles "$tier" --water-aa taa
+  done
+done
+for tier in 64k 128k 250k; do
+  python3 -B scripts/check_sph.py runs/$tier runs/grid runs/bench-$tier-{1,2,3}
+done
+"$tool" overwash --headless movie runs/film --water-particles 250k --water-aa taa
+```
+
+Set `Frame::water_tier` and supply the immutable tick-zero `overwash` seed
+of a closed square patch (10–13 cm input cells, up to 100 per side, at most
+256 scan blocks, total volume below 200 m³). Submit consecutive motion
+ticks at 60 Hz. A repeated tick draws the same state. Return to tick 0 or
+1 for replay. A new world hash, revision, patch or tier needs a fresh start.
+The patch is fixed in world space near the camera. No moving window,
+gameplay feedback, dynamic obstacle coupling or 3D fluid is provided.
+
+The renderer rasterizes the highest terrain and rock triangles at 3×
+linear resolution. The 238² fixture samples the same triangle diagonal
+at 4 cm intervals. The signed distance uses a six-cell band around the
+solid contour at `water_sill_m` (0.34 m relative to datum by default).
+The lower shelf is mobile bed. Use geometry resolved by this map and keep
+initial columns outside solid walls. Each substep projects inward contact
+onto the tangent. The solver uses two steps for 64k and 128k, three for
+250k, fixed column volume, poly6 density, spiky pressure gradient,
+a normalized positive viscosity kernel, drag and a local Courant speed cap.
+Atomic scatter can reorder equal keys. Compare physical tolerances across
+runs. The CPU remains authoritative for gameplay and the clock.
+
+Following [Solenthaler et al.](https://cgl.ethz.ch/Downloads/Publications/Papers/2011/Sol11b/Sol11b.pdf),
+the display smooths particle density. It filters free-surface elevations
+with support weights and normalizes near banks. Signed clearance extends
+the surface behind dry triangles for the depth test. The RGBA32F field
+carries bed, clearance and the two WIND-16 film channels. The hydraulic
+probe reports nonnegative depths. This display integral can differ from
+the sum of particle volumes. `flow.f32` carries velocity XY in m/s, peak
+hydrostatic pressure in Pa and kernel depth in m. The device buffer is a
+producer for future emitters. No particles leave the patch.
+
+`water_audit` enables timing diagnostics. Only explicit captures copy the
+particle planes and fields to the host. The five float2 planes at impact
+are position from the first vertex, velocity, ID/depth, bed/peak Courant
+number and contact count/peak tangential speed. The six stage timestamps
+sum all substeps by hash, scan and sort, density, forces and integration,
+contact, and reconstruction including field copy. The former upload column
+now holds this complete compute interval. The heap probe wraps calls from
+the executable and linked static archives. Driver internals are excluded.

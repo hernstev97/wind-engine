@@ -39,6 +39,8 @@ struct Camera {
   bool metric_grid{};
 };
 
+enum class WaterTier : std::uint32_t { off = 0, k64 = 64000, k128 = 128000, k250 = 250000 };
+
 enum class Quality : std::uint8_t { fast, native, ultra_hd };
 
 struct Options {
@@ -67,6 +69,7 @@ struct Metrics {
   std::uint32_t taa_frames{}, taa_resets{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{};
+  std::array<double, 6> sph_ms{}; // hash, sort, density, integration, contact, reconstruction
   double field_upload_ms{}, opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
   bool ball_visible{};
   // Cull, shadow, reflection, snapshot + water, scene + resolve, GTAO, composition.
@@ -125,7 +128,11 @@ struct Frame {
   const placement::MeadowInstancePacker* meadow{};
   RobotFrame robot{};
   const nature::OverwashView* overwash{}; // replaces the planar lake for this frame
-  bool freeze_at_preset{};                // Software pause source at the startup dimensions.
+  WaterTier water_tier{WaterTier::off};   // overwash provides the revision-local seed at tick zero
+  float water_sill_m{.34F};               // solid contour relative to datum
+  float contact_offset_m{};               // wetting-plane negative control
+  bool water_audit{};      // enable profiling, particle probes only on explicit capture
+  bool freeze_at_preset{}; // Software pause source at the startup dimensions.
 };
 
 struct TerrainSample {
@@ -136,6 +143,9 @@ struct TerrainSample {
 // camera.
 struct Readback {
   std::uint32_t cols{}, rows{}, presented_cols{}, presented_rows{};
+  float particle_volume_m3{};
+  std::vector<std::array<float, 2>> columns;
+  std::vector<std::array<float, 4>> shore, flow;
   GrassMetrics grass{};
   std::vector<std::uint32_t> grass_ids, grass_reference, grass_drawn;
   std::vector<std::uint32_t> grass_detail_reference, grass_detail_drawn;

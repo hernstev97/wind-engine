@@ -4,6 +4,7 @@
 #include "shaders/grassCompact.hpp"
 #include "shaders/grassCull.hpp"
 #include "shaders/taaMain.hpp"
+#include "sph.hpp"
 
 #include <algorithm>
 #include <array>
@@ -212,7 +213,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   const auto* field = frame.terrain.water ? frame.overwash : nullptr;
+  const bool sph = frame.terrain.water && frame.water_tier != WaterTier::off;
+  if (sph && (!field || field->tick != 0 || field->grid.rows != field->grid.columns ||
+              field->grid.rows > 100 || field->grid.cell_m > .13 ||
+              !(std::abs(frame.water_sill_m) <= 1000) ||
+              (frame.water_tier != WaterTier::k64 && frame.water_tier != WaterTier::k128 &&
+               frame.water_tier != WaterTier::k250))) {
+    fail(2, "INVALID_OVERWASH", "Expected a closed local square patch and tick-zero seed");
+  }
   Vec3 grid{};
+  nature::WaterGrid surface{};
   if (field) {
     const auto& g = field->grid;
     if (g.columns < 2 || g.rows < 2 || g.rows > nature::ShallowWater::max_cells / g.columns ||
@@ -220,7 +230,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
         g.rows > gpu.properties.limits.maxImageDimension2D ||
         field->cells.size() != g.rows * g.columns || !(g.cell_m >= .1 && g.cell_m <= 100) ||
         !(std::abs(g.origin_m.x) <= 1e8 && std::abs(g.origin_m.y) <= 1e8) ||
-        !(std::abs(field->datum_m) <= 101024) || field->tick != frame.motion_tick ||
+        !(std::abs(field->datum_m) <= 101024) || (!sph && field->tick != frame.motion_tick) ||
         field->revision != frame.snapshot.revision) {
       fail(2, "INVALID_OVERWASH", "Expected a matching water grid, revision and tick");
     }
@@ -231,12 +241,17 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
         fail(2, "INVALID_OVERWASH", "Invalid local water column or film");
       }
     }
-    grid = {static_cast<float>(g.origin_m.x), static_cast<float>(g.origin_m.y),
-            static_cast<float>(g.cell_m)};
+    surface = surface_grid(frame);
+    grid = {static_cast<float>(surface.origin_m.x), static_cast<float>(surface.origin_m.y),
+            static_cast<float>(surface.cell_m)};
   }
-  if (mesh_ && mesh_->grid == grid &&
-      (!field || (mesh_->field->image.dimensions.width == field->grid.columns &&
-                  mesh_->field->image.dimensions.height == field->grid.rows)) &&
+  const auto& previous =
+      frames_[(gpu.index + Device::flight_count - 1) % Device::flight_count].mesh;
+  auto solver =
+      sph && previous && previous->sph && previous->sph->matches(frame) ? previous->sph : nullptr;
+  if (mesh_ && mesh_->grid == grid && mesh_->sph == solver && (!sph || solver) &&
+      (!field || (mesh_->field->image.dimensions.width == surface.columns &&
+                  mesh_->field->image.dimensions.height == surface.rows)) &&
       mesh_->model == frame.model && mesh_->robot == frame.robot.asset &&
       mesh_->hash == frame.snapshot.world_hash && mesh_->draw_robot == frame.effects.draw_robot &&
       mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
@@ -258,12 +273,21 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (field) {
     next->grid = grid;
     next->field = std::make_unique<Texture>(gpu);
-    next->field->image.create(hdr, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                              {static_cast<std::uint32_t>(field->grid.columns),
-                               static_cast<std::uint32_t>(field->grid.rows)});
-    next->field->transfer = std::make_unique<Buffer>(gpu);
-    next->field->transfer->create(field->cells.size() * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                  Buffer::Memory::upload);
+    next->field->image.create(
+        sph ? VK_FORMAT_R32G32B32A32_SFLOAT : hdr,
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        {static_cast<std::uint32_t>(surface.columns), static_cast<std::uint32_t>(surface.rows)});
+    if (sph) {
+      if (!solver) {
+        solver = std::make_shared<Sph>(gpu);
+        solver->init(frame, scene);
+      }
+      next->sph = std::move(solver);
+    } else {
+      next->field->transfer = std::make_unique<Buffer>(gpu);
+      next->field->transfer->create(field->cells.size() * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                    Buffer::Memory::upload);
+    }
   }
   next->hash = frame.snapshot.world_hash;
   next->model = frame.model;
@@ -625,9 +649,25 @@ void ScenePass::record(const Frame& frame, bool capture) {
   // otherwise charge the end of the preceding flight to this frame's cull.
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 0);
   vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
+  gpu.flights[gpu.index].profile = !mesh_->sph || capture || frame.water_audit;
+  gpu.flights[gpu.index].sph_queries = 0;
   gpu.flights[gpu.index].time_field = bool(mesh_->field);
   if (mesh_->field) {
-    water_->upload_field(*frame.overwash, *mesh_);
+    if (mesh_->sph) {
+      const auto datum = static_cast<float>(frame.overwash->datum_m);
+      const std::array<float, 4> mapping{mesh_->grid.x, mesh_->grid.y, mesh_->grid.z, datum};
+      water_->wind.upload(std::as_bytes(std::span(mapping)));
+      const std::array<float, 4> control{0, 0, 0, frame.contact_offset_m};
+      water_->wind.upload(std::as_bytes(std::span(control)), sizeof(mapping));
+      water_->low.z = datum - 1024;
+      water_->high.z = datum + 2024;
+      const std::array sphere{water_->low.x, water_->low.y, datum, 2048.F};
+      mesh_->bounds.upload(std::as_bytes(std::span(sphere)), mesh_->caster_draws * sizeof(Draw));
+      mesh_->sph->record(frame, mesh_->field->image, capture && frame.water_audit);
+      vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
+    } else {
+      water_->upload_field(*frame.overwash, *mesh_);
+    }
     vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 14);
   }
   if (mesh_->transfer) {
@@ -754,9 +794,12 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
     mesh_->robot_maps->transfer.reset();
   }
   frames_[gpu.index].material_upload.reset();
-  mesh_->commands.invalidate();
   gpu.metrics.visible_draws = 0;
   gpu.metrics.ball_visible = false;
+  if (!gpu.current().profile) {
+    return;
+  }
+  mesh_->commands.invalidate();
   const auto* bytes = static_cast<const std::byte*>(mesh_->commands.mapped);
   for (std::uint32_t i = 0; i < mesh_->draw_count; ++i) {
     VkDrawIndexedIndirectCommand command{};
@@ -771,6 +814,9 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
       mesh_->grass->finish(meadow, nullptr);
     }
     return;
+  }
+  if (mesh_->sph) {
+    mesh_->sph->unpack(*output);
   }
   output->cols = extent.width;
   output->rows = extent.height;

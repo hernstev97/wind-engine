@@ -24,6 +24,7 @@ inline constexpr VkShaderStageFlags stages = VkShaderStageFlags{VK_SHADER_STAGE_
 
 [[nodiscard]] VkRenderingAttachmentInfo attachment(const Image& image);
 
+class Sph;
 struct ScenePass final {
   explicit ScenePass(Device& device);
   ~ScenePass();
@@ -65,6 +66,7 @@ private:
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
     std::unique_ptr<Texture> field;
+    std::shared_ptr<Sph> sph;
     Vec3 grid{}; // first corner XY and spacing
     std::shared_ptr<Texture> texture;
     std::shared_ptr<const RobotAsset> robot;

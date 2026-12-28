@@ -35,11 +35,22 @@ struct Run {
   std::vector<std::uint32_t> baseline;
   Clock::time_point edit_start{};
   double first_pixels_ms{};
-  Run(fs::path folder, bool validate, bool views) : out(std::move(folder)) {
+  render::WaterTier tier{};
+  std::uint64_t tick{};
+  bool audit{}, temporal{};
+  void advance(Basin& b) {
+    if (tier == render::WaterTier::off) {
+      b.advance();
+    } else {
+      ++tick;
+    }
+  }
+  Run(fs::path folder, bool validate, bool views, bool taa)
+      : out(std::move(folder)), temporal(taa) {
     render::Options options;
     options.validation = validate;
     options.image_height = views ? 540 : 1080;
-    options.single_sample = validate && !views;
+    options.single_sample = (validate && !views) || temporal;
     checked(renderer.start(lock, options, metrics));
     if (!fs::create_directories(out)) {
       throw std::runtime_error("Use a fresh output directory");
@@ -48,11 +59,15 @@ struct Run {
   void draw(const Basin& basin, Shot* shot = nullptr, bool wet = true,
             const nature::OverwashView* control = nullptr) {
     const auto state = control ? *control : basin.water.read();
-    render::Frame frame{basin.scene, shot ? shot->camera : hero, state.tick};
+    render::Frame frame{basin.scene, shot ? shot->camera : hero,
+                        tier == render::WaterTier::off ? state.tick : tick};
+    frame.water_tier = tier;
+    frame.water_audit = audit;
+    frame.contact_offset_m = control && tier != render::WaterTier::off ? -1.F : 0.F;
     frame.overwash = &state;
     frame.terrain.wind = frame.terrain.meniscus = frame.terrain.caustics = false;
     frame.terrain.wetness = wet;
-    frame.effects.taa = false;
+    frame.effects.taa = temporal;
     frame.effects.sun_elevation_deg = 31;
     checked(renderer.draw(frame, shot ? &shot->image : nullptr));
     if (shot) {
@@ -85,7 +100,7 @@ struct Run {
     const auto state = control ? *control : b.water.read();
     Json report = {{"world_hash", b.scene.world_hash},
                    {"revision", state.revision},
-                   {"motion_tick", state.tick},
+                   {"motion_tick", tier == render::WaterTier::off ? state.tick : tick},
                    {"wetness", wet},
                    {"samples", metrics.samples},
                    {"wind", false},
@@ -93,6 +108,24 @@ struct Run {
     (void)write_capture(out / label, views, report, start);
     std::ofstream file(out / label / "field.f32", std::ios::binary);
     file.exceptions(std::ios::failbit | std::ios::badbit);
+    if (tier != render::WaterTier::off) {
+      const auto& image = shots.front().image;
+      const auto write = [](auto& out_file, const auto& values) {
+        const auto bytes = std::as_bytes(std::span(values));
+        out_file.write(reinterpret_cast<const char*>(bytes.data()),
+                       static_cast<std::streamsize>(bytes.size()));
+      };
+      write(file, image.shore);
+      std::ofstream flow(out / label / "flow.f32", std::ios::binary);
+      flow.exceptions(std::ios::failbit | std::ios::badbit);
+      write(flow, image.flow);
+      if (label == "impact") {
+        std::ofstream ids(out / label / "particles.f32", std::ios::binary);
+        ids.exceptions(std::ios::failbit | std::ios::badbit);
+        write(ids, image.columns);
+      }
+      return;
+    }
     static_assert(sizeof(nature::ShoreCell) == 16);
     file.write(reinterpret_cast<const char*>(state.cells.data()),
                static_cast<std::streamsize>(state.cells.size_bytes()));
@@ -102,6 +135,7 @@ struct Run {
     auto stale = basin.water.read();
     ++stale.revision;
     render::Frame bad{basin.scene, hero};
+    bad.water_tier = tier;
     bad.overwash = &stale;
     bad.effects.taa = false;
     const auto rejected = renderer.draw(bad);
@@ -122,9 +156,14 @@ struct Run {
     Shot sweep{};
     sweep.camera = hero;
     std::vector<unsigned char> coverage(std::size_t{1920} * 1080);
+    const auto count = static_cast<std::size_t>(tier);
+    std::vector<bool> seen(count);
+    double max_render_error = 0, fastest = 0;
+    float slip = 0;
+    std::uint64_t contacts = 0;
     for (int t = 0; t <= 600; ++t) {
       if (t) {
-        basin.advance();
+        advance(basin);
       }
       // Accumulate every tick, including the first impact between stills.
       draw(basin, &sweep);
@@ -133,20 +172,70 @@ struct Run {
           coverage[i] = 1;
         }
       }
-      const auto v = basin.water.water();
-      for (double d : v.depth_m) {
-        if (!std::isfinite(d)) {
-          throw std::runtime_error("Nonfinite depth");
-        }
-        if (d < 0) {
-          ++negative;
-        }
-      }
-      cfl = std::max(cfl, v.stats.max_courant);
-      drift = std::max(drift, std::abs(volume() / initial - 1));
       const auto state = basin.water.read();
-      history.write(reinterpret_cast<const char*>(state.cells.data()),
-                    static_cast<std::streamsize>(state.cells.size_bytes()));
+      if (count) {
+        const auto& image = sweep.image;
+        std::fill(seen.begin(), seen.end(), false);
+        if (image.columns.size() != 5 * count || !(image.particle_volume_m3 > 0)) {
+          throw std::runtime_error("Missing particle diagnostics");
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+          const auto [x, y] = image.columns[i];
+          const auto [vx, vy] = image.columns[i + count];
+          const auto [id, h] = image.columns[i + 2 * count];
+          const auto [bed, courant] = image.columns[i + 3 * count];
+          const auto [hits, tangent] = image.columns[i + 4 * count];
+          if (!(std::isfinite(hits + tangent) && hits >= 0 && hits <= 1800 && courant <= .82001F)) {
+            throw std::runtime_error("Invalid collision or CFL");
+          }
+          if (t == 600) {
+            contacts += static_cast<std::uint64_t>(hits);
+            slip = std::max(slip, tangent);
+          }
+          if (!(std::isfinite(x + y + vx + vy + h + bed + courant) && h > 0 && x >= 0 && y >= 0 &&
+                x <= 9.481F && y <= 9.481F && id >= 0 && id < static_cast<float>(count) &&
+                std::floor(id) == id && !seen[static_cast<std::size_t>(id)])) {
+            throw std::runtime_error("Invalid, lost or duplicate particle");
+          }
+          seen[static_cast<std::size_t>(id)] = true;
+          cfl = std::max(cfl, static_cast<double>(courant));
+          fastest = std::max(fastest, static_cast<double>(std::hypot(vx, vy)));
+        }
+        const double mass =
+            static_cast<double>(std::ranges::count(seen, true)) * image.particle_volume_m3;
+        if (!t) {
+          report["particle_m3"] = mass;
+        }
+        drift = std::max(drift, std::abs(mass / report.at("particle_m3").get<double>() - 1));
+        double sum = 0;
+        for (std::size_t i = 0; i < image.shore.size(); ++i) {
+          const auto& cell = image.shore[i];
+          const auto& v = image.flow[i];
+          if (!std::isfinite(cell[0] + cell[1] + cell[2] + cell[3] + v[0] + v[1] + v[2] + v[3]) ||
+              cell[1] < 0) {
+            throw std::runtime_error("Invalid reconstructed column");
+          }
+          sum += cell[1];
+        }
+        max_render_error = std::max(max_render_error, std::abs(sum * .04 * .04 / mass - 1));
+        history.write(reinterpret_cast<const char*>(image.shore.data()),
+                      static_cast<std::streamsize>(image.shore.size() * 16));
+      } else {
+        const auto v = basin.water.water();
+        for (double d : v.depth_m) {
+          if (!std::isfinite(d)) {
+            throw std::runtime_error("Nonfinite depth");
+          }
+          if (d < 0) {
+            ++negative;
+          }
+        }
+        cfl = std::max(cfl, v.stats.max_courant);
+        drift = std::max(drift, std::abs(volume() / initial - 1));
+
+        history.write(reinterpret_cast<const char*>(state.cells.data()),
+                      static_cast<std::streamsize>(state.cells.size_bytes()));
+      }
       if (t == 0) {
         capture(basin, "before");
       }
@@ -173,6 +262,13 @@ struct Run {
         capture(basin, "late");
       }
     }
+    if (count) {
+      capture(basin, "settled");
+      report["contacts"] = contacts;
+      report["max_slip_m_s"] = slip;
+      report["max_render_error"] = max_render_error;
+      report["fastest_m_s"] = fastest;
+    }
     report["physics"] = {{"ticks", 600},
                          {"negative", negative},
                          {"cfl", cfl},
@@ -184,8 +280,12 @@ struct Run {
                static_cast<std::streamsize>(coverage.size()));
     edit_start = Clock::now();
     Basin moved(18);
+    tick = 0;
     for (int t = 0; t < 36; ++t) {
-      moved.advance();
+      advance(moved);
+      if (count) {
+        draw(moved);
+      }
     }
     capture(moved, "moved", true, true);
     report["e2e_change_to_png_ms"] = ms(edit_start);
@@ -198,7 +298,7 @@ struct Run {
     shot.camera = hero;
     for (int t = 0; t < 480; ++t) {
       if (t) {
-        b.advance();
+        advance(b);
       }
       draw(b, &shot);
       const auto bytes = std::as_bytes(std::span(shot.image.rgba));
@@ -209,8 +309,9 @@ struct Run {
   void benchmark(Basin& b, Json& report) {
     std::array cycles{Basin(0), Basin(0), Basin(0)};
     std::vector<std::array<double, 8>> samples(1800);
+    std::vector<std::array<double, 6>> stages(1800);
     for (int i = 0; i < 300; ++i) {
-      b.advance();
+      advance(b);
       draw(b);
     }
     checked(renderer.collect());
@@ -218,6 +319,7 @@ struct Run {
     std::size_t done = 0;
     const auto record = [&] {
       auto& row = samples.at(done++);
+      stages[done - 1] = metrics.sph_ms;
       row[1] = metrics.gpu_ms;
       row[2] = metrics.field_upload_ms;
       row[3] = metrics.snapshot_ms;
@@ -226,9 +328,12 @@ struct Run {
     };
     const auto start = Clock::now();
     for (std::size_t i = 0; i < samples.size(); ++i) {
+      if (i % 600 == 0) {
+        tick = 0;
+      }
       auto& basin = cycles.at(i / 600);
       const auto begin = Clock::now();
-      basin.advance();
+      advance(basin);
       samples[i][6] = ms(begin);
       draw(basin);
       samples[i][0] = ms(begin);
@@ -242,26 +347,57 @@ struct Run {
       record();
     }
     report["fps"] = 1800000 / ms(start);
+    if (tier != render::WaterTier::off) {
+      report["stages_ms"] = stages;
+    }
     report["timings_ms"] = samples;
   }
 };
 } // namespace
 
 int overwash(std::span<char*> args) try {
-  if (args.size() != 4 || std::string_view(args[1]) != "--headless") {
+  const bool taa = args.size() == 8 && std::string_view(args[6]) == "--water-aa" &&
+                   std::string_view(args[7]) == "taa";
+  if (taa) {
+    args = args.first(6);
+  }
+  if ((args.size() != 4 && args.size() != 6) || std::string_view(args[1]) != "--headless") {
     return 2;
   }
   const std::string_view mode = args[2];
   if (mode != "proof" && mode != "movie" && mode != "benchmark" && mode != "views") {
     return 2;
   }
+  render::WaterTier tier{};
+  if (args.size() == 6) {
+    if (std::string_view(args[4]) != "--water-particles") {
+      return 2;
+    }
+    const std::string_view quality = args[5];
+    if (quality == "64k") {
+      tier = render::WaterTier::k64;
+    } else if (quality == "128k") {
+      tier = render::WaterTier::k128;
+    } else if (quality == "250k") {
+      tier = render::WaterTier::k250;
+    } else {
+      return 2;
+    }
+  }
   const bool validate = mode == "proof" || mode == "views";
-  Run run(args[3], validate, mode == "views");
+  if (taa && mode == "proof") {
+    return 2;
+  }
+  Run run(args[3], validate, mode == "views", taa);
+  run.tier = tier;
+  run.audit = tier != render::WaterTier::off && mode != "movie";
   Json report = {{"mode", mode},
+                 {"particles", static_cast<std::uint32_t>(tier)},
+                 {"taa", taa},
                  {"binary", binary_hash()},
                  {"half_life_ticks", half_life_ticks},
-                 {"spacing_m", spacing},
-                 {"side", side}};
+                 {"spacing_m", tier != render::WaterTier::off ? spacing / 3 : spacing},
+                 {"side", tier != render::WaterTier::off ? side * 3 - 2 : side}};
   Basin b(0);
   if (mode == "proof") {
     run.proof(report);
@@ -274,7 +410,10 @@ int overwash(std::span<char*> args) try {
   }
   if (mode == "views") {
     for (int i = 0; i < crest; ++i) {
-      b.advance();
+      run.advance(b);
+      if (run.audit) {
+        run.draw(b);
+      }
     }
     run.capture(b, "views", true, true);
   }
@@ -282,6 +421,7 @@ int overwash(std::span<char*> args) try {
   const auto& m = run.metrics;
   report.update(Json{{"device", m.device},
                      {"samples", m.samples},
+                     {"taa_frames", m.taa_frames},
                      {"validation", m.validate_sync},
                      {"errors", m.validation_errors},
                      {"warnings", m.validation_warnings},
