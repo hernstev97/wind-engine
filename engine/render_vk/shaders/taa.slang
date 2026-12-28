@@ -58,6 +58,21 @@ float3 limitedSlope(float3 left, float3 center, float3 right) {
     return select(a*b > 0, sign(a)*min(abs(a+b)*.5, 2*min(abs(a),abs(b))), 0);
 }
 
+// Ignore the per-pixel optical diagnostics in the packed surface ID.
+uint surfaceClass(uint id) {
+    if ((id & 0x60000000u) != 0) return id;
+    uint surface = id & 255;
+    return surface == 0x82 || surface == 9 || surface == 10 ? 2 : surface;
+}
+
+// Average subpixel coverage in a bounded radiance space. A sun glint
+// should not carry hundreds of times the weight of the adjacent rock.
+float3 coverageMix(float3 a, float3 b, float weight) {
+    float x = dot(a,float3(.25,.5,.25)), y = dot(b,float3(.25,.5,.25));
+    float wa = (1-weight)*(.18+y), wb = weight*(.18+x);
+    return lerp(a,b,wb/(wa+wb));
+}
+
 [shader("compute")]
 [numthreads(16,8,1)]
 void taaMain(uint2 at : SV_DispatchThreadID) {
@@ -75,7 +90,41 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     bool grass = (id & 0x60000000u) == 0x20000000u;
     float3 color = current[at].rgb;
     float3 detail = 0;
-    if (enabled(1024) && reactive) {
+    bool liquid = water || id == 9 || id == 10;
+    float tagOut = reactive ? (liquid ? -2048 : -4096) : (grass ? -z : z);
+    uint kind = surfaceClass(id);
+    bool resolved = enabled(4096) && !enabled(8192);
+    if (enabled(1024) && enabled(4096) && enabled(8192) &&
+        (liquid || kind == 1 || kind == 6 || id == 0)) {
+        // At a fixed camera the unjittered footprint is exactly one texel.
+        // A silhouette can alternate between water and rock every frame.
+        // Keep both contributors, but never moving object history.
+        int2 p = int2(at), last = int2(imageSize())-1;
+        int2 l = max(0,p-int2(1,0)), r = min(last,p+int2(1,0));
+        int2 b = max(0,p-int2(0,1)), t = min(last,p+int2(0,1));
+        float3 left = current[l].rgb, right = current[r].rgb;
+        float3 bottom = current[b].rgb, top = current[t].rgb;
+        float2 offset = float2(int(camera.features << 8) >> 24, int(camera.features) >> 24) / 256.0;
+        float3 fresh = max(0,color + limitedSlope(left,color,right)*offset.x
+                                   + limitedSlope(bottom,color,top)*offset.y);
+        float4 old = history[at];
+        bool edge = surfaceClass(objectId[l]) != kind || surfaceClass(objectId[r]) != kind ||
+                    surfaceClass(objectId[b]) != kind || surfaceClass(objectId[t]) != kind;
+        bool valid = old.a == -2048 || old.a > 0;
+        bool crossing = liquid != (old.a == -2048);
+        if ((edge || crossing) && valid) {
+            color = coverageMix(color,old.rgb,.92);
+        } else if (liquid && old.a == -2048) {
+            // Moving foam keeps its instantaneous slope. Only very large
+            // radiance discontinuities need additional temporal support.
+            float a = dot(fresh,float3(.25,.5,.25)), h = dot(old.rgb,float3(.25,.5,.25));
+            float jump = abs(a-h)/(.05+a+h);
+            color = coverageMix(fresh,old.rgb,.89*smoothstep(.20,.54,jump));
+        } else if (!liquid && old.a > 0) {
+            color = coverageMix(fresh,old.rgb,.86);
+            detail = .16*(color-min(.25*(left+right+bottom+top),2*color));
+        } else color = fresh;
+    } else if (enabled(1024) && reactive && !resolved) {
         // No history survives rejection. Only the four axial neighbours
         // enter the same subpixel correction as on a disocclusion.
         int2 p = int2(at), last = int2(imageSize())-1;
@@ -85,34 +134,39 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                                  current[min(last,p+int2(0,1))].rgb);
         float2 offset = float2(int(camera.features << 8) >> 24, int(camera.features) >> 24) / 256.0;
         color = max(0,color + dx*offset.x + dy*offset.y);
-    } else if (enabled(1024)) {
+    } else if (enabled(1024) && !reactive) {
         // Both history and output use the unjittered pixel centre.
-        float2 uv = (float2(at)+.5) / float2(imageSize());
-        float4 p = float4((2*uv-1)*z,z,1);
-        float prevZ = dot(p,camera.z);
-        float2 oldUV = .5 + .5 * float2(dot(p,camera.x),dot(p,camera.y)) / max(prevZ,camera.nearClip);
-        float2 border = .5 / float2(imageSize());
-        // For identical cameras Catmull-Rom has one nonzero tap, including
-        // on jittered frames (history is stored at pixel centres).
         float4 old;
-        float tag;
+        float tag, prevZ;
+        bool inside;
         if (enabled(4096)) {
+            // Held frames use one nonzero Catmull-Rom tap. Apply the
+            // same one-texel guard without reconstructing the projection.
             old = history[at];
             tag = old.a;
+            prevZ = z;
+            inside = z > camera.nearClip && all(at >= 1) && all(at+2 < imageSize());
         } else {
-            old = historyAt(clamp(oldUV,border,1-border));
-            tag = history[int2(clamp(oldUV,border,1-border)*float2(imageSize()))].a;
+            float2 uv = (float2(at)+.5) / float2(imageSize());
+            float4 p = float4((2*uv-1)*z,z,1);
+            prevZ = dot(p,camera.z);
+            float2 oldUV = .5 + .5 * float2(dot(p,camera.x),dot(p,camera.y)) / max(prevZ,camera.nearClip);
+            float2 border = .5 / float2(imageSize());
+            inside = prevZ > camera.nearClip && all(oldUV >= 3*border) && all(oldUV < 1-3*border);
+            float2 safe = clamp(oldUV,border,1-border);
+            old = historyAt(safe);
+            tag = history[int2(safe*float2(imageSize()))].a;
         }
         float3 mean = 0, moment = 0;
-        float3 dx = 0, dy = 0;
+        float3 left = 0, right = 0, bottom = 0, top = 0;
         [unroll] for (int j=-1; j<=1; ++j) {
             [unroll] for (int i=-1; i<=1; ++i) {
                 int2 p = clamp(int2(at)+int2(i,j),0,int2(imageSize())-1);
                 float3 rgb = current[p].rgb;
-                if (j == 0 && i == -1) dx = rgb;
-                if (j == 0 && i == 1) dx = limitedSlope(dx,color,rgb);
-                if (i == 0 && j == -1) dy = rgb;
-                if (i == 0 && j == 1) dy = limitedSlope(dy,color,rgb);
+                if (j == 0 && i == -1) left = rgb;
+                if (j == 0 && i == 1) right = rgb;
+                if (i == 0 && j == -1) bottom = rgb;
+                if (i == 0 && j == 1) top = rgb;
                 float3 sample = toYCoCg(rgb);
                 mean += sample;
                 moment += sample*sample;
@@ -121,11 +175,15 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         mean /= 9;
         float3 sigma = sqrt(max(0,moment/9-mean*mean));
         float3 clipped = fromYCoCg(clamp(toYCoCg(old.rgb),mean-1.35*sigma,mean+1.35*sigma));
-        bool inside = prevZ > camera.nearClip && all(oldUV >= 3*border) && all(oldUV < 1-3*border);
         // Correct the subpixel shift with a centred finite difference.
         float2 offset = float2(int(camera.features << 8) >> 24, int(camera.features) >> 24) / 256.0;
         float3 local = fromYCoCg(mean);
-        float3 fresh = max(0,color + dx*offset.x + dy*offset.y);
+        // MSAA resolves held frames without projection jitter.
+        float3 fresh = color;
+        if (!resolved) {
+            fresh = max(0,color + limitedSlope(left,color,right)*offset.x
+                                + limitedSlope(bottom,color,top)*offset.y);
+        }
         // Sample-zero depth flips between thin blades and their background.
         // Do not mistake these coverage changes for a moving rigid object.
         bool foliage = grass || tag < 0;
@@ -139,7 +197,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         } else color = fresh;
     }
     // Never feed sharpened values or display-referred colours back.
-    nextHistory[at] = float4(color,reactive ? -4096 : (grass ? -z : z));
+    nextHistory[at] = float4(color,tagOut);
     float3 hdr = max(0,color+detail);
     finalColor[at] = float4(enabled(16) ? agx(hdr) : srgb(hdr),1);
 }

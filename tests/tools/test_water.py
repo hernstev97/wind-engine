@@ -10,12 +10,32 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/"scripts"))
+from check_rapids import black_reversals
 from check_water_evidence import intervals
 from water_pixels import BENT, LEVEL, REJECTED, extinction, footprint, plane, rays, submerged
 
 
 def sample(bit, dx, dy):
     return bit | 2 | ((dx+15) << 16) | ((dy+15) << 21)
+
+
+class RapidsTemporal(unittest.TestCase):
+    def test_silhouette_reversals_above_black(self):
+        frames = np.full((22, 3, 4, 4), 27, dtype=np.uint8)
+        frames[1::2, 1, 2, :3] = 77
+        self.assertEqual(black_reversals(frames[:-1])["peak_turns_50"], 19)
+        with self.assertRaisesRegex(ValueError, "silhouette reversal"):
+            black_reversals(frames)
+        frames[1::2, 1, 2, :3] = 76
+        self.assertEqual(black_reversals(frames)["peak_turns_50"], 0)
+        frames[11:] = 255
+        self.assertEqual(black_reversals(frames)["peak_turns_50"], 0)
+
+    def test_repeated_black_flash(self):
+        frames = np.full((7, 2, 2, 4), 170, dtype=np.uint8)
+        frames[1::2, 1, 1, :3] = 5
+        with self.assertRaisesRegex(ValueError, "black dropout"):
+            black_reversals(frames)
 
 
 class WaterOptics(unittest.TestCase):
@@ -87,10 +107,11 @@ class WaterOptics(unittest.TestCase):
                     plane(Path(tmp), "opaque-depth", (2, 2))
 
     def test_resolves_are_charged_once_in_every_frame(self):
-        bench = {"frames": 2, "scene_intervals_ms": {"snapshot": [.1, .2], "surface": [.2, .1],
-                                                     "opaque": [1., 1.1], "resolve": [.3, .2]},
+        bench = {"frames": 2, "field_upload_ms": [.05, .1],
+                 "scene_intervals_ms": {"snapshot": [.1, .2], "surface": [.2, .1],
+                                        "opaque": [1., 1.1], "resolve": [.3, .2]},
                  "passes_ms": {"scene": [1.3, 1.3], "reflection": [.2, .6], "water": [.3, .3]}}
-        self.assertAlmostEqual(intervals(bench)["lake_plus_frame_resolve_p95_ms"], 1.1)
+        self.assertAlmostEqual(intervals(bench)["lake_plus_frame_resolve_p95_ms"], 1.2)
         for key in ("snapshot", "surface", "opaque", "resolve"):
             group = bench["scene_intervals_ms"][key]
             group.reverse()

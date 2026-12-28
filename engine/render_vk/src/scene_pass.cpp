@@ -402,7 +402,9 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       for (unsigned i = 0; i < 6; ++i) {
         auto corner = scene.vertices[next->spray_first + i];
         corner.object_id = 9;
-        corner.position.y = (float(j) + .5F * (1 + corner.position.y)) / float(Sph::segments);
+        const auto row = float(j) + .5F * (1 + corner.position.y);
+        corner.position.y = row / float(Sph::segments);
+        corner.uv[0] = std::max(0.F, row - 1) / float(Sph::segments - 1);
         scene.vertices.push_back(corner);
       }
     }
@@ -652,7 +654,8 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
   } else {
     ++gpu.metrics.taa_resets;
   }
-  reprojection_.features = view.features | (camera_motion ? 0U : 4096U);
+  reprojection_.features = view.features | (camera_motion ? 0U : 4096U) |
+                           (samples_ == VK_SAMPLE_COUNT_1_BIT ? 8192U : 0U);
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {

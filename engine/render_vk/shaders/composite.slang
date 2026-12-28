@@ -24,22 +24,32 @@ float3 diffuseVisibility(float visibility, float3 albedo) {
 void composeMain(uint2 at : SV_DispatchThreadID) {
     if (any(at >= imageSize())) return;
     float4 direct = directBuffer[at];
-    // The geometric normal is resolved for GTAO or diagnostic readback only.
-    float4 aux = (enabled(2) || enabled(64)) ? geometryBuffer[at] : float4(.5,.5,1,1);
     float coverage = direct.a;
-    float ao = bilateralVisibility(int2(at), normalize(aux.xyz * 2 - 1));
-    float4 surface = shadingNormals[at];
-    float3 n = normalize(surface.xyz*2 - 1);
-    float4 base = baseColors[at];
-    float3 albedo = select(base.rgb < .04045, base.rgb / 12.92, pow((base.rgb+.055)/1.055, 2.4));
+    // With no indirect radiance the entire visibility term vanishes.
+    // Diagnostic output still needs the actual filtered AO and lighting.
     float4 indirect = indirectBuffer[at];
-    // The lower hemisphere is already lit by the ground that occludes the sky.
-    // Multiply the remaining visibility by high-frequency material cavities.
-    float visibility = surface.a * lerp(ao, 1, .5*(1-n.z));
-    float3 diffuse = diffuseVisibility(visibility, albedo);
-    float nv = saturate(dot(n,normalize(-rayAt(int2(at)))));
-    float glossy = saturate(pow(nv + visibility, exp2(-16*base.a-1)) - 1 + visibility);
-    float3 hdr = direct.rgb + indirect.rgb * lerp(diffuse, float3(glossy), indirect.a);
+    float3 hdr = direct.rgb;
+    if (any(indirect.rgb != 0) || enabled(64)) {
+        // The geometric normal is resolved for GTAO or diagnostic readback only.
+        float4 aux = (enabled(2) || enabled(64)) ? geometryBuffer[at] : float4(.5,.5,1,1);
+        float ao = bilateralVisibility(int2(at), normalize(aux.xyz * 2 - 1));
+        float4 surface = shadingNormals[at];
+        float3 n = normalize(surface.xyz*2 - 1);
+        float4 base = baseColors[at];
+        float3 albedo = select(base.rgb < .04045, base.rgb / 12.92, pow((base.rgb+.055)/1.055, 2.4));
+        // The lower hemisphere is already lit by the ground that occludes the sky.
+        // Multiply the remaining visibility by high-frequency material cavities.
+        float visibility = surface.a * lerp(ao, 1, .5*(1-n.z));
+        float3 diffuse = diffuseVisibility(visibility, albedo);
+        float nv = saturate(dot(n,normalize(-rayAt(int2(at)))));
+        float glossy = saturate(pow(nv + visibility, exp2(-16*base.a-1)) - 1 + visibility);
+        hdr += indirect.rgb * lerp(diffuse, float3(glossy), indirect.a);
+        if (enabled(64)) {
+            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a
+                         + skyIrradiance(n) * diffuse);
+            debugLighting[at] = float4(srgb(light/12),ao);
+        }
+    }
     float3 ray = rayAt(int2(at));
     if (terrainEnabled(1) && enabled(4)) {
         // The finite patch ends before the geometric horizon. Fade its outer
@@ -54,11 +64,6 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
             if (coverage < 1) hdr += (1-coverage) * (ray.z > 0 ? atmosphere(direction) : air);
         }
     } else if (coverage < 1) hdr += (1-coverage) * atmosphere(normalize(ray));
-    if (enabled(64)) {
-        float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a
-                     + skyIrradiance(n) * diffuse);
-        debugLighting[at] = float4(srgb(light/12),ao);
-    }
     if (enabled(64 | 512)) sceneRadiance[at] = float4(hdr,coverage);
     if (enabled(512)) return; // taaMain owns the display transform.
     float3 displayed = enabled(16) ? agx(hdr) : srgb(hdr);

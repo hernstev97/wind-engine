@@ -302,6 +302,7 @@ struct Trial {
     render::Rapids effects{true, true, 1, 1.65F};
     auto camera = hero;
     std::vector<std::array<double, 8>> rows(1800);
+    std::vector<double> ao(rows.size()), compose(rows.size()), display(rows.size());
     for (unsigned t = 0; t < 300; ++t) {
       draw(stream, effects, t, camera, nullptr, true);
     }
@@ -310,6 +311,9 @@ struct Trial {
     std::size_t done = 0;
     std::uint64_t headroom = ~std::uint64_t{};
     auto collect = [&] {
+      ao.at(done) = m.pass_ms[5];
+      compose.at(done) = m.pass_ms[6] - m.resolve_display_ms;
+      display.at(done) = m.resolve_display_ms;
       auto& row = rows.at(done++);
       row[1] = m.gpu_ms;
       row[2] = m.field_upload_ms + m.snapshot_ms + m.surface_ms + m.pass_ms[2];
@@ -341,6 +345,7 @@ struct Trial {
     report["fps"] = 1800 / elapsed;
     report["headroom"] = headroom;
     report["timings_ms"] = rows;
+    report["post_breakdown_ms"] = {{"gtao", ao}, {"compose", compose}, {"taa_display", display}};
     render::Readback image;
     draw(stream, effects, 2100, camera, &image, true);
     report["active_bands"] = std::ranges::count(image.ids, 9U);
@@ -420,16 +425,17 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
     return 2;
   }
   const std::string_view mode = args[2];
-  bool validate = mode == "proof" || mode == "views";
-  bool film = mode == "movie" || mode == "--no-taa" || mode == "demo";
+  const bool validate = mode == "proof" || mode == "views" || mode == "demo-sync";
+  const bool demo = mode == "demo" || mode == "demo-sync";
+  const bool film = mode == "movie" || mode == "--no-taa" || demo;
   if (!validate && !film && !(mode == "benchmark" && heap)) {
     return 2;
   }
   Trial run(args[3], validate, film ? 720U : mode == "views" ? 540U : 1080U);
-  if (validate) {
+  if (film) {
+    run.movie(mode != "--no-taa", demo);
+  } else if (validate) {
     run.proof(mode == "views");
-  } else if (film) {
-    run.movie(mode != "--no-taa", mode == "demo");
   } else {
     run.benchmark(heap);
   }

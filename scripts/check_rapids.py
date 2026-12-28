@@ -168,17 +168,23 @@ def proof(root):
 def black_reversals(frames):
     """Count repeated one-frame black dropouts at a fixed camera, before encoding."""
     count = np.zeros(frames.shape[1:3], dtype=np.uint16)
+    turns = np.zeros_like(count)
     previous = middle = None
     for frame in frames:
         # Integer Rec. 709 luma, in 1/256 code values.
-        current = frame[:, :, :3].astype(np.uint16) @ np.array([54, 183, 19], dtype=np.uint16)
+        current = frame[:, :, :3].astype(np.uint16) @ np.array([54, 183, 19], dtype=np.int32)
         if previous is not None:
+            # Require opposite signs and a full step on both sides.
+            low, high = np.minimum(previous, current), np.maximum(previous, current)
+            turns += (middle >= high+50*256) | (low >= middle+50*256)
             count += (middle < 12*256) & (previous >= 150*256) & (current >= 150*256)
         previous, middle = middle, current
     peak = int(count.max())
     y, x = np.unravel_index(count.argmax(), count.shape)
     require(peak < 3, f"Repeated black dropout at ({x},{y}): {peak}")
-    return dict(total=int(count.sum()), worst_pixel=peak)
+    y, x = np.unravel_index(turns.argmax(), turns.shape)
+    require(turns.max() < 20, f"Repeated silhouette reversal at ({x},{y}): {turns.max()}")
+    return dict(total=int(count.sum()), worst_pixel=peak, peak_turns_50=int(turns.max()))
 
 
 def temporal(root, control, output):
@@ -230,6 +236,10 @@ def performance(path):
     samples = np.asarray(r["timings_ms"])
     require(samples.shape == (1800, 8) and np.isfinite(samples).all() and (samples > 0).all(),
             "Invalid samples")
+    post = r["post_breakdown_ms"]
+    parts = np.asarray([post[key] for key in ("gtao", "compose", "taa_display")])
+    require(parts.shape == (3, 1800) and np.all(parts > 0) and
+            np.allclose(parts.sum(0), samples[:, 3], rtol=0, atol=1e-8), "Post timing mismatch")
     limits = dict(frame_ms=16.67, gpu_ms=8, water_ms=3.5, post_ms=.7, prepare_ms=3,
                   compute_ms=3.5, opaque_ms=1.8, shadows_ms=1.1)
     p = {name: float(np.sort(a)[1781 if name == "frame_ms" else 1709])

@@ -816,6 +816,19 @@ first shot and cuts to the impact pool at four seconds. The checker scans
 the entire hold and the second demo shot (when supplied) for single-frame
 black reversals in raw RGB. Three or more drops at the same pixel below
 12 luma levels between neighbours of at least 150 levels fail the check.
+The same scan rejects 20 or more direction changes of at least 50 luma
+levels on both sides at any one pixel. Use `demo-sync` to capture the
+same cut and spray sequence with synchronization validation enabled.
+For benchmark runs, `post_breakdown_ms` holds the GTAO, composition and
+TAA/display intervals. Their per-frame sum must equal the charged post
+interval in `timings_ms`.
+
+At a held camera with one sample per pixel, subpixel jitter can swap
+water and solid IDs. Accumulate that coverage in bounded radiance using
+the four axial neighbours and the previous water tag. Moving solid
+objects still reject history. Attached sheet strips reserve one segment
+for a 1.5-cell overlap with the upstream surface. Detached strips retain
+their full flight interval.
 
 Use `Frame::rapids` on a particle patch. Set `foam`, `falls` and
 `sediment` (0 to 1) independently. Default values retain the closed
