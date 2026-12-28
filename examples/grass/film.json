@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "views": [
-    {"eye_mm":[-3100,-18600,6610],"target_mm":[-500,-7600,2500],"vertical_fov_deg":64},
+    {"eye_mm":[-2500,-18100,6100],"target_mm":[-1720,-7700,3070],"vertical_fov_deg":69},
     {"eye_mm":[-750,-13050,1380],"target_mm":[0,-10500,350],"vertical_fov_deg":42},
     {"eye_mm":[3850,-16200,3560],"target_mm":[5100,-10500,1270],"vertical_fov_deg":42}
   ]

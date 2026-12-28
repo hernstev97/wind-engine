@@ -29,7 +29,9 @@ placement::GrassFrustum frustum(const View& view) {
   // Plane support of the swept canopy, in metres. Only testing the root
   // would remove bent tips close to the lower and side edges of the image.
   const auto plane = [&](Vec3 n, float offset = 0) {
-    constexpr float reach_m = .65F;
+    // Include the lateral root offset, stem, lean and spring excursion
+    // of the largest secondary shoot, even when they point the same way.
+    constexpr float reach_m = 1.1F;
     return placement::GrassPlane{n, offset - dot(n, view.eye) + reach_m * std::sqrt(dot(n, n))};
   };
   const auto x = view.right * view.scale_x;

@@ -94,12 +94,12 @@ void grassCompact(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex,
     Blade blade = blades[index];
     compacted[list*f.count+slot] = uint2(index,blade.id);
     // Compare the actual vertex function with its zero-bend counterpart
-    // on capture only. XYZ is in world metres, W is the elastic excursion.
+    // on capture only. XYZ is in world metres, W is the horizontal excursion.
     if (list == 0 && f.capture != 0) {
         float3 n, tint; float2 uv;
         float3 point = leafPoint(blade,6,f.eye,n,uv,tint);
         blade.bend = 0;
         float3 calm = leafPoint(blade,6,f.eye,n,uv,tint);
-        tips[slot] = float4(point,length(point-calm));
+        tips[slot] = float4(point,length(point.xy-calm.xy));
     }
 }
