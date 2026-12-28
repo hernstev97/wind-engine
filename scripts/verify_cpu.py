@@ -88,7 +88,8 @@ def decay_gate(data):
 
 
 def configure_command(name, build):
-    return ("cmake", "--preset", name, "-B", build, "-DWIND_GRAPHICS=OFF", "-DBUILD_TESTING=ON",
+    importer = "ON" if (ROOT / ".cache/pbr/imported").is_dir() else "OFF"
+    return ("cmake", "--preset", name, f"-DWIND_IMPORTER={importer}", "-B", build, "-DWIND_GRAPHICS=OFF", "-DBUILD_TESTING=ON",
             "-DWIND_EXTERNAL_PHYSICS_DIR:PATH=", f"-DWIND_SANITIZER={PRESETS[name]}")
 
 
@@ -136,6 +137,8 @@ def preset(report, name, jobs):
     passed = {t.get("name"): t.findtext("system-out") for t in tests if t.get("status") == "run"}
     required = {"contracts.headers", "contracts.cpu_links", "contracts.toolchain", "contracts.build_tools",
                 "nature.meadow", "world.transactions", "sim.fixed_step"}
+    if (ROOT / ".cache/pbr/imported").is_dir():
+        required.update({"assets.nature", "assets.import", "assets.proxy"})
     if name == "release":
         required.add("nature.budget")
     if name == "debug-asan":

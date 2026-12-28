@@ -1,4 +1,5 @@
 #include "failure.hpp"
+#include "lod.hpp"
 #include "scan.hpp"
 
 #include <algorithm>
@@ -121,7 +122,7 @@ void uri(const fg::DataSource& source, std::string_view expected) {
           "URI does not match the licensed source");
 }
 
-void material(const fg::Asset& asset) {
+void material(const fg::Asset& asset, const std::string& id) {
   require(asset.materials.size() == 1 && asset.textures.size() == 3 && asset.images.size() == 3,
           "expected one PBR slot and three texture inputs");
   const auto& mat = asset.materials.front();
@@ -138,9 +139,9 @@ void material(const fg::Asset& asset) {
     require(index && *index < asset.images.size(), "missing image");
     uri(asset.images[*index].data, file);
   };
-  map(*pbr.baseColorTexture, "textures/boulder_01_diff_4k.jpg");
-  map(*pbr.metallicRoughnessTexture, "textures/boulder_01_arm_4k.jpg");
-  map(*mat.normalTexture, "textures/boulder_01_nor_gl_4k.jpg");
+  map(*pbr.baseColorTexture, "textures/" + id + "_diff_4k.jpg");
+  map(*pbr.metallicRoughnessTexture, "textures/" + id + "_arm_4k.jpg");
+  map(*mat.normalTexture, "textures/" + id + "_nor_gl_4k.jpg");
 }
 
 void validate_range(const fg::Asset& asset, const fg::Accessor& field) {
@@ -157,7 +158,7 @@ void validate_range(const fg::Asset& asset, const fg::Accessor& field) {
           "accessor exceeds verified buffer");
 }
 
-Mesh decode(const wind::assets::Sources& inputs) {
+Mesh decode(const wind::assets::Sources& inputs, const std::string& id) {
   auto data = fg::GltfDataBuffer::FromBytes(reinterpret_cast<const std::byte*>(inputs.gltf.data()),
                                             inputs.gltf.size());
   require(data, "invalid glTF input");
@@ -172,7 +173,7 @@ Mesh decode(const wind::assets::Sources& inputs) {
   require(asset.assetInfo.version.major == 2 && asset.assetInfo.version.minor == 0 &&
               asset.buffers.size() == 1 && asset.buffers[0].byteLength == inputs.buffer.size(),
           "expected glTF 2.0 and one complete buffer");
-  uri(asset.buffers[0].data, "boulder_01.bin");
+  uri(asset.buffers[0].data, id + ".bin");
   asset.buffers[0].data = fg::sources::ByteView{std::as_bytes(std::span(inputs.buffer))};
   const auto validation = fg::validate(asset);
   require(validation == fg::Error::None, fg::getErrorMessage(validation));
@@ -183,7 +184,7 @@ Mesh decode(const wind::assets::Sources& inputs) {
               asset.meshes[0].primitives.size() == 1 && asset.extensionsUsed.empty() &&
               fg::getTransformMatrix(asset.nodes[0]) == fg::math::fmat4x4(),
           "expected a static mesh with baked transforms");
-  material(asset);
+  material(asset, id);
   const auto& primitive = asset.meshes[0].primitives[0];
   require(primitive.type == fg::PrimitiveType::Triangles && primitive.indicesAccessor &&
               primitive.targets.empty() && primitive.materialIndex && *primitive.materialIndex == 0,
@@ -235,40 +236,59 @@ struct Stage {
   }
 };
 
-Json cook(const fs::path& source, const fs::path& output) {
+Json cook(const fs::path& source, const fs::path& output, const std::string& model) {
   wind::assets::Sources inputs;
-  check(wind::assets::sources(source, inputs));
-  auto corners = decode(inputs);
-  const auto recovered = tangents(corners);
-  const std::string_view raw(reinterpret_cast<const char*>(corners.data()),
-                             corners.size() * sizeof(Corner));
-  const auto pin = wind::assets::digest(raw);
+  check(wind::assets::sources(source, inputs, model));
+  auto corners = decode(inputs, model.empty() ? "boulder_01" : model);
   auto name = (output.parent_path() / ".wind-import-XXXXXX").string();
   if (!mkdtemp(name.data())) {
-    throw wind::Failure{
-        {5, "WRITE_FAILED", "boulder_01: missing destination directory", {}, "boulder_01"}};
+    throw wind::Failure{{5, "WRITE_FAILED", "missing destination directory", {}, model}};
   }
   const Stage stage{name};
-  const auto file = stage.directory / "rock.mesh";
-  check(wind::world::save_atomic(file, raw));
-  wind::assets::Scan scan;
-  check(wind::assets::read_mesh(file, pin, scan));
-  const auto lo = scan.low;
-  const auto hi = scan.high;
-  const auto axis = [](Vec3 v) { return Json::array({v.x, v.y, v.z}); };
-  Json report = {{"manifest_sha256", inputs.manifest_hash},
-                 {"mesh_sha256", pin},
-                 {"triangles", scan.corners.size() / 3},
-                 {"axes", "x,-z,y"},
-                 {"meters_min", axis(lo)},
-                 {"meters_max", axis(hi)},
-                 {"material_slot", 0},
-                 {"normal_map", "OpenGL"},
-                 {"tangents", "MikkTSpace"},
-                 {"recovered_tangents", recovered},
-                 {"validated_corners", scan.corners.size()}};
-  fs::rename(file, output);
-  return report;
+  Json levels = Json::array();
+  const auto original = corners.size() / 3;
+  for (unsigned level = 0; level < (model.empty() ? 1U : 3U); ++level) {
+    if (level > 0) {
+      const auto count = corners.size();
+      corners = wind::importer::simplify(corners, original >> level);
+      require(corners.size() < count, "failed to reduce scan");
+    }
+    const auto recovered = tangents(corners);
+    const std::string_view raw(reinterpret_cast<const char*>(corners.data()),
+                               corners.size() * sizeof(Corner));
+    const auto pin = wind::assets::digest(raw);
+    const auto file = stage.directory / ("lod" + std::to_string(level) + ".mesh");
+    check(wind::world::save_atomic(file, raw));
+    wind::assets::Scan scan;
+    check(wind::assets::read_mesh(file, pin, scan));
+    const auto lo = scan.low;
+    const auto hi = scan.high;
+    const auto axis = [](Vec3 v) { return Json::array({v.x, v.y, v.z}); };
+    Json report = {{"manifest_sha256", inputs.manifest_hash},
+                   {"mesh_sha256", pin},
+                   {"triangles", scan.corners.size() / 3},
+                   {"axes", "x,-z,y"},
+                   {"meters_min", axis(lo)},
+                   {"meters_max", axis(hi)},
+                   {"material_slot", 0},
+                   {"normal_map", "OpenGL"},
+                   {"tangents", "MikkTSpace"},
+                   {"recovered_tangents", recovered},
+                   {"validated_corners", scan.corners.size()}};
+    if (model.empty()) {
+      fs::rename(file, output);
+      return report;
+    }
+    if (level == 0) {
+      const auto proxy = wind::assets::make_proxy(scan);
+      const std::string_view bytes(reinterpret_cast<const char*>(&proxy), sizeof(proxy));
+      check(wind::world::save_atomic(stage.directory / "proxy.bin", bytes));
+      report["proxy_sha256"] = wind::assets::digest(bytes);
+    }
+    levels.push_back(std::move(report));
+  }
+  fs::rename(stage.directory, output);
+  return {{"asset_id", model}, {"lods", std::move(levels)}};
 }
 } // namespace
 
@@ -280,9 +300,11 @@ int main(int argc, char** argv) try {
                  {"tick", 0},
                  {"world_hash", ""}};
   wind::world::Status status;
+  const std::string model = argc == 5 ? argv[4] : "";
   try {
-    require(argc == 3, "usage: wind_import SOURCE_DIRECTORY DESTINATION.mesh");
-    report.update(cook(argv[1], argv[2]));
+    require(argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--lods" && !model.empty()),
+            "usage: wind_import SOURCE DESTINATION [--lods MODEL]");
+    report.update(cook(argv[1], argv[2], model));
   } catch (wind::Failure& error) {
     status = std::move(error.status);
   } catch (const std::bad_alloc&) {
@@ -293,6 +315,12 @@ int main(int argc, char** argv) try {
     status = {2, "INVALID_GLTF", "boulder_01: malformed document", {}, "boulder_01"};
   }
   if (!status) {
+    if (!model.empty()) {
+      status.op_id = model;
+      if (status.message.starts_with("boulder_01:")) {
+        status.message.replace(0, 10, model);
+      }
+    }
     std::cerr << status.code << " " << status.message << '\n';
   }
   report.update({{"code", status.code},

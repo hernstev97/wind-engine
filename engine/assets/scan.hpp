@@ -24,6 +24,31 @@ struct Scan {
   world::Vec3 low, high;
 };
 
+// Local metres. The maximum plane distance is signed, conservative outside
+// edges and corners, and exact on the faces of the convex outer proxy.
+struct Plane {
+  world::Vec3 normal;
+  float offset{};
+};
+struct RockProxy {
+  world::Vec3 low, high, center;
+  float radius{};
+  std::array<Plane, 98> planes{};
+  [[nodiscard]] float distance(world::Vec3 point) const noexcept;
+};
+static_assert(sizeof(RockProxy) == 40 + 98 * 16);
+struct Rock {
+  std::array<Scan, 3> levels;
+  RockProxy proxy;
+  [[nodiscard]] std::span<const Corner> lod(std::size_t level) const noexcept {
+    return level < levels.size() ? std::span<const Corner>(levels[level].corners)
+                                 : std::span<const Corner>{};
+  }
+};
+[[nodiscard]] RockProxy make_proxy(const Scan& scan) noexcept;
+[[nodiscard]] world::Status load_rock(const std::filesystem::path& imported, std::string_view id,
+                                      Rock& result) noexcept;
+
 struct Sources {
   std::string gltf, buffer, manifest_hash;
 };
@@ -40,8 +65,8 @@ struct Package {
 };
 
 [[nodiscard]] std::string digest(std::string_view bytes);
-[[nodiscard]] world::Status sources(const std::filesystem::path& directory,
-                                    Sources& result) noexcept;
+[[nodiscard]] world::Status sources(const std::filesystem::path& directory, Sources& result,
+                                    std::string_view model = {}) noexcept;
 [[nodiscard]] world::Status verify(const std::filesystem::path& directory) noexcept;
 [[nodiscard]] world::Status read_mesh(const std::filesystem::path& path, std::string_view expected,
                                       Scan& result) noexcept;

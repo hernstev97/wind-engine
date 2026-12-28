@@ -81,8 +81,10 @@ def test_cpu_cache(root, deps):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpu-only", action="store_true")
+    parser.add_argument("--with-importer", action="store_true")
     args = parser.parse_args()
-    run(ROOT, "--verify-only", *(["--cpu-only"] if args.cpu_only else []))
+    run(ROOT, "--verify-only", *(["--cpu-only"] if args.cpu_only else []),
+        *(["--with-importer"] if args.with_importer else []))
     deps = json.loads((ROOT / "deps.lock.json").read_text(encoding="utf-8"))["dependencies"]
     with tempfile.TemporaryDirectory(dir=CACHE) as root:
         test_cpu_cache(Path(root), deps)

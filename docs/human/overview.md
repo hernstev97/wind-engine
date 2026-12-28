@@ -5,6 +5,14 @@ At `0ad1066`, you can shape a hillside in the editor, roll a ball down it,
 dig a basin across its path and replay the experiment. You can also edit
 the world from a terminal with no graphics driver.
 
+## Rocks and water scenes
+
+All visual look-development and water test scenes must use the
+[4K CC0 nature library](../agents/nature-assets.md). Choose a scanned rock
+and a real riverbed or bank material. Coarse heightfield blocks only belong
+in physics tests or debug views. The CPU contact sheet shows all six rocks
+at three detail levels and the four ground and wall materials.
+
 ## Try the editor
 
 After the [graphics build](../../README.md#run-the-foundation-on-linux),
