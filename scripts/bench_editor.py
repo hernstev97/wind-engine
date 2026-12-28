@@ -157,7 +157,7 @@ def edit_rounds(proof):
     return result["p95_ms"]
 
 
-def verify_gameplay(report, validated, ao):
+def verify_gameplay(report, validated, ao, *, grass=False):
     safe_gpu(report, validated)
     metrics = report["benchmark"]
     check(report["gtao"] == ao and report["shadows"] and report["samples"] == 4 and
@@ -175,8 +175,10 @@ def verify_gameplay(report, validated, ao):
         check(len(times) == 1800 and min(times) > 0 and all(map(math.isfinite, times)) and
               sorted(times)[18*rank - 1] == metrics[f"{name}_p{rank}_ms"], "Timing mismatch")
     passes = metrics["passes_ms"]
-    check(set(passes) == {"cull", "shadows", "reflection", "water", "scene", "gtao", "composite"}
-          == set(metrics["passes_p95_ms"]), "Missing GPU timestamp")
+    expected = {"cull", "shadows", "reflection", "water", "scene", "gtao", "composite"}
+    if grass:
+        expected.update(("grass_cull", "grass_draw"))
+    check(set(passes) == expected == set(metrics["passes_p95_ms"]), "Missing GPU timestamp")
     for name, times in passes.items():
         check(len(times) == 1800 and min(times) >= 0 and all(map(math.isfinite, times)) and
               p95(times) == metrics["passes_p95_ms"][name], f"Invalid {name} timings")
