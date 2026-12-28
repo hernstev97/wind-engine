@@ -5,7 +5,7 @@
 
 namespace wind::placement {
 namespace {
-constexpr std::uint64_t period = 8 * nature::ticks_per_second;
+constexpr std::uint64_t period = 8ULL * nature::ticks_per_second;
 
 // Stagger the fronts across the prevailing flow. All lobes taper to zero
 // at the period boundary. The spring and contact clocks run continuously.
@@ -29,11 +29,7 @@ nature::Status GrassField::build(const world::Snapshot& scene, std::span<const P
   if (auto result = next.field_.reset(grid); !result) {
     return result;
   }
-  if (auto result = next.history_.reset(grid); !result) {
-    return result;
-  }
   next.windy_ = wind;
-  next.view_ = next.field_.read();
   if (auto result = next.pack(); !result) {
     return result;
   }
@@ -59,15 +55,10 @@ nature::Status GrassField::step(nature::Vec2 point_m, double impulse_ns) noexcep
     return result;
   }
   previous_ = impulse_ns > 0 ? std::optional(point_m) : std::nullopt;
-  const auto pressed = history_.step(field_.read());
-  if (!pressed) {
-    return pressed.status;
-  }
-  view_ = pressed.value;
   return {};
 }
 
 nature::Status GrassField::pack() noexcept {
-  return packer_.update_from_meadow(view_);
+  return packer_.update_from_meadow(field_.read());
 }
 } // namespace wind::placement

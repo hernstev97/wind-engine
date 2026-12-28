@@ -77,20 +77,8 @@ private:
   float height_m_{};
 };
 
-// Optional contact mask. Feed every successive raw Meadow tick once, starting at tick 1.
-// One pressure peak per continuous load, applied to the height still standing on re-entry.
-// The returned view borrows the input channels and this mask's depth until the next step.
-class GrassTrackHistory {
-public:
-  [[nodiscard]] nature::Status reset(const nature::MeadowConfig& grid) noexcept;
-  [[nodiscard]] nature::Result<nature::MeadowView> step(nature::MeadowView raw) noexcept;
-
-private:
-  nature::MeadowConfig grid_{0, 0};
-  std::uint64_t tick_{};
-  std::vector<float> previous_, baseline_, depth_;
-  std::vector<std::uint8_t> loaded_;
-};
+// Existing raw-view clients can also use the accumulator outside a Meadow.
+using GrassTrackHistory = nature::GrassTrackHistory;
 
 struct GrassPlane {
   world::Vec3 normal{};

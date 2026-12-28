@@ -17,6 +17,9 @@ struct MeadowConfig {
   double drag_area_m2{0.00135}; // effective projected area including drag coefficient
   double stiffness_n_per_m{0.05};
   double half_depth_pa{20000.0}, recovery_half_life_s{60.0};
+  bool accumulate_tracks{}; // repeated passes lower the remaining upright portion
+  [[nodiscard]] bool valid_mapping() const noexcept;
+  [[nodiscard]] bool same_mapping(const MeadowConfig& other) const noexcept;
 };
 
 // A stationary sole has start == end. The swept disk covers a rolling contact between ticks.
@@ -32,6 +35,25 @@ struct MeadowView {
   std::uint64_t tick{};
   std::span<const float> bend_x_m, bend_y_m, speed_x_m_s, speed_y_m_s;
   std::span<const float> depth_m, lay_x, lay_y;
+  // Validate bend, lay and depth channels before spatial sampling.
+  [[nodiscard]] bool valid_channels() const noexcept;
+};
+
+// Optional contact mask. Feed every successive raw Meadow tick once, starting at tick 1.
+// One pressure peak per continuous load, applied to the height still standing on re-entry.
+// The returned view borrows the input channels and this mask's depth until the next step.
+class GrassTrackHistory {
+public:
+  [[nodiscard]] Status reset(const MeadowConfig& grid) noexcept;
+  [[nodiscard]] Result<MeadowView> step(MeadowView raw) noexcept;
+
+private:
+  friend class Meadow;
+  void advance(std::span<const float> peaks) noexcept;
+  MeadowConfig grid_{0, 0};
+  std::uint64_t tick_{};
+  std::vector<float> previous_, baseline_, depth_;
+  std::vector<std::uint8_t> loaded_;
 };
 
 class Meadow {
@@ -61,6 +83,7 @@ private:
   std::uint64_t tick_{};
   std::vector<float> bend_x_, bend_y_, speed_x_, speed_y_, depth_, lay_x_, lay_y_;
   std::vector<Vec3> wind_row_;
+  GrassTrackHistory history_;
 };
 
 } // namespace wind::nature

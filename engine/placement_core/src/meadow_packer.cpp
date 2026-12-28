@@ -103,41 +103,6 @@ int jitter_mm(std::uint32_t stratum, std::uint32_t count, std::uint32_t random) 
   return static_cast<int>(lo + random % (hi - lo)) - static_cast<int>(extent / 2);
 }
 
-bool valid_grid(const nature::MeadowConfig& g) noexcept {
-  return g.columns && g.rows && g.rows <= nature::Meadow::max_cells / g.columns &&
-         g.cell_m >= 0.001 && g.cell_m <= 10 && g.height_m >= 0.01 && g.height_m <= 5 &&
-         std::abs(g.origin_m.x) <= 1e6 && std::abs(g.origin_m.y) <= 1e6;
-}
-
-bool same_mapping(const nature::MeadowConfig& a, const nature::MeadowConfig& b) noexcept {
-  return a.columns == b.columns && a.rows == b.rows && a.cell_m == b.cell_m &&
-         a.origin_m.x == b.origin_m.x && a.origin_m.y == b.origin_m.y;
-}
-
-bool valid_field(const nature::MeadowView& v) noexcept {
-  if (!valid_grid(v.grid)) {
-    return false;
-  }
-  const auto size = v.grid.columns * v.grid.rows;
-  if (v.bend_x_m.size() != size || v.bend_y_m.size() != size || v.lay_x.size() != size ||
-      v.lay_y.size() != size || v.depth_m.size() != size) {
-    return false;
-  }
-  // Validate all five channels before modifying the previous frame. One vectorizable
-  // reduction keeps the cost bounded even for the full 800 x 800 field.
-  constexpr float limit = std::numeric_limits<float>::max() / 4; // four weighted terms
-  const auto height = static_cast<float>(v.grid.height_m);
-  std::uint32_t invalid = 0;
-  for (std::size_t i = 0; i < size; ++i) {
-    invalid |= static_cast<std::uint32_t>(!(std::abs(v.bend_x_m[i]) <= limit));
-    invalid |= static_cast<std::uint32_t>(!(std::abs(v.bend_y_m[i]) <= limit));
-    invalid |= static_cast<std::uint32_t>(!(v.depth_m[i] >= 0 && v.depth_m[i] <= height));
-    invalid |= static_cast<std::uint32_t>(!(std::abs(v.lay_x[i]) <= 1));
-    invalid |= static_cast<std::uint32_t>(!(std::abs(v.lay_y[i]) <= 1));
-  }
-  return invalid == 0;
-}
-
 struct Axis {
   std::uint32_t first;
   float weight;
@@ -280,10 +245,10 @@ void MeadowInstancePacker::map_cells(const nature::MeadowConfig& grid) noexcept 
 }
 
 Status MeadowInstancePacker::update_from_meadow(const nature::MeadowView& view) noexcept {
-  if (height_m_ == 0 || !valid_field(view)) {
+  if (height_m_ == 0 || !view.valid_channels()) {
     return bad_field;
   }
-  if (!same_mapping(mapped_, view.grid)) {
+  if (!mapped_.same_mapping(view.grid)) {
     map_cells(view.grid);
   }
   const auto height = static_cast<float>(view.grid.height_m);
@@ -319,59 +284,6 @@ Status MeadowInstancePacker::update_from_meadow(const nature::MeadowView& view) 
     blade.trample_depth_m = std::min(blade.height_m, sample(depth));
   }
   return {};
-}
-
-Status GrassTrackHistory::reset(const nature::MeadowConfig& grid) noexcept try {
-  if (!valid_grid(grid) || !(grid.recovery_half_life_s >= 1 && grid.recovery_half_life_s <= 600)) {
-    return bad_field;
-  }
-  GrassTrackHistory next;
-  next.grid_ = grid;
-  const auto count = grid.columns * grid.rows;
-  next.previous_.resize(count);
-  next.baseline_.resize(count);
-  next.depth_.resize(count);
-  next.loaded_.resize(count);
-  *this = std::move(next);
-  return {};
-} catch (...) {
-  return {Error::initialization, "Could not allocate grass contact history"};
-}
-
-nature::Result<nature::MeadowView> GrassTrackHistory::step(nature::MeadowView raw) noexcept {
-  if (depth_.empty() || raw.tick != tick_ + 1 || !same_mapping(raw.grid, grid_) ||
-      raw.grid.height_m != grid_.height_m ||
-      raw.grid.recovery_half_life_s != grid_.recovery_half_life_s || !valid_field(raw)) {
-    return {{}, {Error::invalid_input, "Expected the next tick of the same meadow"}};
-  }
-
-  const double decay =
-      std::exp2(-nature::step_s * nature::Meadow::bio_time_scale / grid_.recovery_half_life_s);
-  const auto recover = [decay](float depth) {
-    const auto value = static_cast<float>(depth * decay);
-    return value < 1e-6F ? 0.0F : value; // Meadow clears marks below one micrometre
-  };
-  for (std::size_t i = 0; i < depth_.size(); ++i) {
-    const float peak = raw.depth_m[i];
-    if (peak == 0 && previous_[i] == 0) {
-      continue;
-    }
-    // A depth above free recovery means the pressure peak was refreshed. Take a new
-    // baseline only after release. A stationary load must not compound at 60 Hz.
-    const bool loaded = peak > recover(previous_[i]);
-    if (loaded) {
-      baseline_[i] = recover(loaded_[i] ? baseline_[i] : depth_[i]);
-      const double standing = 1 - baseline_[i] / grid_.height_m;
-      depth_[i] = static_cast<float>(baseline_[i] + standing * peak);
-    } else {
-      depth_[i] = peak == 0 ? 0 : recover(depth_[i]);
-    }
-    loaded_[i] = static_cast<std::uint8_t>(loaded);
-    previous_[i] = peak;
-  }
-  tick_ = raw.tick;
-  raw.depth_m = depth_;
-  return {raw};
 }
 
 GrassCullResult GrassFrustumCuller::cull(const MeadowInstancePacker& meadow,
