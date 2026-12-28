@@ -16,6 +16,8 @@ int main(int argc, char** argv) {
     test::replay();
   } else if (name == "water") {
     test::water();
+  } else if (name == "lake") {
+    test::lake();
 #if __has_feature(address_sanitizer)
   } else if (name == "allocations") {
     test::allocations();
