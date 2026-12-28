@@ -245,13 +245,14 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     grid = {static_cast<float>(surface.origin_m.x), static_cast<float>(surface.origin_m.y),
             static_cast<float>(surface.cell_m)};
   }
+  const auto field_rows = static_cast<std::uint32_t>(surface.rows) * (sph ? Sph::planes : 1U);
   const auto& previous =
       frames_[(gpu.index + Device::flight_count - 1) % Device::flight_count].mesh;
   auto solver =
       sph && previous && previous->sph && previous->sph->matches(frame) ? previous->sph : nullptr;
   if (mesh_ && mesh_->grid == grid && mesh_->sph == solver && (!sph || solver) &&
       (!field || (mesh_->field->image.dimensions.width == surface.columns &&
-                  mesh_->field->image.dimensions.height == surface.rows)) &&
+                  mesh_->field->image.dimensions.height == field_rows)) &&
       mesh_->model == frame.model && mesh_->robot == frame.robot.asset &&
       mesh_->hash == frame.snapshot.world_hash && mesh_->draw_robot == frame.effects.draw_robot &&
       mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
@@ -273,10 +274,9 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (field) {
     next->grid = grid;
     next->field = std::make_unique<Texture>(gpu);
-    next->field->image.create(
-        sph ? VK_FORMAT_R32G32B32A32_SFLOAT : hdr,
-        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-        {static_cast<std::uint32_t>(surface.columns), static_cast<std::uint32_t>(surface.rows)});
+    next->field->image.create(sph ? VK_FORMAT_R32G32B32A32_SFLOAT : hdr,
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                              {static_cast<std::uint32_t>(surface.columns), field_rows});
     if (sph) {
       if (!solver) {
         solver = std::make_shared<Sph>(gpu);

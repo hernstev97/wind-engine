@@ -20,6 +20,8 @@ struct SphDomain {
 // are immutable. Old revisions stay alive until their last flight retires.
 class Sph final {
 public:
+  // Base field plus eight RGBA rows of vertical film samples per surface row.
+  static constexpr std::uint32_t planes = 9;
   explicit Sph(Device& gpu);
   ~Sph();
   Sph(const Sph&) = delete;

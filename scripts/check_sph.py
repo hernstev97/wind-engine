@@ -51,6 +51,31 @@ def shoreline(root, label):
     return float(np.percentile(abs(z[12:-12] - (z[:-24]+z[24:])*.5), 95))
 
 
+def film_edges(root):
+    # A smooth depth intersection can still hide a sawtooth film on the
+    # exposed bank. Compare each land pixel with its two neighbours along
+    # each axis, excluding the actual land/water and sky silhouettes.
+    result = {}
+    regions = ((100, 10, 1880, 264), (768, 410, 1465, 845), (2, 370, 310, 795))
+    for label in ("crest", "exposed", "late", "settled"):
+        view = Shot(root/label)
+        land = np.isin(view.ids, [1, 6])
+        wet = view.channel("wetness")
+        spikes = np.zeros_like(land)
+        for axis in (0, 1):
+            a, b = [np.roll(wet, n, axis=axis) for n in (-2, 2)]
+            inside = land & np.roll(land, -2, axis=axis) & np.roll(land, 2, axis=axis)
+            spikes |= inside & (abs(wet-.5*(a+b)) > .08)
+        counts = [int(spikes[y:b, x:r].sum()) for x, y, r, b in regions]
+        result[label] = dict(zip(("back_wall", "ledge", "round_bank"), counts))
+        require(max(counts) < 400 and sum(counts) < 600, f"jagged film at {label}: {counts}")
+        if label == "settled":
+            strong = int((land & (wet > .55)).sum())
+            require(strong < 100 and sum(counts) < 100, "persistent shoreline patches")
+            result[label]["strong_pixels"] = strong
+    return result
+
+
 def vectors(root, velocity, bed):
     image = Image.new("RGB", (952, 952), "#123445")
     draw = ImageDraw.Draw(image)
@@ -98,6 +123,7 @@ def physical(root, reference):
                   density_error_m=density(root, meta), normal_variance=variance,
                   contacts=meta["contacts"], split_m_s=arms, slip_m_s=meta["max_slip_m_s"])
     if meta["particles"] == 250000:
+        result["film_edges"] = film_edges(root)
         require(report(reference)["side"] == 80, "missing WIND-16 control")
         for label in ("exposed", "late"):
             a, b = Shot(reference/label), Shot(root/label)
@@ -111,6 +137,11 @@ def physical(root, reference):
                 u, v = box
                 crop = png(folder/label/"view-0/rgb.png").crop((u, v, u+144, v+96))
                 cells.append((name+" / "+label, crop.resize((576, 384), Image.Resampling.NEAREST), str(box)))
+        for label, box in (("crest", (1550, 99)), ("late", (58, 619))):
+            for folder, name in ((reference, "80 x 80"), (root, "250k")):
+                u, v = box
+                crop = png(folder/label/"view-0/wetness.png").crop((u, v, u+144, v+96))
+                cells.append((name+" / "+label+" film", crop.resize((576, 384), Image.Resampling.NEAREST), str(box)))
         for channel in ("rgb", "normal"):
             crop = png(root/f"settled/view-0/{channel}.png").crop((1400, 325, 1544, 421))
             cells.append(("250k / settled / "+channel, crop.resize((576, 384), Image.Resampling.NEAREST), "tick 600"))

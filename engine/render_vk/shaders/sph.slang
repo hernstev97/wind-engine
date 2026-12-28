@@ -220,9 +220,23 @@ void sphSurface(uint i : SV_DispatchThreadID) {
     // triangle. The depth test clips its exact intersection, independent
     // of which of its three vertices happened to be wet.
     float d = lerp(-.01,head-bed,smoothstep(.85,5.5,a.w));
-    float4 old = film[i];
-    float2 contact = p.reset != 0 ? float2(0) : old.zw*float2(1,exp2(-1./60));
+    float decay = exp2(-1./60);
+    float2 contact = 0;
+    if (p.reset == 0) contact = film[i].zw*float2(1,decay);
     if (d>=.003) contact = float2(bed+d,1);
     else d = min(d,0);
     film[i] = float4(bed,d,contact);
+
+    // At a cliff the same water plane crosses a whole range of heights.
+    // Track exposure at world-aligned 1 cm levels around the local bed.
+    // Include the dry side of a cut triangle so all three vertices can
+    // answer the same fragment-height query. No history outside support.
+    float first = floor(bed*100)-15;
+    [unroll] for (uint j=0; j<8; ++j) {
+        uint at = i+(j+1)*p.side*p.side;
+        float4 level = (first+4*j+float4(0,1,2,3))*.01;
+        float4 wet = smoothstep(.001,.036,head-level)*smoothstep(.85,5.5,a.w);
+        if (p.reset == 0) wet = max(wet,film[at]*decay);
+        film[at] = wet;
+    }
 }
