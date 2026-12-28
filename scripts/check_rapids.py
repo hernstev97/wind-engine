@@ -153,6 +153,48 @@ def optics(root):
     return dict(clear_drift=float(drift), deep=contrast[2], shallow=contrast[3])
 
 
+def river(root):
+    main = root/"main"
+    rocks = read(main)["river_rocks"]
+    names = {r["asset"] for r in rocks}
+    require(names == {"boulder_01", "namaqualand_boulder_03", "namaqualand_boulder_04",
+                      "namaqualand_boulder_06", "rock_07", "rock_09"} and
+            {r["lod"] for r in rocks} == {0, 1, 2} and not read(root/"open")["river_rocks"],
+            "Incomplete river scan set or contaminated open control")
+    moved = read(root/"moved")["river_rocks"]
+    shift = np.subtract(moved[0]["center_m"], rocks[0]["center_m"])
+    require(np.allclose(shift, [0, .83, 0]) and moved[1:] == rocks[1:], "Wrong rock edit")
+    ids = plane(main, view=1)
+    wet = rgb(main, "wetness", 1)[:, :, 0][ids == 6]
+    require(min((wet > 192).sum(), (wet < 16).sum()) > 10000, "Missing wet or dry rock")
+    # Use the actual foam coverage before lighting. Exclude silhouettes
+    # so new rock textures cannot pass the detail test on their own.
+    amount = rgb(main, "albedo", 1)[:, :, 0].astype(np.int16)
+    interior = (ids[:, 1:] == 2) & (ids[:, :-1] == 2)
+    edges = int(((abs(np.diff(amount, axis=1)) > 50) & interior).sum())
+    require(edges > 10000, "Missing fine foam structure")
+    return dict(instances=len(rocks), wet_rock_px=int((wet > 192).sum()),
+                dry_rock_px=int((wet < 16).sum()), foam_edges=edges)
+
+
+def spray_trails(frames, masks):
+    """Test bright residue on dark rock after a droplet or mist leaves."""
+    tested = bad = 0
+    for i in range(1, len(frames)-4):
+        # Exclude moving water, renewed spray and uncertain silhouettes.
+        left = (masks[i-1] == 10) & (masks[i] == 6)
+        y, x = np.nonzero(left)
+        clear = (masks[i+1:i+5, y, x] == 6).all(0)
+        values = frames[i-1:i+5, y, x, :3].astype(np.int16).mean(2)
+        ref = values[-2:].mean(0)
+        dark = clear & (ref < 80) & (abs(values[-1]-values[-2]) < 6) & (values[0] > ref+20)
+        tested += int(dark.sum())
+        bad += int((dark & (values[1] > ref+20) & (values[2] > ref+20)).sum())
+    require(tested > 100, "No spray leaving dark rock")
+    require(bad == 0, f"Persistent spray residue on dark rock: {bad}/{tested}")
+    return dict(departures=tested, persistent=bad)
+
+
 def proof(root):
     a = read(root)
     require(a["validation"] and not any(a[k] for k in ("errors", "warnings", "sync")), "Validation")
@@ -162,13 +204,15 @@ def proof(root):
         delta = np.abs(rgb(root/"main").astype(int)-rgb(root/name)).max(2)
         changed[name] = int((delta >= 16).sum())
         require(changed[name] >= 1000, f"No visible {name} delta")
-    return dict(foam=foam(root), falls=falls(root), optics=optics(root), changed=changed)
+    return dict(foam=foam(root), falls=falls(root), optics=optics(root), river=river(root), changed=changed)
 
 
 def black_reversals(frames):
     """Count repeated one-frame black dropouts at a fixed camera, before encoding."""
     count = np.zeros(frames.shape[1:3], dtype=np.uint16)
     turns = np.zeros_like(count)
+    consecutive = np.zeros_like(count)
+    longest = np.zeros_like(count)
     previous = middle = None
     for frame in frames:
         # Integer Rec. 709 luma, in 1/256 code values.
@@ -176,7 +220,10 @@ def black_reversals(frames):
         if previous is not None:
             # Require opposite signs and a full step on both sides.
             low, high = np.minimum(previous, current), np.maximum(previous, current)
-            turns += (middle >= high+50*256) | (low >= middle+50*256)
+            turn = (middle >= high+50*256) | (low >= middle+50*256)
+            turns += turn
+            consecutive = (consecutive+1)*turn
+            np.maximum(longest, consecutive, out=longest)
             count += (middle < 12*256) & (previous >= 150*256) & (current >= 150*256)
         previous, middle = middle, current
     peak = int(count.max())
@@ -184,7 +231,11 @@ def black_reversals(frames):
     require(peak < 3, f"Repeated black dropout at ({x},{y}): {peak}")
     y, x = np.unravel_index(turns.argmax(), turns.shape)
     require(turns.max() < 20, f"Repeated silhouette reversal at ({x},{y}): {turns.max()}")
-    return dict(total=int(count.sum()), worst_pixel=peak, peak_turns_50=int(turns.max()))
+    # Sixteen consecutive alternating frames at 60 fps (14 interior extrema).
+    flicker = int((longest >= 14).sum())
+    require(flicker == 0, f"Sustained 30 Hz alternation at {flicker} pixels")
+    return dict(total=int(count.sum()), worst_pixel=peak, peak_turns_50=int(turns.max()),
+                flicker_30hz_px=flicker, longest_alternation=int(longest.max()))
 
 
 def temporal(root, control, output):
@@ -270,6 +321,8 @@ def main():
                 "Mismatched demo")
         images = np.memmap(root/"demo"/"frames.rgba", "u1", "r").reshape(480, 720, 1280, 4)
         result["demo_black_reversals"] = black_reversals(images[240:])
+        masks = np.memmap(root/"demo"/"mask.u8", "u1", "r").reshape(240, 720, 1280)
+        result["spray"] = spray_trails(images[240:], masks)
     if args.timings:
         require(len({p.resolve() for p in args.timings}) == 3 and
                 len({read(p)["binary"] for p in args.timings}) == 1, "Mixed or duplicate runs")

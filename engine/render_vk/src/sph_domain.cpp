@@ -127,7 +127,30 @@ SphDomain rasterize_water(const Frame& frame, const Geometry& scene) {
   std::vector<double> cumulative;
   double volume = 0;
   for (const auto& c : initial.cells) {
-    volume += c.depth * initial.grid.cell_m * initial.grid.cell_m;
+    double depth = c.depth;
+    if (depth > 0 && !scene.solids.empty()) {
+      // Clip the initial volume in the same frame as the render mesh. The convex
+      // proxy rejects clear columns. Refine the contact against the rasterized
+      // triangle envelope to preserve hollows below the support planes.
+      const auto i = cumulative.size(), x = i % initial.grid.columns, y = i / initial.grid.columns;
+      const Vec3 head{float(grid.origin_m.x + (3 * double(x) + .5) * grid.cell_m),
+                      float(grid.origin_m.y + (3 * double(y) + .5) * grid.cell_m),
+                      float(c.bed + depth + initial.datum_m)};
+      for (const auto& solid : scene.solids) {
+        const auto& a = solid.instance;
+        auto p = (head - a.center) * (1 / a.scale);
+        if (dot(p, p) > solid.proxy.radius * solid.proxy.radius) {
+          continue;
+        }
+        const auto cs = std::cos(a.yaw), sn = std::sin(a.yaw);
+        const auto local = solid.proxy.center + Vec3{cs * p.x + sn * p.y, cs * p.y - sn * p.x, p.z};
+        if (solid.proxy.distance(local) <= 0) {
+          depth = std::clamp(c.bed + depth - data.ground[3 * (y * n + x)][0], 0., depth);
+          break;
+        }
+      }
+    }
+    volume += depth * initial.grid.cell_m * initial.grid.cell_m;
     cumulative.push_back(volume);
   }
   const auto count = static_cast<std::uint32_t>(frame.water_tier);

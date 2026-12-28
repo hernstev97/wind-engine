@@ -37,8 +37,9 @@ void save(const fs::path& path, const auto& values) {
 struct Reach {
   world::Snapshot scene;
   nature::Overwash water;
+  std::vector<render::RiverRock> scans;
   Reach(bool step, bool stones, bool wall = false, float shift = 0, bool optics = false) {
-    scene.revision = 1U + 16U * unsigned(optics) + unsigned(step) + 2U * unsigned(stones) +
+    scene.revision = 33U + 16U * unsigned(optics) + unsigned(step) + 2U * unsigned(stones) +
                      4U * unsigned(wall) + 8U * unsigned(shift != 0);
     scene.world_hash = "rapids-" + std::to_string(scene.revision);
     std::array<std::shared_ptr<world::TerrainChunkMesh>, 4> chunks;
@@ -47,20 +48,34 @@ struct Reach {
       chunks[i]->id = i;
       scene.chunks[i] = chunks[i];
     }
+    if (stones) {
+      // Centers in metres, uniform scale and yaw in radians. Keep dense
+      // silhouettes close to the camera and use the coarse LOD on the rim.
+      scans = {{0, 1, {-2.15F, shift, .085F}, .94F, 1.08F},
+               {1, 2, {-3.1F, -1.47F, -.035F}, .47F, -.44F},
+               {3, 2, {-1.4F, 1.4F, .028F}, 1.06F, .76F},
+               {2, 2, {-.64F, -1.72F, .11F}, .54F, .56F},
+               {4, 1, {-3.44F, 1.66F, -.015F}, 4.35F, -.93F},
+               {5, 0, {-2.9F, .89F, -.12F}, 6.1F, .84F},
+               {4, 1, {-1.1F, -.73F, -.18F}, 2.4F, 1.23F},
+               {5, 1, {-3.7F, -.65F, -.16F}, 4.6F, -.41F},
+               {1, 2, {-6.24F, -1.55F, .48F}, 1.31F, .24F},
+               {2, 2, {-6.28F, 2.24F, .68F}, 1.39F, -.67F},
+               {0, 2, {-2.56F, -4.24F, .85F}, 2.18F, 1.17F},
+               {2, 2, {-1.8F, 4.35F, .56F}, 1.48F, 1.34F}};
+      if (step) {
+        scans.insert(scans.end(), {{1, 2, {.26F, -3.11F, -.44F}, 1.27F, 1.28F},
+                                   {3, 2, {.09F, 3.37F, .16F}, 2.72F, .67F},
+                                   {0, 2, {.44F, -2.62F, -1.67F}, 1.92F, -.16F},
+                                   {2, 2, {.72F, 2.55F, -1.9F}, 1.07F, .44F},
+                                   {1, 2, {2.72F, -3.22F, -2.63F}, 1.24F, .83F},
+                                   {4, 2, {2.36F, 1.7F, -2.94F}, 6.2F, .73F}});
+      }
+    }
     const auto bed = [=](double x, double y) {
       double z = optics ? (x < 0 ? -1. : -.10) : -.27;
       if (stones) {
         z += .018 * std::sin(12 * x + 3 * y) * std::cos(16 * y) + .011 * std::sin(29 * y - 8 * x);
-        for (auto [cx, cy, r] : std::array<std::array<double, 3>, 5>{{{-2.15, shift, .69},
-                                                                      {-3.1, -1.47, .56},
-                                                                      {-1.4, 1.4, .51},
-                                                                      {-.55, -1.75, .65},
-                                                                      {-3.7, 1.68, .73}}}) {
-          const double dx = x - cx, dy = y - cy;
-          double d = std::hypot(dx + .2 * dy, 1.24 * dy) + .032 * std::sin(21 * y + 7 * x) +
-                     .04 * std::cos(14 * x - 5 * y);
-          z = std::max(z, std::min(r - .33 * d + .08 * std::sin(7 * x + 3 * y), 2.6 * (r - d)));
-        }
       }
       double bank = std::abs(y) - 3.25 + .13 * std::sin(3 * x + y) + .07 * std::cos(6 * y - x);
       if (step && stones) {
@@ -211,6 +226,7 @@ struct Trial {
     frame.water_tier = render::WaterTier::k250;
     frame.overwash = &state;
     frame.rapids = effects;
+    frame.river_rocks = reach.scans;
     frame.water_sill_m = .035F;
     frame.water_audit = audit;
     frame.effects.taa = taa;
@@ -240,12 +256,23 @@ struct Trial {
       if (baseline == shots[0].image.rgba) {
         throw std::runtime_error("No pixel delta after moving rock");
       }
-      report["e2e_change_to_window_ms"] =
+      // Offscreen rendercheck has no client window.
+      report["e2e_change_to_window_ms"] = nullptr;
+      report["e2e_change_to_readback_ms"] =
           std::chrono::duration<double, std::milli>(Clock::now() - edit_start).count();
     }
     auto dir = root / name;
+    Json instances = Json::array();
+    for (const auto& a : reach.scans) {
+      instances.push_back({{"asset", render::river_materials.at(a.layer)},
+                           {"lod", a.lod},
+                           {"center_m", {a.center.x, a.center.y, a.center.z}},
+                           {"scale", a.scale},
+                           {"yaw_rad", a.yaw}});
+    }
     (void)write_capture(dir, span,
-                        Json{{"revision", reach.scene.revision},
+                        Json{{"river_rocks", instances},
+                             {"revision", reach.scene.revision},
                              {"world_hash", reach.scene.world_hash},
                              {"motion_tick", tick}},
                         start);
@@ -267,7 +294,7 @@ struct Trial {
     render::Readback image;
     std::ofstream video(root / "frames.rgba", std::ios::binary);
     std::ofstream mask(root / "mask.u8", std::ios::binary);
-    std::vector<std::uint8_t> moving(std::size_t{1280} * 720);
+    std::vector<std::uint8_t> moving;
     render::Rapids effects{true, true, 1, 1.65F};
     for (unsigned t = 0; t < 540; ++t) {
       const int i = static_cast<int>(t) - 60;
@@ -285,7 +312,14 @@ struct Trial {
         continue;
       }
       bytes(video, image.rgba);
-      if (i >= 120 && i < 360) {
+      if (demo && i >= 240) {
+        moving.resize(image.ids.size());
+        for (std::size_t k = 0; k < moving.size(); ++k) {
+          moving[k] = static_cast<std::uint8_t>(image.ids[k]);
+        }
+        bytes(mask, moving);
+      } else if (!demo && i >= 120 && i < 360) {
+        moving.resize(image.ids.size());
         for (std::size_t k = 0; k < moving.size(); ++k) {
           moving[k] = image.ids[k] == 2 && image.terrain[k].reactive
                           ? 2
@@ -425,17 +459,18 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
     return 2;
   }
   const std::string_view mode = args[2];
-  const bool validate = mode == "proof" || mode == "views" || mode == "demo-sync";
-  const bool demo = mode == "demo" || mode == "demo-sync";
+  const bool validate =
+      mode == "pilot" || mode == "proof" || mode == "views" || mode == "demo-sync";
+  const bool demo = mode == "preview" || mode == "demo" || mode == "demo-sync";
   const bool film = mode == "movie" || mode == "--no-taa" || demo;
   if (!validate && !film && !(mode == "benchmark" && heap)) {
     return 2;
   }
-  Trial run(args[3], validate, film ? 720U : mode == "views" ? 540U : 1080U);
+  Trial run(args[3], validate, film && mode != "preview" ? 720U : mode == "views" ? 540U : 1080U);
   if (film) {
     run.movie(mode != "--no-taa", demo);
   } else if (validate) {
-    run.proof(mode == "views");
+    run.proof(mode == "views" || mode == "pilot");
   } else {
     run.benchmark(heap);
   }

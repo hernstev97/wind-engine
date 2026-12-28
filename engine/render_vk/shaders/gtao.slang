@@ -51,7 +51,7 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     // away. Share the rotation and radial phase within a small tile so
     // the depth reads stay local. Keep every receiver, tap, tangent test
     // and alternating outer stratum independent at native resolution.
-    int2 tile = terrainEnabled(2048) ? int2(4,2) : int2(2,1);
+    int2 tile = terrainEnabled(1048576) ? int2(8,4) : terrainEnabled(2048) ? int2(4,2) : int2(2,1);
     int2 seed = imageSize().y >= 1080 ? at / tile : at;
     float angle = pi * frac(52.982 * frac(dot(float2(seed),float2(.06711056,.00583715))));
     float jitter = frac(dot(float2(seed),float2(.75487767,.56984029)));

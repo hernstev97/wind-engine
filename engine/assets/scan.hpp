@@ -49,6 +49,10 @@ struct Rock {
 [[nodiscard]] world::Status load_rock(const std::filesystem::path& imported, std::string_view id,
                                       Rock& result) noexcept;
 
+[[nodiscard]] world::Status load_nature_map(const std::filesystem::path& imported,
+                                            std::string_view id, bool normal,
+                                            std::span<char> destination) noexcept;
+
 struct Sources {
   std::string gltf, buffer, manifest_hash;
 };

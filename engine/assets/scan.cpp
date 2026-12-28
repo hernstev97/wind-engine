@@ -218,6 +218,28 @@ world::Status read_mesh(const fs::path& path, std::string_view expected, Scan& r
   });
 }
 
+world::Status load_nature_map(const fs::path& imported, std::string_view id, bool normal,
+                              std::span<char> destination) noexcept {
+  return checked([&] {
+    const auto lock = read(imported / "nature.lock.json", 65536, "MISSING_PACK", id);
+    expect(!fs::is_symlink(imported) && digest(lock) == WIND_NATURE_PACKAGE, "ASSET_HASH",
+           "nature lock", id);
+    const auto package = metadata(lock);
+    const auto name = std::string(id) + (normal ? "/pbr-normal.rgba" : "/pbr-color.rgba");
+    const auto path = imported / name;
+    expect(destination.size() == map_bytes && package.at("manifest_sha256") == WIND_SCAN_MANIFEST &&
+               package.at("files").contains(name) && !fs::is_symlink(path.parent_path()) &&
+               fs::is_regular_file(fs::symlink_status(path)),
+           "INVALID_ASSET", "nature map", id);
+    std::ifstream input(path, std::ios::binary);
+    expect(input.read(destination.data(), map_bytes) &&
+               input.peek() == std::char_traits<char>::eof() && !input.bad() &&
+               digest({destination.data(), map_bytes}) ==
+                   package.at("files").at(name).get<std::string>(),
+           "ASSET_HASH", name, id);
+  });
+}
+
 world::Status load_rock(const fs::path& imported, std::string_view id, Rock& result) noexcept {
   return checked([&] {
     const auto lock = read(imported / "nature.lock.json", 65536, "MISSING_PACK", id);

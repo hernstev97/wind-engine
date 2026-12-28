@@ -104,6 +104,10 @@ Image::~Image() {
 }
 
 void Image::reset() noexcept {
+  if (array_view) {
+    vkDestroyImageView(gpu.handle, array_view, nullptr);
+    array_view = {};
+  }
   if (view) {
     vkDestroyImageView(gpu.handle, view, nullptr);
     view = {};
@@ -118,7 +122,8 @@ void Image::reset() noexcept {
 }
 
 void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
-                   VkSampleCountFlagBits samples, std::uint32_t mip_levels) {
+                   VkSampleCountFlagBits samples, std::uint32_t mip_levels, std::uint32_t layers,
+                   bool array_alias) {
   dimensions = extent;
   const VkImageCreateInfo config{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                  .pNext = nullptr,
@@ -127,7 +132,7 @@ void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
                                  .format = format,
                                  .extent = {extent.width, extent.height, 1},
                                  .mipLevels = mip_levels,
-                                 .arrayLayers = 1,
+                                 .arrayLayers = layers,
                                  .samples = samples,
                                  .tiling = VK_IMAGE_TILING_OPTIMAL,
                                  .usage = usage,
@@ -145,11 +150,15 @@ void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
       "Allocate attachment");
   auto spec = info<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
   spec.image = handle;
-  spec.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  spec.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
   spec.format = format;
   aspect = format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-  spec.subresourceRange = {aspect, 0, mip_levels, 0, 1};
+  spec.subresourceRange = {aspect, 0, mip_levels, 0, layers};
   check(vkCreateImageView(gpu.handle, &spec, nullptr, &view), "Create attachment view");
+  if (array_alias) {
+    spec.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    check(vkCreateImageView(gpu.handle, &spec, nullptr, &array_view), "Create array view");
+  }
 }
 
 void Image::begin_attachment(VkImageLayout next) {
@@ -191,7 +200,7 @@ VkImageMemoryBarrier2 image_barrier(VkImage image, VkImageAspectFlags aspect,
   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.image = image;
-  barrier.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+  barrier.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
   return barrier;
 }
 } // namespace

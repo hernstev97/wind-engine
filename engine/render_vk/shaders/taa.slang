@@ -115,9 +115,11 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         bool edge = surfaceClass(objectId[l]) != kind || surfaceClass(objectId[r]) != kind ||
                     surfaceClass(objectId[b]) != kind || surfaceClass(objectId[t]) != kind;
         float3 lo = toYCoCg(color), hi = lo;
+        float3 spatial = 0;
         [unroll] for (int j=-1; j<=1; ++j) {
             [unroll] for (int i=-1; i<=1; ++i) {
                 float3 sample = toYCoCg(current[clamp(p+int2(i,j),0,last)].rgb);
+                spatial += sample;
                 lo = min(lo,sample);
                 hi = max(hi,sample);
             }
@@ -138,6 +140,32 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
             // against the newly exposed solid before averaging radiance.
             bool exposed = old.a == sprayTag && !spray && !liquid;
             detail = .5*((exposed ? clipped : old.rgb)-color);
+            if (enabled(16384)) {
+                if (water && !boundary && valid) {
+                    // Apply the same two-frame box to the local mean and
+                    // the centre. This leaves its zero at Nyquist intact.
+                    float3 lastMean = .25*(history[l].rgb+history[r].rgb+
+                                           history[t].rgb+history[b].rgb);
+                    float3 mean = .5*(lastMean+.25*(left+right+bottom+top));
+                    float3 centre = color+detail;
+                    float3 contrast = (centre-mean)/(.025+centre+mean);
+                    // Preserve low-contrast lace, but don't amplify
+                    // undersampled sun glints or alternating dark troughs.
+                    float variation = abs(toYCoCg(centre-mean).x) /
+                                      (.025+toYCoCg(centre+mean).x);
+                    float glint = smoothstep(.55,1.8,max(hi.x,toYCoCg(centre).x));
+                    float limit = max(glint,smoothstep(.22,.62,variation));
+                    float3 fine = centre*clamp(.82*contrast,-.22,.22);
+                    detail += lerp(fine,.32*(min(mean,centre*2)-centre),limit);
+                } else if (spray || old.a==sprayTag) {
+                    // A translucent fragment can straddle a rock silhouette.
+                    // Estimate its coverage from the current footprint. Do
+                    // not feed any departed droplet into exposed rock.
+                    float3 mean = max(0,fromYCoCg(spatial/9));
+                    float3 filtered = coverageMix(color,mean,.75);
+                    detail = (exposed ? filtered : .5*(filtered+old.rgb))-color;
+                }
+            }
         }
     } else if (enabled(1024) && reactive && !resolved) {
         // No history survives rejection. Only the four axial neighbours
