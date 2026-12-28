@@ -57,9 +57,7 @@ Output grassPixel(Leaf leaf) {
     base = lerp(base, float3(.243,.199,.067), .77*leaf.pressed);
     float cavity = lerp(.43,1,tip);
     float3 normal = normalize(n + float3(0,0,.62));
-    float3 q = lightPoint(leaf.world + .042*l);
-    float shadow = camera.shadows != 0 ?
-        shadowMap.SampleCmpLevelZero(shadowSampler, q.xy*.5+.5, q.z) : 1;
+    float shadow = coarseVisibility(leaf.world + .042*l);
     float cosine = dot(n,l);
     float3 diffuse = base * (.14 + .86*saturate(dot(normal,l)));
     if (terrainEnabled(16)) {

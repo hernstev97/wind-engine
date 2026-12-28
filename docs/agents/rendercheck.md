@@ -465,6 +465,7 @@ calibration preset. Explicit `--quality fast|native|4k` gives 1280 × 720,
 | `id.png` | False colors derived from IDs. Use the integer plane for picking. |
 | `albedo.png`, `roughness.png` | sRGB base color and linear perceptual roughness |
 | `normal.png` | World-space shading normal after mapping, encoded as 0.5 N + 0.5 |
+| `contact.png` | Screen-space sun visibility, white for clear or disabled. `contact_pixels` counts non-white pixels |
 | `gtao.png`, `shadow.png` | Bilaterally filtered screen-space visibility and sun visibility respectively, white means unoccluded |
 | `lighting.png` | Surface irradiance diagnostic before base color and specular, scaled by 1/12 and encoded as sRGB |
 | `wetness.png`, `triplanar_rock.png` | Landscape only. Per-fragment masks on visible soil. The report counts values ≥128 and ≥250 respectively. |
@@ -981,3 +982,58 @@ and depth when the mixed normal rejects all taps. The existing linear TAA
 path rejects disocclusions and resets on GI toggles.
 `daylight` records 480 frames of RGBA8 at 1920×1080 after 60 warmup frames,
 with a continuous camera sweep and 31–59° sun elevation.
+
+
+## Directional shadows (WIND-28)
+
+**Licht → Weiche Kaskaden** toggles the three-map PCSS path. **Licht →
+Kontaktschatten** independently controls near-field occlusion. A mode change
+invalidates TAA history. Capture reports include `shadow_cascades`, `pcss`
+and `contact_shadows`. For matched comparisons use the same scene, tick,
+camera, resolution and solar elevation.
+
+* `--no-csm --no-contact-shadows` selects the original single-map 16-tap PCF.
+* `--no-pcss` keeps the cascades and fixes the filter radius at 2.1 texels.
+* `--no-contact-shadows` isolates the map contribution. `--no-shadows`
+  disables both. `--no-gi` independently disables indirect illumination.
+
+Three 2048² D32 tiles share a horizontal atlas. The far projection retains
+the world footprint. The inner radii are capped at 4.5 and 15 m, or 48%
+and 80% of the far radius on small scenes. Each projection snaps in its
+own light-space texels. Receivers blend visibility from 70% to 90% of
+each inner radius, using distance from the main eye even in reflections.
+The blocker search compares 13 raw depths to the receiver plane. Mean
+light-space separation drives a 24-tap comparison disk with a world-anchored
+blue-noise rotation and a small TAA phase. Grass and indirect probes use
+cheaper blended comparison samples.
+
+The contact pass traces eight camera-space steps toward the sun over
+22–85 mm. The depth slab is 6–23 mm, with a receiver-plane rejection and
+a distance fade from 8 to 12 m. This screen-space estimate cannot see
+hidden or off-screen casters. It modulates direct radiance after GI tracing,
+before temporal reconstruction. Water, spray and sky are excluded.
+
+```sh
+python3 scripts/verify_shadows.py --out runs/shadows
+python3 scripts/check_shadows.py runs/shadows
+build/release/bin/rendercheck capture runs/shadows/scene.json \
+  --views examples/shadows/orbit.json --character robot --quality native \
+  --sun-deg 30 --orbit-sun-to 59 --sequence 480 --tick 0 --validate --out runs/orbit
+```
+
+The first command requires a fresh directory, cooked nature assets and a
+release build. It observes host windows, captures offscreen planes and runs
+the editor and river fixtures headlessly. The second command rechecks the
+saved outputs offline. The orbit interpolates the first two poses and solar
+elevation. Play the 480 frames at 60 FPS.
+
+The flat receiver fixture measures median maximum gradient and half the
+pixel count between 10% and 90% visibility across two flanks on 21 rows.
+Near gradient must exceed 1.5 times far gradient and far width must exceed
+twice near width. Fixed PCF must fail that distinction. At the two overlap
+centres (3.6 and 12 m), bound the range of half-strip means below two
+8-bit levels, gradient within four levels per pixel and width within three
+pixels. Contact pairs require matching geometry, GTAO and shadow maps,
+changes directly below both planted soles and three stone silhouettes, and
+an independently reprojected depth hit for every attenuated pixel. These
+checks cover the sampled views. Inspect the moving sequence for other halos.

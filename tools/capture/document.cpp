@@ -274,6 +274,12 @@ Status Session::input(const Input& event) {
   case Action::toggle_shadows:
     config.shadows = !config.shadows;
     break;
+  case Action::toggle_csm:
+    config.effects.csm = !config.effects.csm;
+    break;
+  case Action::toggle_contacts:
+    config.effects.contacts = !config.effects.contacts;
+    break;
   case Action::toggle_gi:
     config.effects.gi = !config.effects.gi;
     break;
@@ -420,6 +426,8 @@ void Session::sync_ui() {
                      config.shadows,
                      config.effects.gtao,
                      config.effects.gi,
+                     config.effects.csm,
+                     config.effects.contacts,
                      paused,
                      draft != nullptr,
                      !config.ipc.empty(),

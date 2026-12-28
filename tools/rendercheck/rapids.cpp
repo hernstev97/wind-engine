@@ -37,10 +37,13 @@ void save(const fs::path& path, const auto& values) {
 struct Reach {
   world::Snapshot scene;
   nature::Overwash water;
+  bool dry_bed{};
   std::vector<render::RiverRock> scans;
-  Reach(bool step, bool stones, bool wall = false, float shift = 0, bool optics = false) {
-    scene.revision = 33U + 16U * unsigned(optics) + unsigned(step) + 2U * unsigned(stones) +
-                     4U * unsigned(wall) + 8U * unsigned(shift != 0);
+  Reach(bool step, bool stones, bool wall = false, float shift = 0, bool optics = false,
+        bool dry = false)
+      : dry_bed(dry) {
+    scene.revision = 33U + 32U * unsigned(dry) + 16U * unsigned(optics) + unsigned(step) +
+                     2U * unsigned(stones) + 4U * unsigned(wall) + 8U * unsigned(shift != 0);
     scene.world_hash = "rapids-" + std::to_string(scene.revision);
     std::array<std::shared_ptr<world::TerrainChunkMesh>, 4> chunks;
     for (unsigned i = 0; i < 4; ++i) {
@@ -133,7 +136,7 @@ struct Reach {
         const double x = (i - 39.5) * spacing, y = (j - 39.5) * spacing;
         double level = step && x > 0 ? -3 : 0;
         bed_samples.push_back(bed(x, y));
-        depth.push_back(std::max(0., level - bed(x, y)));
+        depth.push_back(dry ? 0. : std::max(0., level - bed(x, y)));
         if (i == side - 1 || j == side - 1) {
           continue;
         }
@@ -227,7 +230,7 @@ struct Trial {
   render::Renderer renderer;
   fs::path root;
   Json report;
-  bool gi{true};
+  bool gi{true}, use_contacts{true};
   float sun{51};
   std::vector<std::uint32_t> baseline;
   Clock::time_point edit_start{};
@@ -245,7 +248,7 @@ struct Trial {
             render::Readback* image = nullptr, bool taa = false, bool audit = true) {
     const auto state = reach.water.read();
     render::Frame frame{reach.scene, camera, tick};
-    frame.water_tier = render::WaterTier::k250;
+    frame.water_tier = reach.dry_bed ? render::WaterTier::off : render::WaterTier::k250;
     frame.overwash = &state;
     frame.rapids = effects;
     frame.river_rocks = reach.scans;
@@ -256,6 +259,7 @@ struct Trial {
     frame.terrain.wind = false;
     frame.effects.sun_elevation_deg = sun;
     frame.effects.gi = gi;
+    frame.effects.contacts = use_contacts;
     check(renderer.draw(frame, image));
   }
   void still(const Reach& reach, render::Rapids effects, unsigned tick, const std::string& name,
@@ -296,6 +300,7 @@ struct Trial {
     (void)write_capture(dir, span,
                         Json{{"river_rocks", instances},
                              {"gi", gi},
+                             {"contact_shadows", use_contacts},
                              {"sun_elevation_deg", sun},
                              {"revision", reach.scene.revision},
                              {"world_hash", reach.scene.world_hash},
@@ -385,7 +390,7 @@ struct Trial {
     auto camera = hero;
     std::vector<std::array<double, 8>> rows(1800);
     std::vector<double> ao(rows.size()), compose(rows.size()), display(rows.size()),
-        bounce(rows.size());
+        bounce(rows.size()), contacts(rows.size());
     for (unsigned t = 0; t < 300; ++t) {
       draw(stream, effects, t, camera, nullptr, true);
     }
@@ -395,6 +400,7 @@ struct Trial {
     std::uint64_t headroom = ~std::uint64_t{};
     auto collect = [&] {
       bounce.at(done) = m.gi_ms;
+      contacts.at(done) = m.contact_ms;
       ao.at(done) = m.pass_ms[5];
       compose.at(done) = m.pass_ms[6] - m.resolve_display_ms;
       display.at(done) = m.resolve_display_ms;
@@ -430,6 +436,7 @@ struct Trial {
     report["headroom"] = headroom;
     report["timings_ms"] = rows;
     report["gi_ms"] = bounce;
+    report["contact_ms"] = contacts;
     report["post_breakdown_ms"] = {{"gtao", ao}, {"compose", compose}, {"taa_display", display}};
     render::Readback image;
     draw(stream, effects, 2100, camera, &image, true);
@@ -439,6 +446,20 @@ struct Trial {
     if (allocations || done != 1800) {
       throw std::runtime_error("Invalid measured frame loop");
     }
+  }
+  void gravel() {
+    // Expose the 4K river bed at low water. The three closed scans cross
+    // the same horizontal receiver at -270 mm, with no proxy in the draw.
+    Reach bed(false, false, false, 0, false, true);
+    bed.scans = {{4, 0, {-.13F, .04F, -.255F}, .36F, .31F},
+                 {4, 0, {.01F, -.06F, -.259F}, .26F, -.83F},
+                 {4, 0, {.12F, .03F, -.25F}, .42F, .04F}};
+    constexpr render::Camera close{{.36F, -.48F, .12F}, {0, 0, -.26F}, 32};
+    sun = 58;
+    still(bed, {}, 0, "gravel", close);
+    use_contacts = false;
+    still(bed, {}, 0, "gravel-off", close);
+    use_contacts = true;
   }
   void proof(bool quick, bool pair) {
     const render::Rapids all{true, true, 1, 1.65F};
@@ -454,6 +475,9 @@ struct Trial {
           gi = false;
           still(stream, all, t, "no-gi", hero, true);
           gi = true;
+          use_contacts = false;
+          still(stream, all, t, "no-contacts", hero, true);
+          use_contacts = true;
         }
       } else {
         draw(stream, all, t, hero);
@@ -521,8 +545,8 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
   if (disable_gi && mode == "gi-pair") {
     return 2;
   }
-  const bool validate = mode == "pilot" || mode == "gi-pair" || mode == "proof" ||
-                        mode == "views" || mode == "demo-sync";
+  const bool validate = mode == "gravel" || mode == "pilot" || mode == "gi-pair" ||
+                        mode == "proof" || mode == "views" || mode == "demo-sync";
   const bool demo = mode == "preview" || mode == "demo" || mode == "demo-sync";
   const bool film = mode == "movie" || mode == "--no-taa" || demo || mode == "daylight";
   if (!validate && !film && !(mode == "benchmark" && heap)) {
@@ -536,6 +560,8 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
   run.report["gi"] = run.gi;
   if (film) {
     run.movie(mode != "--no-taa", demo, mode == "daylight");
+  } else if (mode == "gravel") {
+    run.gravel();
   } else if (validate) {
     run.proof(mode == "views" || mode == "pilot" || mode == "gi-pair", mode == "gi-pair");
   } else {

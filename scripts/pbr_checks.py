@@ -81,8 +81,11 @@ def verify_views(folder, report):
                   "Incomplete calibration row")
         check(np.count_nonzero(ids & MOVING) > 500, "Motion is occluded")
         files = {f.name: sha(f) for f in where.iterdir()}
-        check(set(files) == RAW | {key + ".png" for key in PLANES} == set(view["hashes"]),
+        check(set(files) == RAW | {"contact.png"} | {key + ".png" for key in PLANES} == set(view["hashes"]),
               "Missing or unexpected output")
+        contact = decode(where / "contact.png")[:, :, 0]
+        check(view["contact_pixels"] == np.count_nonzero(contact < 255) > 0 and
+              np.all(contact[ids == 0] == 255), "Invalid contact coverage")
         images = {name: decode(where / (name+".png")) for name in PLANES}
         for name, image in images.items():
             check(np.ptp(image) > 40 and image.std() > 3, f"Inactive {name} attachment")

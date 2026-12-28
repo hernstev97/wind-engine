@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"click","widget":"Licht","capture":"start"},
+    {"event":"click","widget":"Kontaktschatten","expect":{"action":"toggle_contacts"},"capture":"pcss"},
+    {"event":"click","widget":"Weiche Kaskaden","expect":{"action":"toggle_csm"},"capture":"legacy"},
+    {"event":"click","widget":"Weiche Kaskaden","expect":{"action":"toggle_csm"}},
+    {"event":"click","widget":"Kontaktschatten","expect":{"action":"toggle_contacts"},"capture":"restored"}
+  ]
+}

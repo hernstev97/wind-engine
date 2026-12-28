@@ -10,6 +10,51 @@
 [[vk::binding(22,0)]] Texture2D<float4> shadingNormals;
 [[vk::binding(23,0)]] Texture2D<float4> baseColors;
 
+[[vk::binding(52,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> contactOut;
+[[vk::binding(53,0)]] Texture2D<float4> contactIn;
+
+// Trace toward the sun in camera space. A foreground depth discontinuity
+// is not a hit unless the sampled surface actually lies inside the slab.
+float contactVisibility(int2 at) {
+    float z = distanceAt(at);
+    float4 surface = geometryBuffer[at];
+    if (z > 12 || surface.a < .01 || !diffuseReceiver(at) || directBuffer[at].a < .999)
+        return 1;
+    float3 n = surface.xyz*2-1;
+    float3 l = camera.towardLight;
+    if (dot(n,l) <= 0 || dot(n,n) < .8) return 1;
+    float3 ray = rayAt(at);
+    float pixel = 2*z/(camera.scaleY*imageSize().y);
+    float limit = clamp(pixel*9,.022,.085);
+    float thickness = clamp(3*pixel,.006,.023);
+    float3 d = float3(dot(l,camera.right),-dot(l,camera.up),dot(l,camera.forward));
+    float2 xy = float2(dot(ray,camera.right),-dot(ray,camera.up));
+    float2 delta = (d.xy-xy*d.z)*float2(camera.scaleX,camera.scaleY)*.5*imageSize();
+    float hit = 0;
+    [unroll] for (int i=1; i<=8; ++i) {
+        float t = limit*i/8;
+        float expected = z+d.z*t;
+        int2 q = at+int2(round(delta*t/expected));
+        if (all(q>=0) && all(q<int2(imageSize())) && any(q!=at)) {
+            float sampleZ = distanceAt(q);
+            float gap = expected-sampleZ;
+            float height = dot(n,rayAt(q)*sampleZ-ray*z);
+            if (gap > .0006 && gap < thickness && height > max(.0007,pixel*.65)
+                && diffuseReceiver(q))
+                hit = max(hit,smoothstep(.0006,.002,gap)*(1-smoothstep(.55,1,gap/thickness))
+                              *(1-smoothstep(.45,1,t/limit)));
+        }
+    }
+    return 1-.72*hit*(1-smoothstep(8,12,z));
+}
+
+[shader("compute")]
+[numthreads(16,8,1)]
+void contactMain(uint2 at : SV_DispatchThreadID) {
+    if (any(at >= imageSize())) return;
+    contactOut[at] = float4(0,0,0,contactVisibility(int2(at)));
+}
+
 float3 diffuseVisibility(float visibility, float3 albedo) {
     // Jimenez et al., GTAO multi-bounce fit. Bright diffuse surfaces return
     // part of the obscured energy to the local environment.
@@ -28,10 +73,11 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     // With no indirect radiance the entire visibility term vanishes.
     // Diagnostic output still needs the actual filtered AO and lighting.
     float4 indirect = indirectBuffer[at];
-    float3 hdr = direct.rgb;
+    float contact = (camera.shadows & 4u) ? contactIn[at].a : 1;
+    float3 hdr = direct.rgb * contact;
     if (any(indirect.rgb != 0) || enabled(64)) {
         // GTAO and GI share the resolved geometry normal.
-        float4 aux = enabled(2|64|32768) ? geometryBuffer[at] : float4(.5,.5,1,1);
+        float4 aux = enabled(2|64|32768) || (camera.shadows & 4u) ? geometryBuffer[at] : float4(.5,.5,1,1);
         float ao = bilateralVisibility(int2(at), normalize(aux.xyz * 2 - 1));
         float4 surface = shadingNormals[at];
         float3 n = normalize(surface.xyz*2 - 1);
@@ -76,7 +122,7 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         }
         hdr += indirect.rgb * diffuse + bounce;
         if (enabled(64)) {
-            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a
+            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a * contact
                          + skyIrradiance(n) * diffuse + pi*bounce);
             debugLighting[at] = float4(srgb(light/12),ao);
         }

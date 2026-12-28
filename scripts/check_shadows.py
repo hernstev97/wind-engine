@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Measure WIND-28 from synchronized rendercheck planes. No GPU or display."""
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from verify_gpu import check, live_metrics, sha
+
+
+def read(folder):
+    return json.loads((folder/"report.json").read_text())
+
+
+def plane(folder, name):
+    return np.asarray(Image.open(folder/(name+".png")).convert("RGB"))
+
+
+def scalar(folder, name):
+    return plane(folder, name)[:, :, 0].astype(int)
+
+
+def profile(folder, view):
+    # Both 94 mm spheres project their shadow centres onto the same row
+    # at 45 degrees. This strip crosses both flanks below the visible mesh.
+    path = folder/f"view-{view}"
+    shadow = scalar(path, "shadow")
+    ids = np.fromfile(path/"id.u32.bin", "<u4").reshape(shadow.shape)
+    check(shadow.shape == (540, 960) and np.all(ids[280:301] == 1), "Obstructed strip")
+    rows = []
+    for strip in np.hsplit(shadow[280:301], 2):
+        check(np.all(strip.min(1) < 70) and np.all(strip.max(1) == 255), "No resolved shadow")
+        rows.append(dict(mean=float(strip.mean()),
+                         gradient=float(np.median(np.max(abs(np.diff(strip)), axis=1))),
+                         width=float(np.median(((strip > 25) & (strip < 230)).sum(1))/2)))
+    return rows
+
+
+def penumbra(rows):
+    near, far = rows
+    return near["gradient"] > 1.5*far["gradient"] and far["width"] > 2*near["width"] > 0
+
+
+def crossing(folder, indices, split):
+    report = read(folder)
+    heights = [report["views"][i]["camera_pose"]["eye_m"][2] for i in indices]
+    # Even the outer flank at 0.36 m lateral offset crosses this radius.
+    check(np.hypot(heights[0], .36) < split < heights[-1], "Did not cross split")
+    samples = [profile(folder, i) for i in indices]
+    delta = {key: max(float(np.ptp([row[side][key] for row in samples])) for side in range(2))
+             for key in ("mean", "gradient", "width")}
+    check(delta["mean"] < 2 and delta["gradient"] <= 4 and delta["width"] <= 3,
+          f"Discontinuous split at {split} m: {delta}")
+    return dict(radius_m=split, heights=heights, range=delta, profiles=samples)
+
+
+def slab(folder, contact, camera, sun):
+    # Independently reproject the eight possible hits using the D32 readback.
+    # No normal/ID test here. Even one valid depth is necessary for a hit.
+    h, w = contact.shape
+    depth = np.fromfile(folder/"depth.f32.bin", "<f4").reshape(h, w)
+    y, x = np.where(contact < 255)
+    z = depth[y, x]
+    f = h*.5/np.tan(np.deg2rad(camera["vertical_fov_deg"]*.5))
+    forward = np.subtract(camera["target_m"], camera["eye_m"])
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, [0, 0, 1])
+    right /= np.linalg.norm(right)
+    a = np.deg2rad(sun)
+    d = np.array([right, np.cross(forward, right), forward]) @ [-.8*np.cos(a), -.6*np.cos(a), np.sin(a)]
+    px = z/f
+    thickness = np.clip(3*px, .006, .023)
+    valid = np.zeros(len(x), bool)
+    for i in range(1, 9):
+        t = i/8*np.clip(px*9, .022, .085)
+        expected = z + t*d[2]
+        u = x + np.rint((f*d[0]-(x+.5-w/2)*d[2])*t/expected).astype(int)
+        v = y + np.rint((f*d[1]-(y+.5-h/2)*d[2])*t/expected).astype(int)
+        inside = (u >= 0) & (v >= 0) & (u < w) & (v < h)
+        gap = expected-depth[v.clip(0, h-1), u.clip(0, w-1)]
+        valid |= inside & ((u != x) | (v != y)) & (gap > .0005) & (gap <= thickness+.0001)
+    return int((~valid).sum())
+
+
+def paired(on, off, index, component, boxes=()):
+    report, control = read(on), read(off)
+    view = report["views"][index]
+    check(report["contact_shadows"] and not control["contact_shadows"] and
+          report["world_hash"] == control["world_hash"] and
+          view["camera_pose"] == control["views"][index]["camera_pose"], "Mismatched contact pair")
+    a, b = on/f"view-{index}", off/f"view-{index}"
+    for name in ("id.u32.bin", "depth.f32.bin", "shadow.png", "gtao.png"):
+        check(sha(a/name) == sha(b/name), f"Unrelated plane changed: {name}")
+    mask = scalar(a, "contact")
+    ids = np.fromfile(a/"id.u32.bin", "<u4").reshape(mask.shape)
+    changed = np.any(plane(a, "rgb") != plane(b, "rgb"), axis=2)
+    check(np.count_nonzero(mask < 255) == view["contact_pixels"] and not changed[mask == 255].any(),
+          "Unaccounted contact pixels")
+    check(not changed[np.isin(ids, [0, 2, 8, 9, 10])].any(), "Contact on sky or liquid")
+    count = int((changed & (ids == component)).sum())
+    check(count > 20, "No local contact response")
+    invalid = slab(a, mask, view["camera_pose"], report["sun_elevation_deg"])
+    check(invalid == 0, f"{invalid} hits outside thickness limit")
+    shadow = scalar(a, "shadow")
+    sites = []
+    for left, top, right, bottom in boxes:
+        # First ground row immediately below each distinct solid silhouette.
+        part = ids[top:bottom, left:right] == component
+        cols = np.flatnonzero(part.any(0))
+        check(len(cols) > 100, "Missing contact target")
+        y = bottom-np.argmax(part[::-1, cols], axis=0)
+        x = cols+left
+        ground = ids[y, x] == 1
+        cast = int((ground & (shadow[y, x] < 180)).sum())
+        micro = int((ground & changed[y, x]).sum())
+        check(cast > 30 and micro > 0, "Detached shadow or missing micro-contact")
+        sites.append(dict(shadow_adjacent=cast, contact_changed=micro))
+    return dict(target_changed=count, active=view["contact_pixels"], outside_slab=invalid, sites=sites)
+
+
+def measure(root):
+    test, fixed = root/"test", root/"fixed"
+    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "feet", "feet-off", "grass", "still"):
+        data = read(root/name)
+        live_metrics(data, True)
+        check(data["hashes"]["binary"] == read(test)["hashes"]["binary"], "Mixed renderers")
+    for name in ("river-pair", "gravel"):
+        data = read(root/name)
+        check(data["binary"] == read(test)["hashes"]["binary"] and data["validation"] and
+              data["errors"] == data["warnings"] == data["sync"] == 0, "Invalid river capture")
+    editor = root/"editor"
+    report = read(editor)
+    live_metrics(report, True)
+    events = [json.loads(row) for row in (editor/"events.jsonl").read_text().splitlines()]
+    steps = ["panel_lighting", "toggle_contacts", "toggle_csm", "toggle_csm", "toggle_contacts"]
+    check([event["action"] for event in events] == steps and
+          all(event["action_code"] == "OK" for event in events) and not report["clipped"],
+          "Editor control failed")
+    frames = [sha(editor/key/"scene.png") for key in ("start", "pcss", "legacy", "restored")]
+    check(frames[0] == frames[-1] and len(set(frames)) == 3, "Editor round trip failed")
+    on = read(root/"after")
+    check(on["shadow_cascades"] == 3 and on["pcss"] and on["gi"] and not read(root/"nogi")["gi"]
+          and read(root/"before")["shadow_cascades"] == 1 and not read(root/"before")["pcss"]
+          and not read(fixed)["pcss"] and read(fixed)["shadow_cascades"] == 3, "Wrong modes")
+    sharp, uniform = profile(test, 0), profile(fixed, 0)
+    check(penumbra(sharp) and not penumbra(uniform), "PCSS or fixed-PCF negative failed")
+    splits = [crossing(test, (1, 2), 3.6), crossing(root/"split", (0, 1, 2), 12)]
+    still = read(root/"still")["views"]
+    check(len(still) == 16 and all(v["hashes"] == still[0]["hashes"] for v in still), "Static crawl")
+    feet = read(root/"feet")["robot"]["feet"]
+    check(len(feet) == 2 and all(f["planted"] and abs(f["point_m"][2]) < .001 for f in feet),
+          "Unplanted feet")
+    for name in ("after", "nogi", "before", "pcss"):
+        for key in ("depth.f32.bin", "id.u32.bin", "albedo.png", "normal.png"):
+            check(sha(root/name/"view-0"/key) == sha(root/"after/view-0"/key), "Unmatched A/B")
+    check(sha(root/"after/view-0/shadow.png") == sha(root/"nogi/view-0/shadow.png")
+          != sha(root/"before/view-0/shadow.png"), "Shadow control or GI interaction")
+    grass = root/"grass/view-0"
+    contacts = scalar(grass, "contact")
+    blades = np.fromfile(grass/"id.u32.bin", "<u4").reshape(contacts.shape) == 5
+    active = int((blades & (contacts < 255)).sum())
+    check(active > 100, "No grass contacts")
+    return dict(profiles=sharp, negative=uniform, splits=splits, static_frames=len(still),
+                grass=active, rock=paired(root/"after", root/"pcss", 0, on["object_ids"]["granite"]),
+                feet=paired(root/"feet", root/"feet-off", 2, 7,
+                            [(235, 700, 760, 980), (865, 700, 1320, 980)]),
+                gravel=paired(root/"gravel/gravel", root/"gravel/gravel-off", 0, 6,
+                              [(600, 240, 900, 526), (715, 555, 1050, 720), (1100, 400, 1500, 850)]),
+                rapids=paired(root/"river-pair/main", root/"river-pair/no-contacts", 0, 6))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    print(json.dumps(measure(parser.parse_args().root), indent=2))

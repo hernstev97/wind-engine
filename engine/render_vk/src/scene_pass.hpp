@@ -11,6 +11,7 @@
 namespace wind::render::detail {
 
 inline constexpr VkExtent2D shadow_extent{2048, 2048};
+inline constexpr VkExtent2D shadow_atlas{3 * shadow_extent.width, shadow_extent.height};
 inline constexpr VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 inline constexpr VkFormat hdr = VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -42,7 +43,7 @@ struct ScenePass final {
 
   Device& gpu;
   std::array<Image, formats.size()> colors;
-  Image shadow, sky, visibility, final_color, lighting, radiance;
+  Image shadow, sky, contacts, visibility, final_color, lighting, radiance;
   Buffer coefficients;
   Buffer staging;
 
@@ -157,13 +158,14 @@ private:
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
   VkPipeline river_depth_{}, lake_pipeline_{}, water_pipeline_{}, mist_pipeline_{}, shade_{},
-      sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, gi_{}, gi_resolve_{},
-      composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{}, grass_compact_{};
+      sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, contact_{}, gi_{},
+      gi_resolve_{}, composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{},
+      grass_compact_{};
 
   void load_materials();
   void upload_materials() const;
   void lighting_tables(const View& view);
-  void post_process(bool gtao, bool gi);
+  void post_process(bool gtao, bool gi, bool contacts_enabled);
   void create_bounce(Mesh& mesh);
   void dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const;
   [[nodiscard]] VkPipeline compute_pipeline(const char* name,
@@ -186,7 +188,7 @@ private:
   void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},
                          std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);
-  void render_depth() const;
+  void render_depth(View view) const;
   void snapshot(VkRect2D area);
   void render_scene(const View& view, bool capture, bool gtao);
 };

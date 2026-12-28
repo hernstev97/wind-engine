@@ -653,7 +653,9 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
           near_m,
           far_m,
           draw_count,
-          frame_data.shadows ? 1U : 0U,
+          frame_data.shadows ? 1U | (effects.csm ? 2U : 0U) | (effects.contacts ? 4U : 0U) |
+                                   (effects.csm && effects.pcss ? 16U : 0U)
+                             : 0U,
           features,
           toward_light,
           !frame_data.river_rocks.empty() ? 12.F

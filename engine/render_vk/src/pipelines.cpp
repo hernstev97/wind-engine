@@ -1,6 +1,7 @@
 #include "error.hpp"
 #include "scene_pass.hpp"
 #include "shaders/composeMain.hpp"
+#include "shaders/contactMain.hpp"
 #include "shaders/cullMain.hpp"
 #include "shaders/giMain.hpp"
 #include "shaders/giResolve.hpp"
@@ -70,7 +71,7 @@ constexpr std::array types{
     sampled, storage, storage, storage,      sampled, sampled, sampled, buffer,  sampled,
     buffer,  buffer,  buffer,  buffer,       buffer,  buffer,  sampled, sampled, sampled,
     buffer,  sampled, buffer,  sampled,      storage, sampled, sampled, sampled, buffer,
-    sampled, sampled, buffer,  storage,      sampled, storage, sampled};
+    sampled, sampled, buffer,  storage,      sampled, storage, sampled, storage, sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -181,6 +182,8 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
                                       : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   };
   image(2, shadow);
+  image(52, contacts);
+  image(53, contacts);
   // When the scan is absent no material maps are allocated or fetched. The
   // statically declared slots must still reference a valid sampled image.
   for (std::size_t i = 0; i < assets::maps.size(); ++i) {
@@ -246,6 +249,7 @@ void ScenePass::pipelines() {
   sky_pipeline_ = compute_pipeline("skyMain", spirv::skyMain);
   projection_ = compute_pipeline("projectMain", spirv::projectMain);
   gi_resolve_ = compute_pipeline("giResolve", spirv::giResolve);
+  contact_ = compute_pipeline("contactMain", spirv::contactMain);
   gi_ = compute_pipeline("giMain", spirv::giMain);
   ao_ = compute_pipeline("gtaoMain", spirv::gtaoMain);
   composite_ = compute_pipeline("composeMain", spirv::composeMain);
@@ -275,17 +279,19 @@ VkPipeline make_compute(Device& gpu, VkPipelineLayout layout_, const char* name,
 void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   // Reflection covers descriptors, strides, push constants, stage IO and
   // workgroup sizes for *every* emitted entry, including unused passes.
-  constexpr std::array names{
-      "composeMain", "gtaoMain",     "cullMain",       "skyMain",     "projectMain", "vertexMain",
-      "shadowMain",  "pixelMain",    "reflectionMain", "grassVertex", "grassShadow", "grassPixel",
-      "grassCull",   "grassCompact", "waterMain",      "taaMain",     "giMain",      "giResolve"};
+  constexpr std::array names{"composeMain",    "gtaoMain",     "cullMain",    "skyMain",
+                             "projectMain",    "vertexMain",   "shadowMain",  "pixelMain",
+                             "reflectionMain", "grassVertex",  "grassShadow", "grassPixel",
+                             "grassCull",      "grassCompact", "waterMain",   "taaMain",
+                             "giMain",         "giResolve",    "contactMain"};
   constexpr std::array interfaces{
       spirv::composeMain_signature, spirv::gtaoMain_signature,     spirv::cullMain_signature,
       spirv::skyMain_signature,     spirv::projectMain_signature,  spirv::vertexMain_signature,
       spirv::shadowMain_signature,  spirv::pixelMain_signature,    spirv::reflectionMain_signature,
       spirv::grassVertex_signature, spirv::grassShadow_signature,  spirv::grassPixel_signature,
       spirv::grassCull_signature,   spirv::grassCompact_signature, spirv::waterMain_signature,
-      spirv::taaMain_signature,     spirv::giMain_signature,       spirv::giResolve_signature};
+      spirv::taaMain_signature,     spirv::giMain_signature,       spirv::giResolve_signature,
+      spirv::contactMain_signature};
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
@@ -300,7 +306,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 19> handles{};
+    std::array<VkPipeline, 20> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -314,7 +320,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
                            &projection_,     &sun_,          &shade_,         &reflect_,
                            &grass_draw_,     &grass_shadow_, &grass_cull_,    &grass_compact_,
                            &water_pipeline_, &temporal_,     &mist_pipeline_, &lake_pipeline_,
-                           &river_depth_,    &gi_,           &gi_resolve_};
+                           &river_depth_,    &gi_,           &gi_resolve_,    &contact_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -334,6 +340,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     if (mist_pipeline_) {
       graphics_pipeline(Pass::mist, next[14], code[5], code[14]);
     }
+    next[19] = compute_pipeline(names[18], code[18]);
     next[18] = compute_pipeline(names[17], code[17]);
     next[17] = compute_pipeline(names[16], code[16]);
     next[13] = compute_pipeline(names[15], code[15]);

@@ -2,7 +2,7 @@
 
 ## Visual Fidelity Baseline
 
-1. **Color & Lighting:** Scene-linear pipeline with **AgX tonemapping**, physical **Hillaire/Bruneton sky atmosphere**, directional shadow map, and **GTAO/SSAO** contact shadows.
+1. **Color & Lighting:** Scene-linear pipeline with **AgX tonemapping**, physical **Hillaire/Bruneton sky atmosphere**, three stable directional shadow cascades with PCSS, screen-space sun contacts and **GTAO**.
 2. **Calibrated PBR:** Verified 4K scan assets (CC0 / licensed glTF 2.0 + PNG/KTX2). Offline importer checks meter scale, Z-up axis conversion `(x, -z, y)`, normals, UVs, and material slots, and aborts on missing license manifest entries.
 3. **Triplanar Terrain Shading:** Active from day one so steep slopes and future 3D voxel/SDF cuts never stretch UVs.
 4. **Reference-Lock Verification:** Every visual milestone freezes a target reference image at matched sun angle and gameplay distance. `rendercheck` outputs three synchronized 960×540 views (color PNG, linear Float32 depth in meters, UInt32 object IDs) plus debug passes (Albedo, Roughness, Normal, Lighting) in `< 2.0 s`.
@@ -36,6 +36,15 @@ surfaces. Keep low-poly heightfield blocks and proxy shapes out of beauty views.
 | Post-processing (AgX, GTAO) & output | 0.7 ms |
 | Unallocated reserve | 1.0 ms |
 | **Total (direct GPU timestamp)** | **8.0 ms** |
+
+WIND-28 gates **shadow maps plus screen-space contacts at P95 ≤ 1.2 ms**.
+Add the shadow raster interval and `contact_ms` of the **same frame** before
+ranking all 1,800 samples in each launch. Retain the 1.1 ms shadow map limit.
+The contact interval starts after GI and ends at the sampled-image transition.
+Receiver-side PCSS runs inside the existing shading passes and is charged
+there. The combined interval does not measure that filtering separately.
+Keep all three launches per scene, the 0.7 ms post limit and direct 8 ms total.
+See [shadow controls and measurements](rendercheck.md#directional-shadows-wind-28).
 
 WIND-27 additionally gates **GI P95 ≤ 1.2 ms** at 1920×1080 with TAA.
 This diagnostic ceiling shares the existing 8.0 ms frame. It grants no

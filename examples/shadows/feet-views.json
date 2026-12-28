@@ -1,0 +1,4 @@
+{"schema":1,"views":[
+{"eye_mm":[-210,-2240,1110],"target_mm":[-20,-130,460],"vertical_fov_deg":36},
+{"eye_mm":[1780,-1960,1540],"target_mm":[-100,-100,430],"vertical_fov_deg":36},
+{"eye_mm":[-180,-1340,220],"target_mm":[-350,-275,120],"vertical_fov_deg":24}]}

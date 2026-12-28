@@ -136,11 +136,11 @@ class GrassBudgets(unittest.TestCase):
                                  deflected_1cm=28000, untouched=28500),
                  bridge=dict(plank_pixels=[[240, 240]]*6, path_pixels=8000, min_clearance_m=8,
                              fracture_ticks=[0]*4))
-        for key, value in dict(sim=1., prepare=.25, gpu=sum(times.values())+gi, gi=gi, post=post,
+        for key, value in dict(sim=1., prepare=.25, gpu=sum(times.values())+gi+.125, contact=.125, gi=gi, post=post,
                                grass=draw+.125).items():
             b[key+"_ms"] = [value]*n
             b[key+"_p95_ms"] = value
-        return dict(benchmark=b, gi=gi>0, validate_sync=False, validation_errors=0, validation_warnings=0,
+        return dict(benchmark=b, contact_shadows=True, gi=gi>0, validate_sync=False, validation_errors=0, validation_warnings=0,
                     sync_errors=0, budget_checks=n, vram_peak_bytes=2**30, vram_used_bytes=2**30,
                     vram_budget_bytes=3*2**30, budget_source="VK_EXT_memory_budget", grass_path="indirect",
                     wind=True, tracks=True, transmission=True, gtao=True, shadows=True, samples=4,
@@ -158,6 +158,20 @@ class GrassBudgets(unittest.TestCase):
         data = self.series()
         data["benchmark"]["gi_ms"][321] *= 2
         with self.assertRaisesRegex(RuntimeError, "entire frame"):
+            budgets(data, False, True)
+
+    def test_contact_timestamp(self):
+        data = self.series()
+        data["benchmark"]["contact_ms"][123] = 0
+        with self.assertRaisesRegex(RuntimeError, "contact timing"):
+            budgets(data, False, True)
+        data = self.series()
+        data["benchmark"]["contact_ms"][123] *= 2
+        with self.assertRaisesRegex(RuntimeError, "entire frame"):
+            budgets(data, False, True)
+        data = self.series()
+        data["benchmark"]["contact_ms"] = [.8]*1800
+        with self.assertRaisesRegex(RuntimeError, "shadow budget"):
             budgets(data, False, True)
 
     def test_charge_water_upload_once(self):
