@@ -586,7 +586,8 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
   const auto delta = view.eye - previous.eye;
   const bool robot = frame.robot.asset && frame.effects.draw_robot;
   const bool moving = frame.snapshot.playing || frame.motion_tick != history_.tick;
-  const bool changed = moving || view.eye != previous.eye || view.forward != previous.forward;
+  const bool camera_motion = view.eye != previous.eye || view.forward != previous.forward;
+  const bool changed = moving || camera_motion;
   const bool reuse =
       changed && history_.valid && dot(delta, delta) < 1.F &&
       dot(view.forward, previous.forward) > .94F && view.scale_y == previous.scale_y &&
@@ -616,7 +617,13 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
               true, frame.snapshot.playing, bool(frame.meadow),      robot};
   view.features |= 512U | (moving ? 2048U : 0U);
   if (reuse) {
-    view.features |= 1024U | (jitter(phase, 2) << 16U) | (jitter(phase, 3) << 24U);
+    view.features |= 1024U;
+    // At rest MSAA already resolves subpixel coverage. Moving a static
+    // silhouette across sample zero would alternate foreground/background
+    // depth and reject its own history every Halton cycle.
+    if (camera_motion || samples_ == VK_SAMPLE_COUNT_1_BIT) {
+      view.features |= (jitter(phase, 2) << 16U) | (jitter(phase, 3) << 24U);
+    }
     ++gpu.metrics.taa_frames;
   } else {
     ++gpu.metrics.taa_resets;
@@ -660,6 +667,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
   const bool disturbed = mesh_->waves && water_ && frame.waves->active();
   if (disturbed) {
     view.terrain_flags |= 16384U;
+    if (mesh_->ball_draw < mesh_->draw_count && !frame.robot.asset) {
+      view.terrain_flags |= 32768U;
+    }
   }
   if (view.shadows && (view.terrain_flags & 1U)) {
     // At this azimuth the projected ground spans +/-44.8 m. Keep the

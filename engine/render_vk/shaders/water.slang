@@ -138,6 +138,18 @@ float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
     if (!terrainEnabled(8) || !enabled(32) || abs(input.uv.y-camera.mirrorLevel)>.0005) return sky;
     float2 uv = input.position.xy / float2(imageSize());
     float2 tilt = float2(dot(n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
+    if (terrainEnabled(32768)) {
+        // Near a floating sphere the reflected ray has almost no travel
+        // before hitting the hull. Fade the planar far-field offset over
+        // its footprint, including the mirror image at grazing incidence.
+        float3 delta = poses[0].center - input.world;
+        float radius = poses[0].radiusOrBend;
+        float3 flatRay = reflect(-v,zenith);
+        float travel = max(0,dot(delta,flatRay));
+        float lateral = length(delta-travel*flatRay);
+        float close = 1-smoothstep(radius,3*radius,travel);
+        tilt *= 1-close*(1-smoothstep(1.25*radius,2.4*radius,lateral));
+    }
     // The projected lake scissor includes this maximum excursion.
     uv += clamp(tilt,-.35,.35) * float2(.18,.36);
     // Overscan preserves real reflected geometry at all four screen edges.
@@ -197,6 +209,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
                                (terrainEnabled(4096) ? .06 : .14),input.wetnessOrDepth);
     float3 n, geometric = zenith;
     bool disturbed = false;
+    float convergence = 0;
     if (terrainEnabled(1024)) {
         float3 face = cross(ddy(input.world),ddx(input.world));
         geometric = normalize(face.z < 0 ? -face : face);
@@ -211,8 +224,12 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         if (terrainEnabled(16384)) {
             float2 d = float2(wind[290].z,0);
             float2 xy = input.world.xy;
-            float2 gradient = float2(lakeOffset(xy+d,input.uv.y)-lakeOffset(xy-d,input.uv.y),
-                                     lakeOffset(xy+d.yx,input.uv.y)-lakeOffset(xy-d.yx,input.uv.y))/(2*d.x);
+            float2 hi = float2(lakeOffset(xy+d,input.uv.y),lakeOffset(xy+d.yx,input.uv.y));
+            float2 lo = float2(lakeOffset(xy-d,input.uv.y),lakeOffset(xy-d.yx,input.uv.y));
+            float2 gradient = (hi-lo)/(2*d.x);
+            // Negative Laplacian focuses transmitted sunlight under a crest.
+            // Reuse the normal stencil and sample the centre at full resolution.
+            convergence = (4*lakeOffset(xy,input.uv.y)-dot(hi+lo,float2(1)))/(d.x*d.x);
             disturbed = any(abs(gradient)>.00001);
             n = normalize(n-float3(gradient*shore,0));
         }
@@ -231,6 +248,15 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     float down = 1.333 / sqrt(1.333*1.333-1+camera.towardLight.z*camera.towardLight.z);
     float3 sunT = exp(-sigma * down*bed.column*fade);
     float gain = causticGain(bed,strength,pixel);
+    if (terrainEnabled(16384) && terrainEnabled(128)) {
+        // Limit the first-order ray-density change at a fold. The focus
+        // grows with depth, then loses contrast through extinction.
+        // The narrow sun lobe concentrates into a fraction of a cell.
+        // Bound its contrast on subpixel and distant wave fronts.
+        float focus = convergence*bed.column*(1-1/1.333)*down*down;
+        float contrast = 1-smoothstep(.35,1,pixel/wind[290].z);
+        gain += clamp(6*focus,-.86,2.4)*fade*contrast*shadow*exp(-.65*bed.column);
+    }
     float3 volume = float3(.022,.076,.073)*(diffuse + beam*camera.towardLight.z*.74)/pi;
     float3 direct = bed.direct * sunT*T*(1-F)*(1+gain);
     float3 indirect = bed.indirect * T*(1-F);
@@ -244,6 +270,17 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float line = smoothstep(.001,.012,bed.column)*(1-smoothstep(.012,.065,bed.column));
         float lace = field(input.world.xy*18 - wind[0].xy*(wind[0].z*.6)).x;
         direct += line*(.012+.033*lace)*(diffuse + beam*camera.towardLight.z)/pi;
+    }
+    if (v.z < 0 && enabled(4)) {
+        // The opaque snapshot precedes sky composition. A clear sample
+        // viewed from below must transmit sky inside Snell's window.
+        float3 exitRay = refract(-v,-n,1.333);
+        float3 pathT = exp(-sigma*distance(input.world,camera.eye));
+        float3 air = bedDepth[int2(input.position.xy)] < 1 ? bed.direct + bed.indirect
+                                                        : atmosphere(exitRay);
+        float trans = exitRay.z > 0 ? 1-fresnel(float3(waterF0),dot(n,-v)).x : 0;
+        direct = lerp(volume,lerp(sunlight[10].rgb,air,trans),pathT);
+        indirect = 0;
     }
     brushRing(input.world,direct,indirect);
     Output o;

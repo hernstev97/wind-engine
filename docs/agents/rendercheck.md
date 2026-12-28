@@ -427,7 +427,9 @@ samples may resemble the old robot more than the current control.
 Inspect the matched 4× crops and full frames too. A regression exits 3.
 
 Continuous rendering uses a 16-step Halton (2,3) offset and the last
-submitted camera basis. Two RGBA16F histories alternate on the graphics
+submitted camera basis. When the camera stops, 4× MSAA holds the sample
+pattern fixed so static silhouettes retain consistent depth. History
+reprojection and rejection stay active. Two RGBA16F histories alternate on the graphics
 queue. Alpha stores forward depth, negative depth for foliage and a
 rejection sentinel for moving IDs. The 3×3 YCoCg clip, reconstruction
 and display-only sharpening precede AgX. Independent shots, cuts, resize,
@@ -755,6 +757,14 @@ Droplets have ID 8. The water ID stays 2 after readback. The internal
 reactive bit excludes displaced water from TAA history. The sharpness
 ratio measures adjacent RGB differences on shared, reactive water
 pixels that change by at least three code values in the reference.
+The film pair uses gameplay 4× MSAA. The checker also limits changes along
+the stationary upper silhouette over a full 16-frame cycle. Single-sample
+stills isolate each refraction tap. Use the no-spray and flat controls at
+the same tick to check both outer semicircles in the oblique and overhead
+RGB images. The fixture checks the reflected orange band against the
+sphere silhouette at both impact ticks. Looking up through clear water
+uses the sky LUT inside Snell's window and an approximate ground radiance
+outside it. This does not trace underwater reflections.
 
 In ordinary Play the first pond runs a 144 × 144 wave grid clipped to
 authored water triangles. Jolt reads its horizontal velocity and sends
