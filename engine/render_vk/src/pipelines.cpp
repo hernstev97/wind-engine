@@ -185,7 +185,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(22, colors[3]);
   image(23, colors[2]);
   image(26, mesh.texture ? mesh.texture->image : sky);
-  image(24, mirror_ ? *mirror_ : sky);
+  image(24, mirror_ ? mirror_->color : sky);
   image(33, water_ ? water_->direct : sky);
   image(34, water_ ? water_->indirect : sky);
   image(35, water_ ? water_->depth : shadow);

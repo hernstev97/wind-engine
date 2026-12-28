@@ -38,7 +38,7 @@ private:
   Image canvas_;
   Buffer readback_;
   VkSwapchainKHR chain_{};
-  VkExtent2D dimensions_{};
+  VkExtent2D requested_{}, dimensions_{};
   VkFormat format_{};
   std::vector<Slot> slots_;
   std::uint32_t index_{}, overlay_images_{};

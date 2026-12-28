@@ -174,9 +174,7 @@ void ScenePass::resize(VkExtent2D size) {
   for (auto& slot : frames_) {
     if (slot.mesh) {
       if (slot.mesh->mirror_level) {
-        slot.mirror = std::make_unique<Image>(gpu);
-        slot.mirror->create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                            mirror_extent);
+        slot.mirror = std::make_unique<Mirror>(gpu, mirror_extent);
       }
       if (slot.mesh->caster_draws < slot.mesh->draw_count) {
         slot.water = std::make_unique<Water>(gpu, extent);
@@ -289,10 +287,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     if (!reflect_) {
       graphics_pipeline(Pass::reflection, reflect_);
     }
-    auto target = std::make_unique<Image>(gpu);
-    target->create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                   mirror_extent);
-    mirror_ = std::move(target);
+    mirror_ = std::make_unique<Mirror>(gpu, mirror_extent);
   } else if (!next->mirror_level) {
     mirror_.reset();
   }
@@ -351,12 +346,12 @@ void ScenePass::render_reflection(View view) {
   auto& mesh_ = frames_[gpu.index].mesh;
   auto& water_ = frames_[gpu.index].water;
   auto& mirror_ = frames_[gpu.index].mirror;
-  // The main depth target is still unused. Borrow it for the smaller single-sample
-  // reflection, then clear it again with the ordinary main-pass dependency.
-  mirror_->transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-  depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-  const auto color = attachment(*mirror_);
-  const auto z = attachment(depth);
+  // Keep the reflection independent of the preceding frame's sampled scene depth.
+  mirror_->color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  mirror_->depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+  const auto color = attachment(mirror_->color);
+  auto z = attachment(mirror_->depth);
+  z.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
   auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
   rendering.renderArea.extent = mirror_extent;
   rendering.layerCount = 1;
@@ -375,7 +370,7 @@ void ScenePass::render_reflection(View view) {
   vkCmdSetScissor(gpu.cmd(), 0, 1, &region);
   vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
   vkCmdEndRendering(gpu.cmd());
-  mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  mirror_->color.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void ScenePass::dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const {

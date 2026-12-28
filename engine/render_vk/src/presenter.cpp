@@ -123,6 +123,7 @@ bool Presenter::create(VkExtent2D requested_size) {
     check(vkCreateSemaphore(gpu_.handle, &semaphore, nullptr, &slot.finished), "Present semaphore");
   }
   attach(count);
+  requested_ = requested_size;
   rebuild_ = false;
   return true;
 }
@@ -151,8 +152,8 @@ VkExtent2D Presenter::acquire(bool capture) {
   if (!requested.width || !requested.height) {
     return {};
   }
-  if (attached_ &&
-      (requested.width != dimensions_.width || requested.height != dimensions_.height)) {
+  // WSI may clamp the drawable. Compare successive requests in the same coordinate space.
+  if (attached_ && (requested.width != requested_.width || requested.height != requested_.height)) {
     if (gpu_.surface) {
       rebuild_ = true;
     } else {
@@ -165,7 +166,7 @@ VkExtent2D Presenter::acquire(bool capture) {
       fail(3, "OFFSCREEN_SIZE", "Unexpected overlay readback dimensions");
     }
     if (!canvas_.handle) {
-      dimensions_ = requested;
+      requested_ = dimensions_ = requested;
       format_ = VK_FORMAT_R8G8B8A8_UNORM;
       canvas_.create(format_, use, dimensions_);
       readback_.create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
