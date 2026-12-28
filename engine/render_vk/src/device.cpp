@@ -399,7 +399,11 @@ void Device::retire() const {
   check(vkGetQueryPoolResults(handle, current().times, gi_end, 2, 2 * sizeof(stamps[gi_end]),
                               &stamps[gi_end], sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
         "Read GI and contact timestamps");
-  metrics.contact_ms = current().time_contacts ? ms(gi_end, contact_end) : 0;
+  // Back-to-back timestamps can still differ by one clock tick. Start the
+  // next active interval at the last active boundary when a pass is off.
+  const auto after_gi = current().time_gi ? gi_end : 6U;
+  const auto after_contacts = current().time_contacts ? contact_end : after_gi;
+  metrics.contact_ms = current().time_contacts ? ms(after_gi, contact_end) : 0;
   metrics.gi_ms = current().time_gi ? ms(6, gi_end) : 0;
   metrics.resolve_display_ms = ms(10, 7);
   for (std::size_t i = 0; i < metrics.pass_ms.size(); ++i) {
@@ -411,7 +415,7 @@ void Device::retire() const {
   metrics.snapshot_ms = ms(4, 8);
   metrics.surface_ms = ms(8, 9);
   metrics.resolve_ms = ms(9, 5);
-  metrics.pass_ms[6] = ms(contact_end, 7);
+  metrics.pass_ms[6] = ms(after_contacts, 7);
   metrics.pass_ms[3] = ms(4, 9);
   metrics.opaque_ms = ms(3, 4);
   if (current().time_grass) {
