@@ -198,7 +198,7 @@ class PBRProof(Proof):
 
     def recovery(self):
         with tempfile.TemporaryDirectory(dir=".cache") as tmp:
-            cache = Path(tmp)
+            cache = Path(tmp).resolve().relative_to(Path.cwd())
             source = cache / "source"
             shutil.copytree(PACK / "source", source)
             shutil.copytree(PACK / "pack", cache / "pack", copy_function=os.link)

@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"click","widget":"See"},
+    {"event":"move","x":100,"y":32,"capture":"before"},
+    {"event":"move","x":530,"y":295,"capture":"brush"},
+    {"event":"click","widget":"Pegel"},
+    {"event":"click","x":480,"y":295,"capture":"rise","expect":{"action":"commit","action_code":"OK","revision":12}},
+    {"event":"move","x":100,"y":32,"capture":"large"},
+    {"event":"key","key":"ctrl+z","capture":"largeUndo"},
+    {"event":"key","key":"ctrl+y","capture":"largeRedo"},
+    {"event":"key","key":"ctrl+z"},
+    {"event":"wheel","x":480,"y":295,"delta":-14,"shift":true,"expect":{"action":"brush_wheel"}},
+    {"event":"click","x":480,"y":295,"capture":"drop","expect":{"action":"commit","action_code":"OK","revision":16}},
+    {"event":"move","x":100,"y":32,"capture":"small"},
+    {"event":"key","key":"ctrl+z","capture":"smallUndo"},
+    {"event":"key","key":"ctrl+y","capture":"smallRedo"},
+    {"event":"key","key":"ctrl+z"},
+    {"event":"click","widget":"Gelände"},
+    {"event":"wheel","x":480,"y":295,"delta":-11,"ctrl":true,"expect":{"action":"brush_wheel"}},
+    {"event":"wheel","x":480,"y":295,"delta":22,"shift":true,"expect":{"action":"brush_wheel"}},
+    {"event":"click","x":480,"y":295,"capture":"raise","expect":{"action":"commit","action_code":"OK","revision":20}},
+    {"event":"move","x":100,"y":32,"capture":"island"},
+    {"event":"key","key":"ctrl+z","capture":"islandUndo"},
+    {"event":"key","key":"ctrl+y","capture":"islandRedo"},
+    {"event":"click","widget":"Play","expect":{"playing":true,"motion_tick":0}},
+    {"event":"wait","frames":48,"capture":"play","expect":{"playing":true,"motion_tick":96}},
+    {"event":"key","key":"space","capture":"stop","expect":{"playing":false,"motion_tick":0}}
+  ]
+}
