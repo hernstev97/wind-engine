@@ -36,6 +36,14 @@ WAVE = {"schema": 1, "planes": True, "events": [
     {"event": "wait", "frames": 18, "capture": "east"}]}
 
 
+class GrassProof(Proof):
+    def binaries(self):
+        hashes = super().binaries()
+        for name in ("grass_field_tests", "rendercheck_allocations"):
+            hashes[name] = sha(self.bin/name)
+        return hashes
+
+
 def inspect(proof, name, a, b, same=False):
     # A nonzero DIFFERENCE is required for every effect isolation. A malformed
     # input, renderer failure or a missing output is never a successful negative.
@@ -261,7 +269,6 @@ def record(proof):
     result["layout"] = preflight(proof, "film-layout", "--layout", film/"layout.json")["layout"]
     result["video"] = clip(film, result["layout"]["frames"], proof.events)
     binary = proof.bin/"grass_field_tests"
-    proof.hashes[binary.name] = sha(binary)
     cmd = [str(binary), str(SCENE), "evidence", str(film)]
     run = sp.run(cmd, env=proof.env, text=True, capture_output=True, timeout=90)
     proof.events.append(dict(command=cmd, exit=run.returncode))
@@ -324,9 +331,7 @@ def verify(proof, preflight_only, bench):
         save(proof.out/"visual.json", result)
     if bench:
         result.update(warm=warm(proof), cold_p95_ms=cold(proof), gameplay=gameplay(proof))
-    result.update(status="PASS", preflight_only=preflight_only, benchmark=bench)
-    save(proof.out/"grass.json", result)
-    print("PASS", proof.out/"grass.json", flush=True)
+    return dict(result, status="PASS", preflight_only=preflight_only, benchmark=bench)
 
 
 def main():
@@ -343,11 +348,13 @@ def main():
     if args.out.exists() or not args.out.resolve().is_relative_to(Path("runs").resolve()):
         parser.error("Choose a new directory under runs/")
     audit_native_tests(args.out)
-    proof = Proof(args.out, args.bin)
+    proof = GrassProof(args.out, args.bin)
     try:
-        verify(proof, args.preflight, args.bench)
+        result = verify(proof, args.preflight, args.bench)
     finally:
         proof.finish()
+    save(proof.out/"grass.json", result)
+    print("PASS", proof.out/"grass.json", flush=True)
 
 
 if __name__ == "__main__":

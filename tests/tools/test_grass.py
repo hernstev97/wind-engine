@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from grass_bench import budgets
 from grass_evidence import audit_roots, list_ids, packed, wind_pair
+from verify_grass import GrassProof
 
 
 class GrassReadback(unittest.TestCase):
@@ -19,6 +20,21 @@ class GrassReadback(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+    def test_proof_pins_both_probes_before_running(self):
+        names = {"worldctl", "rendercheck", "wind_editor", "ball_tests",
+                 "grass_field_tests", "rendercheck_allocations"}
+        for name in names:
+            (self.root/name).write_bytes(name.encode())
+        proof = GrassProof(self.root/"stable", self.root)
+        self.assertEqual(set(proof.hashes), names)
+        proof.finish()
+        for name in ("grass_field_tests", "rendercheck_allocations"):
+            with self.subTest(name=name):
+                proof = GrassProof(self.root/(name+"-changed"), self.root)
+                (self.root/name).write_bytes(b"relinked")
+                with self.assertRaisesRegex(RuntimeError, "Binaries changed"):
+                    proof.finish()
 
     def test_equal_counts_are_insufficient(self):
         def lists(reference, draw):

@@ -90,11 +90,12 @@ def verify(root, binaries=None, desktop=False):
         if desktop:
             check(audit["during_samples"] and set(audit["nonempty_client_lists"]) == {"X11", "KWin/Wayland"},
                   "Missing desktop observer")
+    hashes = log["binary_sha256"]
+    check(set(hashes) == {"wind_editor", "rendercheck", "worldctl", "ball_tests",
+                          "rendercheck_allocations", "grass_field_tests"} and
+          hashes["rendercheck_allocations"] == report["allocations"]["binary_sha256"], "Incomplete binary list")
     if binaries:
-        hashes = dict(log["binary_sha256"], rendercheck_allocations=report["allocations"]["binary_sha256"])
-        check(set(hashes) == {"wind_editor", "rendercheck", "worldctl", "ball_tests", "rendercheck_allocations",
-                              "grass_field_tests"}
-              and all(sha(binaries/tool) == digest for tool, digest in hashes.items()), "Mismatched binary")
+        check(all(sha(binaries/tool) == digest for tool, digest in hashes.items()), "Mismatched binary")
     modules = report["shaders"]
     check(set(modules) == {"grassVertex", "grassPixel", "grassShadow", "grassCull", "grassCompact"},
           "Missing grass shaders")
