@@ -173,7 +173,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   }
   image(9, sky);
   image(10, sky);
-  image(13, depth);
+  image(13, slot.depth);
   image(14, colors[4]);
   image(15, visibility);
   image(16, visibility);

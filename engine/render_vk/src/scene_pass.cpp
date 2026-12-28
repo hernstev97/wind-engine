@@ -80,10 +80,10 @@ void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result)
 
 ScenePass::ScenePass(Device& device)
     : gpu(device), colors{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)},
-      depth(gpu), shadow(gpu), sky(gpu), visibility(gpu), final_color(gpu), lighting(gpu),
-      radiance(gpu), coefficients(gpu), staging(gpu),
+      shadow(gpu), sky(gpu), visibility(gpu), final_color(gpu), lighting(gpu), radiance(gpu),
+      coefficients(gpu), staging(gpu),
       msaa_colors_{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)},
-      msaa_depth_(gpu) {}
+      msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
   for (auto pipeline : {water_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_,
@@ -138,10 +138,11 @@ void ScenePass::resize(VkExtent2D size) {
   for (auto& image : msaa_colors_) {
     image.reset();
   }
-  for (auto* image : {&depth, &msaa_depth_, &visibility, &final_color, &lighting, &radiance}) {
+  for (auto* image : {&msaa_depth_, &visibility, &final_color, &lighting, &radiance}) {
     image->reset();
   }
   for (auto& slot : frames_) {
+    slot.depth.reset();
     slot.mirror.reset();
     slot.water.reset();
   }
@@ -161,10 +162,6 @@ void ScenePass::resize(VkExtent2D size) {
                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      extent);
   }
-  depth.create(depth_format,
-               VkImageUsageFlags{VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT} |
-                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-               extent);
   if (samples_ != VK_SAMPLE_COUNT_1_BIT) {
     for (std::size_t i = 0; i < formats.size(); ++i) {
       msaa_colors_[i].create(formats[i], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, extent, samples_);
@@ -172,6 +169,10 @@ void ScenePass::resize(VkExtent2D size) {
     msaa_depth_.create(depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, extent, samples_);
   }
   for (auto& slot : frames_) {
+    slot.depth.create(depth_format,
+                      VkImageUsageFlags{VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT} |
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                      extent);
     if (slot.mesh) {
       if (slot.mesh->mirror_level) {
         slot.mirror = std::make_unique<Mirror>(gpu, mirror_extent);
@@ -347,8 +348,8 @@ void ScenePass::render_reflection(View view) {
   auto& water_ = frames_[gpu.index].water;
   auto& mirror_ = frames_[gpu.index].mirror;
   // Keep the reflection independent of the preceding frame's sampled scene depth.
-  mirror_->color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-  mirror_->depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+  mirror_->color.begin_attachment(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+  mirror_->depth.begin_attachment(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   const auto color = attachment(mirror_->color);
   auto z = attachment(mirror_->depth);
   z.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -404,7 +405,7 @@ void ScenePass::post_process(bool gtao) {
   // in step even when the last tile extends past the image.
   const auto groups_x = (extent.width + 15) / 16;
   const auto groups_y = (extent.height + 7) / 8;
-  depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  frames_[gpu.index].depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   for (auto index : {0U, 2U, 3U, 4U, 5U}) {
     colors[index].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
@@ -561,7 +562,8 @@ void ScenePass::record(const Frame& frame, bool capture) {
   for (auto& color : colors) {
     color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   }
-  depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+  auto& depth = frames_[gpu.index].depth;
+  depth.begin_attachment(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   if (samples_ != VK_SAMPLE_COUNT_1_BIT) {
     for (auto& color : msaa_colors_) {
       color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);

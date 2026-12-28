@@ -99,6 +99,8 @@ struct Image final {
 
   void create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
               VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, std::uint32_t mip_levels = 1);
+  // Only for cleared or fully overwritten attachments owned by a retired flight.
+  void begin_attachment(VkImageLayout next);
   void transition(VkImageLayout next);
   void copy_to(const Buffer& output, VkDeviceSize offset) const;
 
