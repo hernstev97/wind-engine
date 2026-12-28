@@ -54,6 +54,7 @@ void meadow();
 void surface();
 void bridge();
 void replay();
+void water();
 #if __has_feature(address_sanitizer)
 void allocations();
 #endif
