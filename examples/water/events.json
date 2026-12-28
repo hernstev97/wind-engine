@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"click","widget":"Play","capture":"start","expect":{"playing":true,"motion_tick":0}},
+    {"event":"wait","frames":42,"capture":"roll","expect":{"motion_tick":84}},
+    {"event":"key","key":"c","expect":{"motion_tick":88,"action":"next_view"}},
+    {"event":"wait","frames":28,"capture":"loaded","expect":{"motion_tick":144,"fractures":0}},
+    {"event":"wait","frames":2,"capture":"fracture","expect":{"motion_tick":148,"fractures":1}},
+    {"event":"wait","frames":12,"capture":"fall","expect":{"motion_tick":172}},
+    {"event":"key","key":"c","expect":{"motion_tick":176,"action":"next_view"}},
+    {"event":"wait","frames":8,"capture":"waterline","expect":{"motion_tick":192}},
+    {"event":"wait","frames":26,"capture":"steep","expect":{"motion_tick":244}},
+    {"event":"wait","frames":30,"capture":"sunk","expect":{"motion_tick":304}},
+    {"event":"drag","button":3,"continuous":true,"points":[[1020,850],[1024,850],[1027,849],[1031,848],[1034,846],[1038,844],[1041,841],[1044,838],[1047,835],[1051,831],[1054,827],[1056,822],[1059,817],[1062,812],[1065,807],[1067,801],[1069,794],[1072,788],[1074,781],[1076,774],[1077,767],[1079,759],[1081,752],[1082,744],[1083,736],[1084,727],[1085,719],[1086,710],[1087,702],[1087,693],[1088,684],[1088,675],[1088,666],[1088,656],[1087,647],[1087,638],[1086,629],[1086,619],[1085,610],[1084,601],[1082,592],[1081,582],[1079,573],[1078,564],[1076,555],[1074,546],[1072,538],[1069,529],[1067,521],[1065,512],[1062,504],[1059,496],[1056,489],[1053,481],[1050,474],[1047,467],[1044,460],[1041,454],[1037,447],[1034,441],[1030,436],[1027,431],[1023,426],[1019,421],[1016,417],[1012,413],[1008,410],[1004,407],[1001,404],[997,402],[993,400],[989,399],[986,398],[982,398]],"capture":"grazing","expect":{"motion_tick":462}},
+    {"event":"wait","frames":39,"capture":"reflections","expect":{"motion_tick":540}},
+    {"event":"key","key":"c","expect":{"motion_tick":544,"action":"next_view"}},
+    {"event":"wait","frames":20,"capture":"closing","expect":{"motion_tick":584}}
+  ]
+}

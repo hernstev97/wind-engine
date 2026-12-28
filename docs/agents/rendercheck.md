@@ -41,13 +41,13 @@ an `events` array. The first frame initializes the UI. Each subsequent frame
 represents 1/30 s and advances a playing world two 60 Hz ticks. `--tick`
 freezes playback. The same controls handle SDL and scripted inputs. The
 script delivers physical client coordinates with the origin at top left.
-Each input transition has an idle frame for deferred ImGui actions.
+Button transitions have an idle frame for deferred ImGui actions.
 
 | Event | Fields and behavior |
 | --- | --- |
 | `move`, `down`, `up` | `x`, `y` in pixels. Press and release take `button` 1 (left), 2 (middle) or 3 (right). |
 | `click` | Give `x`, `y` or an exact enabled `widget` label. The latter resolves its current center. Missing, ambiguous, disabled or missed targets fail. |
-| `drag` | `points` contains 2–256 pixel pairs. Optionally select a `button`. |
+| `drag` | `points` contains 2–256 pixel pairs. Optionally select a `button`. Camera drags (2 or 3) accept `"continuous":true` for one held position per frame. |
 | `wheel` | Use `x`, `y`, signed nonzero `delta` in −32…32 and optional `ctrl` or `shift`. |
 | `key` | `key` is `ctrl+z`, `ctrl+y`, `ctrl+shift+z`, `ctrl+s`, `space`, `w`, `e`, `p`, `b`, `c`, `g`, `escape` or `f9`. |
 | `focus` | `focused` simulates focus loss or return inside this ImGui context. |
@@ -164,7 +164,7 @@ example directly at 1280 × 720. Save writes to the open file. Use `--height`
 540, 720 or 1080 for interaction. Legacy swapchain file captures require 960 × 540.
 
 The interactive window watches the scene and Slang sources. A shader
-directory passed to `--watch-shader` reloads all fourteen entries from one
+directory passed to `--watch-shader` reloads all fifteen entries from one
 generation, including changes to shared includes. Each module must pass
 SPIR-V validation and reflection. `--live-asset DIR` loads a static glTF,
 buffer and PNG together. See the [editor report](../../reports/wind-4/README.md)
@@ -206,14 +206,96 @@ and lowers roughness.
 The terrain uses the outdoor lighting path at 25° solar elevation. Its
 2048 × 2048 PCF map covers the landscape. The shared FP16 composite applies
 GTAO to indirect light, blends the finite outer apron into the atmospheric
-horizon, then applies AgX. Water combines optical depth and a perturbed
-normal with Fresnel reflectance for an air/water interface. A half-resolution
-FP16 pass mirrors solid geometry above the lake plane and uses the same
-materials, sun and shadows. Rays missing that geometry sample the Hillaire
-sky. When several water levels are present, the renderer uses sky reflection alone.
+horizon, then applies AgX.
 Toggle `--no-triplanar`, `--no-wetness`, `--no-water` and `--no-reflections`
 independently to compare the same poses. The XY-only control keeps the rock
 material so the projection can be tested independently of its color.
+
+## Lake transmission and reflection
+
+[WIND-9](../../examples/water) uses the connected surface mesh and shore
+coordinate from `world_core`. Opaque terrain, placements, moving bodies and
+grass draw first. Two linear FP16 snapshots keep direct illumination separate
+from sky light. A third snapshot stores the nearest opaque D32 sample.
+The multisample resolve covers the projected lake bounds and a 16 px
+filter margin. An intersecting near plane or a full probe expands this to
+the whole image. The lake pass reloads the original color and depth attachments
+and depth-tests the lake against every covered sample. Final depth and object
+ID resolve sample zero together. The surface keeps ID 2 even when its bed
+is visible. Hardware without both MIN and SAMPLE_ZERO depth resolve uses
+the single-sample copy path. `--single-sample` exercises that path in captures.
+
+The fragment shader reconstructs the bed point from the projection and
+linear depth in meters. Every displaced bilinear tap must be in bounds,
+non-clear and at least 2 mm below the plane even at its upper pixel edge.
+A failed footprint uses the unshifted texel. This screen-space approximation
+can only reveal geometry in the opaque view. The ray length attenuates
+RGB by `exp(-sigma * meters)` with `sigma = (0.93, 0.442, 0.316)` in 1/m.
+The sun also traverses the incoming refracted path. Two moving families of
+caustic lines modulate the shadowed direct term. A thin contact highlight
+fades by 65 mm of depth. The geometric shore and the local depth both limit
+the optical effect near contact.
+
+The lake samples the same eight-second `nature::WindField` schedule as grass
+on a 17 × 17 lattice at 4 m spacing. Simulation time drives the fine slopes
+and sun glints. Schlick reflection uses F0 = 0.02037. A half-resolution
+overscanned mirror covers above-water solids at a single lake level.
+Atmospheric radiance from the Hillaire tables fills missing projected
+coverage and the edges. Several simultaneous levels use the sky alone.
+The reflection bypasses screen-space ground occlusion. GTAO still applies
+to transmitted indirect illumination. AgX runs once on the final result.
+
+Use `--no-refraction`, `--no-absorption`, `--no-caustics`, `--no-meniscus`,
+`--no-reflections`, `--no-specular`, `--no-wind` or `--no-water` for matched
+controls. The optional `--water-probe` adds three planes when a lake is
+present. Editor scripts must also request `"planes": true`. Those frames
+include `wetness.png` for the exposed bank.
+
+| Plane | Interpretation |
+| --- | --- |
+| `opaque-id.u32.bin` | Opaque sample-zero ID before water |
+| `opaque-depth.f32.bin` | Nearest forward depth in meters, zero for clear |
+| `water-optics.u32.bin` | Zero outside water. Low byte 2, Fresnel × 255 in bits 8–15, signed lower-tap X and Y offsets biased by 15 in bits 16–20 and 21–25. Bit 26 marks a rejected footprint, 27 a bilinear sample, 28 a lit caustic and 31 majority planar coverage. |
+
+Use a fresh directory for each command. The first is a short pilot. The
+second records native editor frames, compares optical controls and times
+three 1,800-frame runs per grass setting after 300 warmup frames.
+`--benchmark --return-trip` also runs the 600-tick meadow route without
+grass so every sampled XY position must match the grass run. Separate
+validation runs exercise synchronization. `water_p95_ms` is the nearest-rank
+P95 of reflection plus the extra store, snapshot resolves, barriers and
+surface draw per frame. As in WIND-6 the ordinary full-frame attachment
+resolve belongs to the scene, wet or dry. `scene_intervals_ms` splits both
+passes into four raw timestamp series. The verifier checks each sum against
+`passes_ms` and also reports `lake_plus_frame_resolve_p95_ms` for comparison.
+
+```sh
+python3 -B scripts/verify_water.py --preflight --out runs/lake-pilot
+python3 -B scripts/verify_water.py --out runs/lake-proof
+python3 -B scripts/verify_water.py --compare --out runs/lake-pairs
+python3 -B scripts/verify_water.py --all --reference runs/cycles --out runs/lake-full
+```
+
+`--compare` adds same-pose 1080p comparisons. `comparison/base` uses the
+original `c98f8fe` defaults on both sides. `comparison/matched` holds sinking
+mass and density fixed using `decbdfc`, whose renderer tree must match
+`c98f8fe`. `comparison/calm` repeats the original comparison in still air.
+Keep both commits accessible locally. The scripts build archived source
+against independent copies of the verified dependencies.
+
+`--all` runs the full builds, CTest, sanitizer, tool, CPU and graphics gates
+in sequence, including `--compare`. It requires the pinned outdoor assets.
+Omit `--reference` to generate a fresh CPU Cycles reference. The three
+legacy presentation gates run in the isolated headless compositor.
+The editor suites use native offscreen scripts. Keep the desktop observers
+available to the launchers. The water results are under `water/` in a full
+run and at the output root otherwise. `film/window.mp4` is the direct
+recording, and `window.mp4` is a smaller 1080p copy checked against the
+original editor captures and simulation ticks. `gust-film/window.mp4` and
+`calm-film/window.mp4` use the same fixed view for five seconds each.
+Use `python3 -B scripts/check_water_evidence.py runs/lake-pairs --compare --desktop --bin build/release/bin`
+to recheck the timing series, optical planes, frame pairs and binary hashes
+without a graphics device.
 
 ## Compute grass
 

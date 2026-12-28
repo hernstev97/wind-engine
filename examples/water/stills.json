@@ -1,0 +1,6 @@
+{"schema":1,"planes":true,"events":[
+ {"event":"click","widget":"Play","expect":{"playing":true,"motion_tick":0}},
+ {"event":"wait","frames":122,"capture":"wide","expect":{"motion_tick":244,"fractures":1}},
+ {"event":"key","key":"c","capture":"shore","expect":{"motion_tick":248}},
+ {"event":"key","key":"c","capture":"steep","expect":{"motion_tick":252}}
+]}

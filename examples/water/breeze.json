@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"click","widget":"Play","expect":{"motion_tick":0}},
+    {"event":"wait","frames":90,"expect":{"motion_tick":180}},
+    {"event":"wait","frames":32,"capture":"early","expect":{"motion_tick":244}},
+    {"event":"wait","frames":16,"capture":"late","expect":{"motion_tick":276}},
+    {"event":"wait","frames":5,"expect":{"motion_tick":286}}
+  ]
+}

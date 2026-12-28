@@ -28,6 +28,32 @@ image with the HUD, checks label bounds and sends frames directly to FFmpeg.
 The host observer checks for desktop windows on X11 and KWin. The separate
 swapchain smoke test uses an isolated headless compositor.
 
+## Watching the bridge break over the lake
+
+**WIND-9** makes the gravel, rolling ball and broken plank visible through
+the [lake](../../examples/water/scene.json). Look down to see the shallows
+and moving bands of sunlight. Lower the camera to see the mountain and sky
+take over in the reflection. The grass and water share the same wind.
+Adding `--no-wind` gives a smooth surface at the same camera pose.
+
+The ordinary bridge preview uses a buoyant ball and dry timber. This example
+assigns a 620 kg mass to the same half-meter-radius ball and a density of
+1,100 kg/m³ to the timber. Both sink under gravity and buoyancy after impact.
+These two options affect the preview only. Existing scenes keep their original
+masses, and **Stopp** restores the intact bridge.
+
+```sh
+build/release/bin/wind_editor examples/water/scene.json --views examples/water/film.json \
+  --grass --no-crossings --ball-mass-kg 620 --timber-kg-m3 1100 --height 1080 \
+  --headless --script examples/water/events.json --out runs/lake-film \
+  --video runs/lake-film/window.mp4
+```
+
+The [water checks](../agents/rendercheck.md#lake-transmission-and-reflection)
+test the submerged silhouettes, the shadowed bank, brush history, foreground
+occlusion and moving highlights. Wind changes the shading normal. The water
+level and the collision and buoyancy surfaces stay fixed.
+
 ## Rolling through the meadow
 
 **WIND-6** adds **Gras** under **Licht** in the stopped editor. Enable it
@@ -94,9 +120,8 @@ Jolt's internal contact state, replay the original setup and inputs.
   Both use the same scene renderer. The [calibration rig](../reference/calibration.md)
   and the outdoor scan are separate examples.
 - **[Landscape and lake](../../reports/wind-3/README.md).** One stroke raises an island
-  where four chunks meet. Water already has a depth tint, reflections and a
-  wet shoreline. A planned water pass will show the actual bed through shallow
-  water, attenuate its light with depth and refract the view.
+  where four chunks meet. The connected wet bank follows the shoreline.
+  Depth attenuates the transmitted light and small waves refract the view.
 - **[unit-07 (WIND-8)](default-robot.md).** The rigid one-meter robot has a
   Blender source, four animated GLBs (base, combat, flight and terraforming)
   and [five preview sheets](../../assets/characters/default-robot/previews).
