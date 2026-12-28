@@ -2,6 +2,122 @@
 
 #include "application.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+struct SDL_Window;
+
+namespace wind::editor {
+
+// Shared by ordinary orbit navigation and captured Play input.
+inline render::Camera constrained(const capture::State& state, render::Camera camera) {
+  const auto p = camera.eye;
+  if (!(std::abs(p.x) <= 99 && std::abs(p.y) <= 99 && std::abs(p.z) <= 99)) {
+    return state.camera;
+  }
+  if (const auto ground = state.scene->surface_below({p.x, p.y, 100}, 200)) {
+    camera.eye.z = std::max(p.z, ground->position.z + 0.201F);
+  }
+  return camera.eye.z <= 99 ? camera : state.camera;
+}
+
+inline render::Camera orbit(const capture::State& state, float focus, float dx, float dy,
+                            float wheel) {
+  auto camera = state.camera;
+  const auto target = camera.target;
+  const float x = camera.eye.x - target.x, y = camera.eye.y - target.y, z = camera.eye.z - target.z;
+  const auto distance = std::sqrt(x * x + y * y + z * z);
+  const auto yaw = std::atan2(y, x) - dx * 3 / focus;
+  const auto pitch = std::clamp(std::atan2(z, std::hypot(x, y)) + dy * 3 / focus, -1.47F, 1.47F);
+  const auto next = std::clamp(distance * std::exp(-0.15F * wheel), 0.5F, 86.0F);
+  const auto radius = next * std::cos(pitch);
+  camera.eye = {target.x + radius * std::cos(yaw), target.y + radius * std::sin(yaw),
+                target.z + next * std::sin(pitch)};
+  return constrained(state, camera);
+}
+
+class PlayMouse final {
+public:
+  using SetMode = bool (*)(SDL_Window*, bool);
+  explicit PlayMouse(SDL_Window* window = nullptr, SetMode mode = nullptr)
+      : window_(window), mode_(mode) {}
+
+  [[nodiscard]] bool captured() const noexcept {
+    return captured_;
+  }
+
+  void click(const capture::State& state, bool over_ui, float x, float y, float width,
+             float height) {
+    if (!captured_ && focused_ && state.playing && !state.paused && !state.closing && !over_ui &&
+        x >= 0 && y >= 0 && x < width && y < height && (!mode_ || mode_(window_, true))) {
+      captured_ = true;
+      x_ = x;
+      y_ = y;
+    }
+  }
+
+  void focus(bool focused) {
+    focused_ = focused;
+    if (!focused) {
+      release();
+    }
+  }
+
+  void release() {
+    dx_ = dy_ = 0;
+    if (captured_ && (!mode_ || mode_(window_, false))) {
+      captured_ = false;
+    }
+  }
+
+  capture::Action escape() {
+    if (!captured_) {
+      return capture::Action::close;
+    }
+    release();
+    return capture::Action::none;
+  }
+
+  capture::Action dispatch(capture::Action action) {
+    using capture::Action;
+    if (action == Action::toggle_gpu || action == Action::play_stop || action == Action::close) {
+      release();
+    }
+    return action;
+  }
+
+  void motion(float dx, float dy) {
+    if (captured_ && std::isfinite(dx_ + dx) && std::isfinite(dy_ + dy)) {
+      dx_ += dx;
+      dy_ += dy;
+    }
+  }
+
+  // Script events carry absolute client pixels. Start each sequence at the press.
+  void move_to(float x, float y) {
+    motion(x - x_, y - y_);
+    x_ = x;
+    y_ = y;
+  }
+
+  [[nodiscard]] capture::Input look(const capture::State& state, float focus) {
+    const auto dx = std::exchange(dx_, 0.F), dy = std::exchange(dy_, 0.F);
+    if ((dx == 0 && dy == 0) || !(focus > 0) || !std::isfinite(focus)) {
+      return {};
+    }
+    return {capture::Action::camera, 0, orbit(state, focus, dx, dy, 0)};
+  }
+
+private:
+  SDL_Window* window_;
+  SetMode mode_;
+  bool focused_{true}, captured_{};
+  float x_{}, y_{}, dx_{}, dy_{};
+};
+} // namespace wind::editor
+
+#ifndef WIND_EDITOR_INPUT_ONLY
 #include <array>
 #include <cstdint>
 #include <imgui.h>
@@ -13,7 +129,6 @@
 #include <wind/placement/bridge_assembly.hpp>
 #include <wind/placement/layout.hpp>
 
-struct SDL_Window;
 union SDL_Event;
 
 namespace wind::editor {
@@ -22,6 +137,10 @@ struct View;
 
 class Controls final {
 public:
+  void bind_mouse(SDL_Window* window);
+  void release_mouse() {
+    mouse_.release();
+  }
   void theme(std::uint32_t rows);
   void set_state(const capture::State& state) noexcept;
   [[nodiscard]] capture::Input poll(const capture::Event* sample);
@@ -74,6 +193,7 @@ private:
   void tab(Panel panel);
   [[nodiscard]] bool button(const char* label, float width, bool active = false);
 
+  PlayMouse mouse_;
   capture::State state_;
   capture::Input pending_;
   Panel panel_{Panel::hidden};
@@ -115,3 +235,4 @@ private:
                                            std::span<const std::uint32_t> frozen,
                                            std::vector<std::uint32_t>& pixels);
 } // namespace wind::editor
+#endif

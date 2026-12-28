@@ -69,6 +69,13 @@ add_subdirectory(tools/worldctl)
 if(BUILD_TESTING)
   add_subdirectory(tests/world)
   add_subdirectory(tests/nature)
+  add_executable(play_mouse_tests tests/editor/play_mouse.cpp)
+  wind_target(play_mouse_tests)
+  target_compile_definitions(play_mouse_tests PRIVATE WIND_EDITOR_INPUT_ONLY)
+  target_include_directories(play_mouse_tests PRIVATE apps/wind_editor tools/capture
+                             engine/render_vk/include engine/platform_pc/include)
+  target_link_libraries(play_mouse_tests PRIVATE world_core)
+  add_test(NAME editor.play_mouse COMMAND play_mouse_tests)
 endif()
 
 if(WIND_GRAPHICS)
