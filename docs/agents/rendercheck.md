@@ -949,7 +949,14 @@ wet-film darkening. Compare shadows on the rocks only. The oracle checks
 camera, sun, unchanged planes and the reference input hashes. It measures
 mean absolute error in AgX display RGB8 on **all** rock pixels with shadow
 visibility below 15/255. Require at least 10% reduction per scene and a mean
-red-minus-blue shift towards Cycles. The separate partition test compares
+red-minus-blue shift towards Cycles. On the fixed 960×540 arch view the
+180×106 loupe crop may have at most five more isolated bright pixels than
+Cycles (mean RGB more than 15 above the 3×3 median). The windowed lighting
+spectrum of the underside at (320,220), size 160×40, must stay within 1.5×
+the GI-off peak between 0.07 and 0.10 cycles per pixel. This catches
+regular patterns without treating the natural gradient as a repeating tile.
+
+The separate partition test compares
 linear half-float RGB on the entire receiver under a red/green panel swap.
 Both the wide camera and a view facing away from the panel must respond
 when open and show exactly zero change when closed.
@@ -966,6 +973,11 @@ and GTAO overlap, so the smaller visibility controls ambient light once.
 Neither multiplies a surface hit. A depth/normal bilateral resolve writes
 incident RGB and upper-hemisphere visibility, with negative alpha for
 unavailable samples. A future tracing backend can provide this same image.
-The existing linear TAA path rejects disocclusions and resets on GI toggles.
+At 1080p and above, the pass traces eight directions per 6×6 block and
+reconstructs from 3×3 samples before temporal integration. Smaller views
+use 32 directions per 3×3 block with a 5×5 filter. At that density,
+unresolved silhouettes can fall back to nearby samples of the same ID
+and depth when the mixed normal rejects all taps. The existing linear TAA
+path rejects disocclusions and resets on GI toggles.
 `daylight` records 480 frames of RGBA8 at 1920×1080 after 60 warmup frames,
 with a continuous camera sweep and 31–59° sun elevation.

@@ -119,7 +119,7 @@ class GrassReadback(unittest.TestCase):
 
 class GrassBudgets(unittest.TestCase):
     @staticmethod
-    def series(draw=1.5, post=.5):
+    def series(draw=1.5, post=.5, gi=.25):
         times = dict(cull=.25, shadows=.5, water=.25, reflection=.25, scene=1.,
                      grass_cull=.125, grass_draw=draw, gtao=post-.25, composite=.25)
         n = 1800
@@ -136,15 +136,29 @@ class GrassBudgets(unittest.TestCase):
                                  deflected_1cm=28000, untouched=28500),
                  bridge=dict(plank_pixels=[[240, 240]]*6, path_pixels=8000, min_clearance_m=8,
                              fracture_ticks=[0]*4))
-        for key, value in dict(sim=1., prepare=.25, gpu=sum(times.values()), post=post,
+        for key, value in dict(sim=1., prepare=.25, gpu=sum(times.values())+gi, gi=gi, post=post,
                                grass=draw+.125).items():
             b[key+"_ms"] = [value]*n
             b[key+"_p95_ms"] = value
-        return dict(benchmark=b, validate_sync=False, validation_errors=0, validation_warnings=0,
+        return dict(benchmark=b, gi=gi>0, validate_sync=False, validation_errors=0, validation_warnings=0,
                     sync_errors=0, budget_checks=n, vram_peak_bytes=2**30, vram_used_bytes=2**30,
                     vram_budget_bytes=3*2**30, budget_source="VK_EXT_memory_budget", grass_path="indirect",
                     wind=True, tracks=True, transmission=True, gtao=True, shadows=True, samples=4,
                     agx=True, reflections=True, water=True, triplanar=True)
+
+    def test_gi_interval_and_limit(self):
+        for value in (0., .25, 1.2):
+            self.assertEqual(budgets(self.series(gi=value), False, True)["gi_p95_ms"], value)
+        with self.assertRaisesRegex(RuntimeError, "over-budget GI"):
+            budgets(self.series(gi=1.21), False, True)
+        data = self.series()
+        data["gi"] = False
+        with self.assertRaisesRegex(RuntimeError, "Invalid"):
+            budgets(data, False, True)
+        data = self.series()
+        data["benchmark"]["gi_ms"][321] *= 2
+        with self.assertRaisesRegex(RuntimeError, "entire frame"):
+            budgets(data, False, True)
 
     def test_charge_water_upload_once(self):
         data = self.series()
