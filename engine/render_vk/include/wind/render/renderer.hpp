@@ -12,6 +12,10 @@
 #include <wind/render/asset.hpp>
 #include <wind/world/world.hpp>
 
+namespace wind::nature {
+struct OverwashView;
+}
+
 namespace wind::placement {
 class MeadowInstancePacker;
 struct Layout;
@@ -63,7 +67,7 @@ struct Metrics {
   std::uint32_t taa_frames{}, taa_resets{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{};
-  double opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
+  double field_upload_ms{}, opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
   bool ball_visible{};
   // Cull, shadow, reflection, snapshot + water, scene + resolve, GTAO, composition.
   static constexpr std::uint32_t pass_count = 7;
@@ -120,7 +124,8 @@ struct Frame {
   std::span<const RigidTransform> planks{};
   const placement::MeadowInstancePacker* meadow{};
   RobotFrame robot{};
-  bool freeze_at_preset{}; // Software pause source at the startup dimensions.
+  const nature::OverwashView* overwash{}; // replaces the planar lake for this frame
+  bool freeze_at_preset{};                // Software pause source at the startup dimensions.
 };
 
 struct TerrainSample {
@@ -158,6 +163,7 @@ inline constexpr std::uint32_t water_id = 2U;
 inline constexpr std::uint32_t path_id = 3U;
 inline constexpr std::uint32_t crossing_id = 4U;
 inline constexpr std::uint32_t grass_id = 5U;
+inline constexpr std::uint32_t rock_id = 6U;
 inline constexpr std::uint32_t robot_id = 7U;
 [[nodiscard]] std::uint32_t plank_id(const world::Placement& item, std::size_t plank);
 inline constexpr float blade_radius = 1.65F;

@@ -66,7 +66,7 @@ constexpr std::array types{
     storage, sampled, buffer,  buffer,       sampled, sampled, storage, sampled, sampled,
     sampled, storage, storage, storage,      sampled, sampled, sampled, buffer,  sampled,
     buffer,  buffer,  buffer,  buffer,       buffer,  buffer,  sampled, sampled, sampled,
-    buffer,  sampled, buffer,  sampled,      storage, sampled, sampled};
+    buffer,  sampled, buffer,  sampled,      storage, sampled, sampled, sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -81,6 +81,9 @@ void ScenePass::create_descriptors() {
     }
     if (i == 25 || i == 27 || i == 28 || i == 38) {
       access |= VK_SHADER_STAGE_VERTEX_BIT;
+    }
+    if (i == 43 || i == 36) {
+      access = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     spec[i] = {i, types[i], 1, access, nullptr};
   }
@@ -193,6 +196,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(35, water_ ? water_->depth : shadow);
   buffers[36] = {water_ ? water_->wind.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   image(37, mesh.robot_maps ? mesh.robot_maps->image : sky);
+  image(43, mesh.field ? mesh.field->image : sky);
   if (slot.history.handle) {
     static_assert(Device::flight_count == 2);
     image(39, (&slot == &frames_[0] ? frames_[1] : frames_[0]).history);
@@ -200,7 +204,10 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
     image(41, radiance);
     image(42, colors[1]);
   }
-  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : 39U, writes.data(), 0,
+  if (!slot.history.handle) {
+    writes[39] = writes[43];
+  }
+  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : 40U, writes.data(), 0,
                          nullptr);
 }
 

@@ -44,7 +44,7 @@ struct Device final {
     VkFence fence{};
     VkSemaphore available{};
     VkQueryPool times{};
-    bool time_grass{};
+    bool time_grass{}, time_field{};
   };
   std::array<Flight, flight_count> flights{};
   std::uint32_t index{};
@@ -57,7 +57,7 @@ struct Device final {
   [[nodiscard]] VkQueryPool times() const {
     return current().times;
   }
-  static constexpr std::uint32_t query_count = Metrics::pass_count + 7;
+  static constexpr std::uint32_t query_count = Metrics::pass_count + 8;
   std::uint32_t timestamp_bits{};
   Budget budget;
 

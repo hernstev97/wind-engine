@@ -4,7 +4,6 @@
 [[vk::binding(33,0)]] Texture2D<float4> bedDirect;
 [[vk::binding(34,0)]] Texture2D<float4> bedIndirect;
 [[vk::binding(35,0)]] Texture2D<float> bedDepth;
-[[vk::binding(36,0)]] StructuredBuffer<float4> wind;
 
 static const float waterF0 = .02037; // Air to fresh water, IOR 1.333.
 static const float3 zenith = float3(0,0,1);
@@ -153,12 +152,23 @@ float causticGain(Background bed, float strength, float pixel) {
 }
 
 [shader("fragment")]
-Output waterMain(Varying input) {
+Output waterMain(Varying input, out uint mask : SV_Coverage) {
+    mask = 0xffffffffu;
     float3 v = normalize(camera.eye-input.world);
     float pixel = max(length(ddx(input.world)),length(ddy(input.world)));
     float strength, coverage;
     float shore = smoothstep(0,.14,input.wetnessOrDepth);
-    float3 n = ripple(input.world.xy,pixel,shore,strength);
+    float3 n, geometric = zenith;
+    if (terrainEnabled(1024)) {
+        float3 face = cross(ddy(input.world),ddx(input.world));
+        geometric = normalize(face.z < 0 ? -face : face);
+        n = normalize(input.normal);
+        strength = 0;
+        if (input.wetnessOrDepth <= 0) {
+            mask = 0;
+            return (Output)0;
+        }
+    } else n = ripple(input.world.xy,pixel,shore,strength);
     Background bed = throughSurface(input,n);
     float fade = shore*smoothstep(0,.092,bed.column);
     float shadow = sunVisibility(input.world,zenith);
@@ -182,7 +192,7 @@ Output waterMain(Varying input) {
     float rough = .082+.094*strength;
     Material mat = {float3(0),rough,0,n,1};
     direct += directBrdf(mat,v,camera.towardLight,waterF0)*beam*fade;
-    if (terrainEnabled(256) && bed.column < .065) {
+    if (!terrainEnabled(1024) && terrainEnabled(256) && bed.column < .065) {
         float line = smoothstep(.001,.012,bed.column)*(1-smoothstep(.012,.065,bed.column));
         float lace = field(input.world.xy*18 - wind[0].xy*(wind[0].z*.6)).x;
         direct += line*(.012+.033*lace)*(diffuse + beam*camera.towardLight.z)/pi;
@@ -193,7 +203,7 @@ Output waterMain(Varying input) {
     o.indirect = float4(indirect,0);
     o.albedoRoughness = float4(srgb(input.material.rgb),rough);
     o.normals = float4(n*.5+.5,1);
-    o.geometry = float4(zenith*.5+.5,shadow);
+    o.geometry = float4(geometric*.5+.5,shadow);
     // Sample-zero proof: ID, Fresnel, lower tap relative to pixel, rejected
     // footprint, sampled footprint, lit caustic and planar environment.
     o.id = 2u | (uint(round(F*255))<<8) | (uint(bed.offset.x+15)<<16)

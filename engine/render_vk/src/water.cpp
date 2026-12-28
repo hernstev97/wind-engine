@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <utility>
+#include <wind/nature/overwash.hpp>
 #include <wind/placement/grass_field.hpp>
 
 namespace wind::render::detail {
@@ -70,6 +71,49 @@ void ScenePass::Water::update(std::uint64_t tick, bool windy) const {
     }
   }
   wind.upload(std::as_bytes(std::span(flow)));
+}
+
+void ScenePass::Water::upload_field(const nature::OverwashView& state, Mesh& mesh) {
+  auto& image = mesh.field->image;
+  auto& src = *mesh.field->transfer;
+  auto& device = src.gpu;
+  // Metadata is full precision, including both words of the tick. The two
+  // modes are exclusive, so reuse the flight-local wind storage.
+  const float datum = static_cast<float>(state.datum_m);
+  const std::array<float, 4> mapping{mesh.grid.x, mesh.grid.y, mesh.grid.z, datum};
+  const std::array<std::uint32_t, 4> stamp{static_cast<std::uint32_t>(state.tick),
+                                           static_cast<std::uint32_t>(state.tick >> 32U),
+                                           state.revision, 0};
+  wind.upload(std::as_bytes(std::span(mapping)));
+  wind.upload(std::as_bytes(std::span(stamp)), sizeof(mapping));
+  low.z = std::numeric_limits<float>::max();
+  high.z = -low.z;
+  using Texel = std::array<_Float16, 4>;
+  static_assert(sizeof(Texel) == 8);
+  auto* dst = static_cast<std::byte*>(src.mapped);
+  for (const auto& c : state.cells) {
+    const Texel texel{static_cast<_Float16>(c.bed),
+                      static_cast<_Float16>(c.depth >= nature::film_m ? c.depth : 0),
+                      static_cast<_Float16>(c.last_wetted_height),
+                      static_cast<_Float16>(c.wetness_decay)};
+    std::memcpy(dst, &texel, sizeof(texel));
+    dst += sizeof(texel);
+    const float z = datum + static_cast<float>(texel[0]) +
+                    (texel[1] > 0 ? static_cast<float>(texel[1]) : -.01F);
+    low.z = std::min(low.z, z);
+    high.z = std::max(high.z, z);
+  }
+  check(vmaFlushAllocation(device.allocator, src.allocation, 0, src.size_bytes), "Flush overwash");
+  const auto half = (high - low) * .5F;
+  const std::array sphere{low.x + half.x, low.y + half.y, low.z + half.z,
+                          std::sqrt(dot(half, half)) + .001F};
+  mesh.bounds.upload(std::as_bytes(std::span(sphere)), mesh.caster_draws * sizeof(Draw));
+  VkBufferImageCopy copy{};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {image.dimensions.width, image.dimensions.height, 1};
+  image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  vkCmdCopyBufferToImage(device.cmd(), src.handle, image.handle, image.layout, 1, &copy);
+  image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void ScenePass::Water::probe() {
@@ -196,6 +240,14 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   auto& depth = frames_[gpu.index].depth;
   auto& water_ = frames_[gpu.index].water;
   const bool msaa = samples_ != VK_SAMPLE_COUNT_1_BIT;
+  // A local grid can cover the entire image. Resolve these three planes
+  // on the opaque store, avoiding a second full multisample load/store.
+  const bool inline_resolve = msaa && mesh_->field && !capture_water_;
+  if (inline_resolve) {
+    water_->direct.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    water_->indirect.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    water_->depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+  }
   const auto begin = [&](bool opaque) {
     std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
     const auto target = [&](Image& single, Image& multi, VkResolveModeFlagBits mode) {
@@ -217,7 +269,13 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
         }
       }
     }
-    const auto z = target(depth, msaa_depth_, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
+    auto z = target(depth, msaa_depth_, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
+    if (opaque && inline_resolve) {
+      targets[0] = resolved(water_->direct, msaa_colors_[0], VK_RESOLVE_MODE_AVERAGE_BIT);
+      targets[5] = resolved(water_->indirect, msaa_colors_[5], VK_RESOLVE_MODE_AVERAGE_BIT);
+      z = resolved(water_->depth, msaa_depth_, VK_RESOLVE_MODE_MIN_BIT);
+      targets[0].storeOp = targets[5].storeOp = z.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    }
     auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
     rendering.renderArea.extent = extent;
     rendering.layerCount = 1;
@@ -248,7 +306,9 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   // The extra store, snapshot, barriers and water draw are inside 4..9.
   vkCmdEndRendering(gpu.cmd());
   if (msaa) {
-    snapshot(water_->footprint(view, false));
+    if (!inline_resolve) {
+      snapshot(water_->footprint(view, false));
+    }
     for (auto& color : msaa_colors_) {
       color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     }
@@ -269,6 +329,10 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   water_->depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 8);
   begin(false);
+  if (mesh_->field) {
+    const auto area = water_->footprint(view, false);
+    vkCmdSetScissor(gpu.cmd(), 0, 1, &area);
+  }
   vkCmdDrawIndexedIndirect(
       gpu.cmd(), mesh_->commands.handle, sizeof(VkDrawIndexedIndirectCommand) * mesh_->caster_draws,
       mesh_->draw_count - mesh_->caster_draws, sizeof(VkDrawIndexedIndirectCommand));

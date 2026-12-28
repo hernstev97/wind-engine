@@ -95,24 +95,36 @@ float3 strata(float2 uv, float pixelWidth, float rock, float bed, out float2 gra
 }
 
 float3 landscape(float3 p, inout float3 n, float3 soil, float wet, float bed, inout float rough,
-                 out float rock) {
+                 out float rock, bool stoneSurface = false) {
     float3 dx = ddx(p), dy = ddy(p);
     float pixelWidth = max(length(dx), length(dy));
     float3 weights = n * n;
     weights *= weights;
     weights /= dot(weights, float3(1));
     float slope = 1 - abs(n.z);
-    rock = smoothstep(0.105, 0.235, slope);
-    float2 g;
-    float3 texel = strata(p.xy, pixelWidth, rock, bed, g);
-    float3 gradient = float3(g, 0);
-    if (terrainEnabled(2) && (weights.x > 0 || weights.y > 0)) {
-        float2 a, b;
-        float3 yz = strata(p.yz, pixelWidth, rock, bed, a);
-        float3 zx = strata(p.zx, pixelWidth, rock, bed, b);
-        texel = weights.x * yz + weights.y * zx + weights.z * texel;
-        gradient = weights.x * float3(0, a.x, a.y) + weights.y * float3(b.y, 0, b.x)
-                 + weights.z * gradient;
+    rock = stoneSurface ? 1 : smoothstep(0.105, 0.235, slope);
+    // Smoothly drop negligible axes on the local bed and steep banks.
+    // Normalize the retained weights so the same material covers the seam.
+    if (!terrainEnabled(2)) weights = float3(0,0,1);
+    else if (terrainEnabled(1024)) {
+        weights *= smoothstep(.003,.015,weights);
+        weights /= dot(weights,float3(1));
+    }
+    float3 texel = 0, gradient = 0;
+    if (weights.z > 0) {
+        float2 g;
+        texel = weights.z * strata(p.xy, pixelWidth, rock, bed, g);
+        gradient = weights.z * float3(g, 0);
+    }
+    if (weights.x > 0) {
+        float2 a;
+        texel += weights.x * strata(p.yz, pixelWidth, rock, bed, a);
+        gradient += weights.x * float3(0, a.x, a.y);
+    }
+    if (weights.y > 0) {
+        float2 b;
+        texel += weights.y * strata(p.zx, pixelWidth, rock, bed, b);
+        gradient += weights.y * float3(b.y, 0, b.x);
     }
 
     float broad = texel.x, detail = texel.y, crack = texel.z;
