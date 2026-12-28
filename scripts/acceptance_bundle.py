@@ -237,8 +237,32 @@ def terrain_summary(proof, feedback, files, metrics, version):
     return {"changed_scene_pixels": pixels, "water_to_terrain_pixels": count}
 
 
+def robot_summary(root, files):
+    from check_robot_evidence import verify as check_robot
+
+    measured = check_robot(root / "proof", root / "bin", root / "source")
+    feedback = measured["feedback"]
+    rebuild = read(root / "rebuild.json")
+    samples = rebuild["samples"]
+    times = sorted(duration(sample["ms"], "rebuild") for sample in samples)
+    require(len(times) == 30 and times[28] == rebuild["nearest_rank_p95_ms"] < 3000 and
+            all(s["test_exit"] == 0 for s in samples) and len({s["binary_sha256"] for s in samples}) == 30,
+            "incomplete robot rebuild series")
+    gameplay = [row for row in measured["gameplay"] if row["gtao"]]
+    metrics = {key: feedback[key] for key in ("e2e_change_to_window_ms", "e2e_change_to_png_ms")}
+    metrics.update(capture_p95_ms=measured["capture_p95_ms"], reload_p95_ms=measured["warm"]["p95_ms"],
+                   rebuild_p95_ms=times[28], fps_min=min(row["fps"] for row in gameplay),
+                   **{key: max(row[key] for row in gameplay)
+                      for key in ("gpu_p95_ms", "post_p95_ms", "frame_max_ms")})
+    return {"binaries_sha256": {name[4:]: digest for name, digest in files.items() if name.startswith("bin/")},
+            "revisions": {side: feedback[side][1] for side in ("before", "after")},
+            "changed_rgb_pixels": feedback["pixels"], "metrics": metrics, "robot": measured}
+
+
 def summary(root, files):
     proof = root / "proof"
+    if "proof/robot.json" in files:
+        return robot_summary(root, files)
     feedback = read(proof / "feedback.json")
     checks = read(proof / "checks.json")
     capture = read(proof / "capture.json")
@@ -312,7 +336,7 @@ def verified_bundle(path, pin=None):
         require((root / "evidence/git-tree").read_text().strip() == data["git_tree"],
                 "stale supplemental evidence")
     measured = summary(root, files)
-    for kind in ("pbr", "terrain"):
+    for kind in ("pbr", "terrain", "robot"):
         require((kind in data) == (kind in measured), f"inconsistent {kind} evidence")
     for key, value in measured.items():
         require(data[key] == value, f"inconsistent {key}")
@@ -365,13 +389,13 @@ def run_script(root, script, *args):
 
 
 def create(label, pbr=False, reference=None, look=None, *, terrain=False, evidence=None, strace=None,
-           resume=False):
+           resume=False, robot=False):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", label), "invalid label")
     require(BUNDLES.resolve() == ROOT / BUNDLES, "unsafe bundles directory")
     root = BUNDLES / label
     source = tree()
     commit, committed_tree = head()
-    workload = {"scene": "pbr" if pbr else "terrain" if terrain else "calibration",
+    workload = {"scene": "pbr" if pbr else "terrain" if terrain else "robot" if robot else "calibration",
                 "evidence": bool(evidence), "look": bool(look)}
     continuing = resume and root.exists()
     if not continuing:
@@ -381,7 +405,7 @@ def create(label, pbr=False, reference=None, look=None, *, terrain=False, eviden
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         phases = Phases(root, continuing, workload)
-        collect(phases, source, pbr, reference, look, terrain, evidence, strace)
+        collect(phases, source, pbr, reference, look, terrain, evidence, strace, robot=robot)
         require(source == tree() and head() == [commit, committed_tree], "source changed during run")
         files = phases.files()
         data = {"schema": 1, "git_head": commit, "git_head_tree": committed_tree, "git_tree": source,
@@ -399,7 +423,7 @@ def create(label, pbr=False, reference=None, look=None, *, terrain=False, eviden
         os.close(directory)
 
 
-def collect(phases, source, pbr, reference, look, terrain, evidence, strace):
+def collect(phases, source, pbr, reference, look, terrain, evidence, strace, *, robot=False):
     root = phases.root
 
     def checked_tree():
@@ -445,7 +469,7 @@ def collect(phases, source, pbr, reference, look, terrain, evidence, strace):
                                    [inventory(p) for p in inputs]], tools, outputs,
                    lambda: outdoor(root, reference, look))
     else:
-        script = "verify_terrain" if terrain else "bench_capture"
+        script = "verify_robot" if robot else "verify_terrain" if terrain else "bench_capture"
         args = (["--bench", "--clip"] if terrain else []) + ["--bin", root / "bin", "--out", root / "proof"]
         phases.run(script, lambda: [checked_tree(), list(map(str, args))], tools, ["proof", f"{script}.log"],
                    lambda: run_script(root, script, *args))
@@ -502,6 +526,24 @@ def handoff(path, pin=None):
     tests = sum("test_exit" in s for s in samples)
     require(all(type(s.get("test_exit", 0)) is int and s.get("test_exit", 0) == 0 for s in samples),
             "failed rebuild test")
+    extra = []
+    if "robot" in data:
+        metrics = data["metrics"]
+        extra.append(f"- Robot at 1080p, minimum {metrics['fps_min']:.1f} FPS, "
+                     f"maximum GPU P95 {metrics['gpu_p95_ms']:.3f} ms, "
+                     f"maximum sole error {data['robot']['contacts']['peak_mm']:.3f} mm")
+        if "evidence/builds/checks.json" in data["files"]:
+            checks = read(path.parent / "evidence/builds/checks.json")
+            suites = checks["tests"]
+            tools = checks["tool_tests"]
+            require(checks["status"] == "PASS" and checks["commands"] and
+                    all(row["exit"] == 0 for row in checks["commands"]) and
+                    set(suites) == {"cpu-only", "debug-asan", "debug-tsan", "release"} and
+                    all("sim.robot" in tests and len(set(tests)) == len(tests)
+                        for tests in suites.values()) and "editor.robot_import" in suites["release"]
+                    and "test_all_four_taps_have_to_pass" in tools, "incomplete build checks")
+            extra.append(f"- Main builds {sum(map(len, suites.values()))} CTest cases and "
+                         f"{len(tools)} tool tests, separate from the CPU verification above")
     return "\n".join([
         "## Acceptance handoff", "",
         f"- Git HEAD `{commit}`{note}",
@@ -509,6 +551,7 @@ def handoff(path, pin=None):
         f"- Bundle SHA-256 `{digest}`",
         f"- Files verified {len(data['files'])}",
         f"- Tests verified {len(NEGATIVES)} negative controls, {tests} rebuild tests, {ctests} CTest cases",
+        *extra,
         "- Verification **PASS**",
     ])
 
@@ -546,6 +589,7 @@ def main():
     scenes = parser.add_mutually_exclusive_group()
     scenes.add_argument("--pbr", action="store_true", help="measure the scanned outdoor scene")
     scenes.add_argument("--terrain", action="store_true", help="use the hill and lake proof")
+    scenes.add_argument("--robot", action="store_true", help="use native unit-07 editor and lake gameplay")
     parser.add_argument("--reference", type=Path, help="existing render_reference.py output under runs")
     parser.add_argument("--look-references", type=Path, help="local-only PNG/JPEG folder under runs")
     parser.add_argument("--evidence", type=Path, help="additional run directory with a git-tree file")
@@ -555,8 +599,8 @@ def main():
         parser.error("--sha256 requires --verify or --handoff")
     if args.resume and not args.label:
         parser.error("--resume requires --label")
-    if not args.label and (args.terrain or args.evidence or args.strace):
-        parser.error("--terrain, --evidence and --strace require --label")
+    if not args.label and (args.terrain or args.robot or args.evidence or args.strace):
+        parser.error("--terrain, --robot, --evidence and --strace require --label")
     if (args.pbr and not args.label) or ((args.reference or args.look_references) and not args.pbr):
         parser.error("use --label NAME --pbr with optional --reference and --look-references")
     if args.handoff:
@@ -569,11 +613,11 @@ def main():
             os.chdir(ROOT)
         path = args.verify or create(args.label, args.pbr, args.reference, args.look_references,
                                      terrain=args.terrain, evidence=args.evidence, strace=args.strace,
-                                     resume=args.resume)
+                                     resume=args.resume, robot=args.robot)
         data, digest = verified_bundle(path, args.sha256)
         result = {"bundle": os.path.relpath(path), "sha256": digest, "file_count": len(data["files"]),
                   "metrics": data["metrics"], "changed_rgb_pixels": data["changed_rgb_pixels"]}
-        for kind in ("pbr", "terrain"):
+        for kind in ("pbr", "terrain", "robot"):
             if kind in data:
                 result[kind] = data[kind]
     print(json.dumps({"status": "PASS", **result}, indent=2))

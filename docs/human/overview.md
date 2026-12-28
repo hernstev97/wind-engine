@@ -66,10 +66,9 @@ The [world guide](../agents/world-data.md) continues with undo, redo and replay.
    shows how a scanned rock, material samples and their shadows compare with
    a separate Blender Cycles rendering.
 
-## What comes next
+## Try the robot
 
-The CPU grass packer and culler handle 106,120 instances in the test meadow.
-The [unit-07 character](default-robot.md) ships as four GLBs with five preview
-sheets. All four passed Khronos validation with zero errors and zero warnings.
-The [roadmap](roadmap.md) tracks their Vulkan integration and the planned
-water pass for a visible lake bed, light absorption with depth and refraction.
+The [base model of unit-07](default-robot.md) can [cross the bridge](status.md#walking-across-the-bridge).
+Walk through the meadow, look back at the footprints, then watch the planks
+bend over the refracting lake. The [roadmap](roadmap.md) lists the remaining
+phase goals.

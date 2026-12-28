@@ -1,7 +1,22 @@
 # What works today
 
-Wind Engine is in Phase 0. The terrain editor, physics, bridge and meadow
-now run together in the [grass scene](../../examples/grass/scene.json).
+Wind Engine is in Phase 0. The [robot scene](../../examples/robot/scene.json)
+brings together the terrain editor, Jolt, a meadow and a footbridge over the lake.
+
+## Walking across the bridge
+
+Choose **Roboter** at the bottom of the stopped editor and press **Play**.
+Hold **WASD** to walk relative to the camera. Turn with the right mouse button,
+hold **Shift** to sprint and press **Space** to jump. The head follows the view
+at rest and turns toward the direction of travel at speed. **Stopp** restores
+the draft, the camera, the grass and all six planks. Select **Kugel** to
+return to the original ball controls. The ball remains the default.
+
+The [scripted crossing](../../examples/robot/events.json) starts above the
+west bank. Watch the feet press two alternating tracks into the grass, the
+change in arm swing as the robot accelerates and the deck flexing under load.
+The [verification guide](../agents/robot.md) explains how to replay it without
+a desktop window and inspect a matched run with tracks disabled.
 
 ## Editor v1
 
@@ -126,7 +141,8 @@ Jolt's internal contact state, replay the original setup and inputs.
   Blender source, four animated GLBs (base, combat, flight and terraforming)
   and [five preview sheets](../../assets/characters/default-robot/previews).
   The Khronos validator reported zero errors and zero warnings for every GLB.
-  Showing the animated rig in Vulkan remains open.
+  The base GLB runs in Vulkan with procedural rigid joints. The three
+  equipped variants remain separate asset previews.
 
 ## Checks you can run offline
 
@@ -140,5 +156,4 @@ None of these commands starts a graphics
 client. See the [tool guide](../agents/module-map.md#checks-and-evidence) for
 inputs, dependencies and the separate GPU checks.
 
-The [roadmap](roadmap.md) also calls for the robot in the playable scene.
-The five-minute usability test is still open.
+The [five-minute usability test](roadmap.md) is still open.

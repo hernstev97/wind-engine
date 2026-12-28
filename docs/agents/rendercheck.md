@@ -50,6 +50,7 @@ Button transitions have an idle frame for deferred ImGui actions.
 | `drag` | `points` contains 2–256 pixel pairs. Optionally select a `button`. Camera drags (2 or 3) accept `"continuous":true` for one held position per frame. |
 | `wheel` | Use `x`, `y`, signed nonzero `delta` in −32…32 and optional `ctrl` or `shift`. |
 | `key` | `key` is `ctrl+z`, `ctrl+y`, `ctrl+shift+z`, `ctrl+s`, `space`, `w`, `e`, `p`, `b`, `c`, `g`, `escape` or `f9`. |
+| `key_down`, `key_up` | Hold or release `w`, `a`, `s`, `d`, `shift` or `space` during robot Play. Use `wait` to advance with the keys held. |
 | `focus` | `focused` simulates focus loss or return inside this ImGui context. |
 | `capture`, `wait` | Hold for one frame or for the requested `frames` count. |
 | `await_ipc` | Requires `--ipc SOCKET`. Wait up to 15 seconds for `changes` accepted live transactions without advancing simulation time. |
@@ -162,6 +163,10 @@ The [editor quick start](../human/overview.md#try-the-editor) uses a private
 copy of `examples/editor/scene.json`. With no arguments the editor opens that
 example directly at 1280 × 720. Save writes to the open file. Use `--height`
 540, 720 or 1080 for interaction. Legacy swapchain file captures require 960 × 540.
+
+Use `--character ball` (default) or `--character robot`, or select **Kugel**
+or **Roboter** while stopped. See [unit-07](robot.md) for movement controls,
+the optional `--movement-spec` file and a scripted crossing.
 
 The interactive window watches the scene and Slang sources. A shader
 directory passed to `--watch-shader` reloads all fifteen entries from one
@@ -393,7 +398,7 @@ Every `view-0`, `view-1` and `view-2` contains the following files, each
 | `hdr.rgba16f.bin` | Little-endian scene-linear Rec.709 RGB and coverage, four half floats per pixel before display mapping |
 | `depth.f32.bin` | Little-endian Float32, linear camera-forward distance in meters, zero for background |
 | `depth.png` | Logarithmic false color from 1 to 16 m for calibration. Linear scale from 0.4 to 1.6 times the camera target distance for terrain. |
-| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, 2 water, 5 grass, stable placement IDs with bit 31 set on moving parts |
+| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, 2 water, 5 grass, 7 unit-07, stable placement IDs with bit 31 set on moving parts |
 | `id.png` | False colors derived from IDs. Use the integer plane for picking. |
 | `albedo.png`, `roughness.png` | sRGB base color and linear perceptual roughness |
 | `normal.png` | World-space shading normal after mapping, encoded as 0.5 N + 0.5 |

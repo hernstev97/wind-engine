@@ -157,14 +157,14 @@ def edit_rounds(proof):
     return result["p95_ms"]
 
 
-def verify_gameplay(report, validated, ao, *, grass=False):
+def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
     safe_gpu(report, validated)
     metrics = report["benchmark"]
     check(report["gtao"] == ao and report["shadows"] and report["samples"] == 4 and
           report["agx"] and report["reflections"] and report["water"] and report["triplanar"] and
           (metrics["width"], metrics["height"]) == (1920, 1080) and metrics["warmup"] == 300 and
           metrics["min_headroom_bytes"] >= 1024**3 and metrics["displacement_m"] > 1 and
-          metrics["changed_ball_pixels"] > 200 and min(metrics["ball_pixels"]) > 100, "Inactive run")
+          metrics[f"changed_{actor}_pixels"] > 200 and min(metrics[f"{actor}_pixels"]) > 100, "Inactive run")
     if validated:
         check(metrics["frames"] == 0, "Do not time validation")
         return

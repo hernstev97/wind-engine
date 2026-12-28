@@ -1,8 +1,10 @@
 # unit-07
 
-The [Phase 0 plan](roadmap.md) calls for a rigid mechanical character with
-procedural joints. The character is available as a Blender scene and glTF assets.
-Runtime integration is pending.
+The base robot is playable in the [editor](status.md#walking-across-the-bridge).
+Its 275 kg Jolt character drives a mechanical rig with a planted stance,
+two-link legs, a sprung torso and a swaying antenna. The authored GLB animation
+remains available as a pose study. See the [runtime guide](../agents/robot.md)
+for the controls, motion parameters and contact checks.
 
 ## Asset
 

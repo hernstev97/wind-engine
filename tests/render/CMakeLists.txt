@@ -37,3 +37,20 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT WIND_SANITIZER)
     DEPENDS rendercheck rendercheck_allocations wind_editor worldctl ball_tests grass_field_tests
     USES_TERMINAL VERBATIM)
 endif()
+
+add_executable(robot_import robot_import.cpp)
+wind_target(robot_import)
+target_link_libraries(robot_import PRIVATE wind_live_assets wind_json)
+add_test(NAME editor.robot_import COMMAND robot_import
+  "${PROJECT_SOURCE_DIR}/assets/characters/default-robot" "${PROJECT_SOURCE_DIR}/docs/agents/default-robot-spec.json")
+add_test(NAME editor.robot_cpu_links COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py"
+  "$<TARGET_FILE:robot_import>")
+
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT WIND_SANITIZER)
+  add_custom_target(robot-check
+    COMMAND "${Python3_EXECUTABLE}" -B scripts/verify_robot.py
+      --bin "$<PATH:RELATIVE_PATH,$<TARGET_FILE_DIR:rendercheck>,${PROJECT_SOURCE_DIR}>"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    DEPENDS rendercheck rendercheck_allocations wind_editor worldctl ball_tests robot_import robot_tests
+    USES_TERMINAL VERBATIM)
+endif()

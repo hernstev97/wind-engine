@@ -1,7 +1,7 @@
 # Module map
 
 Start with [AGENTS.md](../../AGENTS.md). This map covers the build graph,
-headless operation (WIND-10), compute grass (WIND-6), lake optics (WIND-9)
+headless operation (WIND-10), compute grass (WIND-6), unit-07 (WIND-8), lake optics (WIND-9)
 and offline review tools. The
 [architecture laws](architecture-laws.md) also cover planned systems.
 Run commands below from the repository root.
@@ -14,7 +14,7 @@ Dependencies are direct CMake links. Keep external SDK types out of public heade
 | Target | Headers or entry point | Dependencies and responsibility |
 | --- | --- | --- |
 | [`world_core`](../../engine/world_core/include/wind/world) | `world/world.hpp`, `world/terrain.hpp` | Private nlohmann/json. Owns transactions, snapshots, chunk meshes, queries and atomic scene saves. |
-| [`sim_core`](../../engine/sim_core/include/wind/sim) | `sim/simulation.hpp`, `sim/ball.hpp` | Public `world_core`, private Jolt, `placement_core` and optional static physics extension. Terrain bodies, spheres, handles, 60 Hz ball preview and independent contact checks. |
+| [`sim_core`](../../engine/sim_core/include/wind/sim) | `sim/simulation.hpp`, `sim/ball.hpp`, `sim/robot.hpp` | Public `world_core`, private Jolt, `placement_core`, `wind_json` and optional static physics extension. Terrain bodies, handles, 60 Hz ball and character controllers. |
 | [`nature_sim`](../../engine/nature_sim/include/wind/nature) | `nature/types.hpp`, `nature/wind_field.hpp`, `nature/meadow.hpp`, `nature/surface_loads.hpp`, `nature/bridge.hpp` | No linked engine or vendor library. Wind schedules, springs, tracks, beam response and break events. |
 | [`placement_core`](../../engine/placement_core/include/wind/placement) | `placement/path_spline.hpp`, `placement/prop_placer.hpp`, `placement/bridge_assembly.hpp`, [`placement/meadow_packer.hpp`](../../engine/placement_core/include/wind/placement/meadow_packer.hpp), `placement/grass_field.hpp` | Public `world_core` and `nature_sim`. Project paths, place props, route loads to six supports, pack and cull grass. Placement tests can link Jolt directly. The library stays independent of the physics SDK. |
 | [`replay_core`](../../engine/replay_core/include/wind/replay) | `replay/status.hpp`, `replay/save_package.hpp`, `replay/replay_tape.hpp`, `replay/camera_sync.hpp` | Public `sim_core`, private `wind_json`. Versioned saves, prepared input playback and three synchronized camera poses. The host steps physics. |
@@ -41,6 +41,14 @@ integer millimeters in JSON, simulate in meters, use Z up and the XY ground plan
   `BallRun`. `contact.cpp` checks sampled poses against the authored surface.
   [`tests/sim/ball_test.cpp`](../../tests/sim/ball_test.cpp) covers both routes
   and F9 replay. `reject_offset.py` requires a 50 mm error to fail.
+- [`sim_core/src/robot.cpp`](../../engine/sim_core/src/robot.cpp) solves rigid
+  leg contact and springs. `simulation.cpp` owns the Jolt capsule and collision
+  queries. `decks.hpp` shares bridge supports with the ball. `robot_spec.cpp`
+  validates the bind pivots and motion parameters.
+- [`tests/sim/robot_test.cpp`](../../tests/sim/robot_test.cpp) checks the transformed
+  sole against the terrain triangles and bent planks independently of Jolt.
+  It also replays recorded editor controls, tests both signs of a 50 mm collision
+  error and counts heap calls during steady ticks.
 - [`placement_core/src/meadow_packer.cpp`](../../engine/placement_core/src/meadow_packer.cpp)
   builds 64-byte std430 rows with stable IDs. `GrassTrackHistory` accumulates
   repeated passes. Compare sorted GPU IDs against `GrassFrustumCuller` before
@@ -69,7 +77,7 @@ integer millimeters in JSON, simulate in meters, use Z up and the XY ground plan
 | [`wind_import`](../../tools/wind_import/main.cpp) | CLI | `wind_assets`, fastgltf, MikkTSpace and `wind_json`. Offline static glTF import. No GPU at runtime. |
 | [`platform_pc`](../../engine/platform_pc/include/wind/platform) | `gpu_lock.hpp`, `channel.hpp`, `socket_path.hpp`, `watcher.hpp` | No linked engine library. Exclusive machine-wide lock, local IPC and inotify watches. |
 | [`render_vk`](../../engine/render_vk/include/wind/render) | `wind/render/renderer.hpp`, `wind/render/asset.hpp` | Public `world_core` and `platform_pc`, private `placement_core`, VMA and `wind_assets`. Slang shaders, Vulkan scene passes, live model data, presentation and readback. |
-| [`wind_live_assets`](../../tools/capture/asset.cpp) | `tools/capture/asset.hpp` | Public `world_core`, private `wind_assets`, LodePNG, `wind_json` and fastgltf. Loads one static glTF generation on a worker without creating device objects. |
+| [`wind_live_assets`](../../tools/capture/asset.cpp) | `tools/capture/asset.hpp`, `robot_asset.hpp` | Public `world_core`, `sim_core`, private `wind_assets`, LodePNG, `wind_json` and fastgltf. Loads static glTF assets and the pinned unit-07 rig without creating device objects. |
 | [`wind_capture`](../../tools/capture) | `application.hpp` for clients, `session.hpp` for implementation | Public `render_vk` and `placement_core`, private `sim_core`, `wind_assets`, `wind_live_assets`, LodePNG and nlohmann/json. Shares scene loading, playback, reload and capture between clients. |
 | [`rendercheck`](../../tools/rendercheck/main.cpp) | CLI | `wind_capture`. Three offscreen views of one tick. Requires a GPU even without a window. |
 | [`wind_editor`](../../apps/wind_editor/main.cpp) | Interactive and headless entry point | `wind_capture`, volk, Dear ImGui with SDL3 and nlohmann/json. Interactive terrain, lake, camera, lighting and playback controls. |
@@ -111,7 +119,17 @@ adds `unit-07-combat.glb`, `unit-07-flight.glb`, `unit-07-terraforming.glb`
 and `unit-07-modes.manifest.json`. The [preview sheets](../../assets/characters/default-robot/previews)
 are `turnaround.webp`, `parts.webp`, `poses.webp`, `modes.webp` and `assembly.webp`.
 All four GLBs passed Khronos validation with zero errors and zero warnings.
-The static marker loader cannot play the rig.
+
+The [runtime guide](robot.md) covers the base rig, controls and reproducible crossing.
+[`robot_asset.cpp`](../../tools/capture/robot_asset.cpp) decodes the embedded
+textures and indexed primitives, validates each node and matches the rigid
+hierarchy to the specification. [`robot_import`](../../tests/render/robot_import.cpp)
+checks the imported sole against the controller's contact polygon on each foot.
+[`tools/capture/robot.cpp`](../../tools/capture/robot.cpp) handles selection,
+camera-relative movement, recording and replay. `Playback::walk` submits
+separate terrain impulses to `GrassField` and updates the rigid palette.
+`geometry.cpp` preserves triangle order while sharing terrain and robot vertices.
+`scene.slang` uses that palette for depth, reflection and color.
 
 Follow [`tools/blender/README.md`](../../tools/blender/README.md) for the isolated
 `cpu.sh` wrapper and the [pivot spec](default-robot-spec.json).
@@ -172,6 +190,8 @@ Run [the CPU gate](anti-friction-rules.md#cpu-iteration) before handoff.
 | Offline files | [`scripts/preflight_visual.py`](../../scripts/preflight_visual.py) | [Required 30-second check](anti-friction-rules.md#30-second-visual-preflight) of target pixels, changes and panel text before long runs. |
 | Offline files | [`scripts/check_water_evidence.py`](../../scripts/check_water_evidence.py) | Recompute WIND-9 optical measurements, inspect history and comparison pairs, and verify paired timing series, binaries and observer receipts. |
 | Offline files | [`scripts/check_grass_evidence.py`](../../scripts/check_grass_evidence.py) | Recompute WIND-6 counts, track heights, edit and video measurements and GPU budgets. Optionally require matching embedded binaries and active desktop observers. |
+| Offline files | [`scripts/check_robot_evidence.py`](../../scripts/check_robot_evidence.py) | Verify the binary pins, controls, decoded film, contact trace, matched light and track comparisons, timestamps and host audit. |
+| Exclusive GPU | [`scripts/verify_robot.py`](../../scripts/verify_robot.py) | Run the [native robot proof](robot.md). `robot_editor.py` controls the editor, `robot_evidence.py` measures saved outputs and `robot_bench.py` checks the moving 1080p workload. Freeze with `acceptance_bundle.py --label NAME --robot`. |
 | Offline files | `scripts/acceptance_bundle.py --verify BUNDLE --sha256 PIN`, `--compare OLD NEW` or `--handoff BUNDLE --sha256 PIN` | Verify a frozen manifest, compare two snapshots or print a verified Markdown handoff. |
 | Full build, offline | `scripts/test_import.py`, `test_scan.py`, `setup_pbr.py --verify-only` | Validate import failures, mesh readback and the cached package. `render_reference.py` creates independent CPU Cycles references. |
 | Exclusive GPU | `scripts/wind_doctor.py`, `verify_gpu.py`, `bench_capture.py`, `verify_pbr.py` | Device, memory, validation hazard, movement, timing and matched image checks. |
