@@ -51,6 +51,7 @@ struct Renderer::Impl {
   Quality quality;
   VkExtent2D preset;
   std::uint32_t next{}, pending{};
+  bool temporal{};
 
   // No borrowed Frame, span or snapshot survives draw. Only synchronous
   // captures need the meadow again to verify the GPU's exact instance IDs.
@@ -94,10 +95,12 @@ struct Renderer::Impl {
       return;
     }
     const auto size = frame.freeze_at_preset ? preset : render_size(drawable, quality);
-    if (size.width != gpu.metrics.render_width || size.height != gpu.metrics.render_height) {
+    if (size.width != gpu.metrics.render_width || size.height != gpu.metrics.render_height ||
+        temporal != frame.effects.taa) {
       drain();
       gpu.index = next;
-      pass.resize(size);
+      pass.resize(size, frame.effects.taa);
+      temporal = frame.effects.taa;
     }
     const auto prepare = std::chrono::steady_clock::now();
     pass.prepare(frame, capture != nullptr);

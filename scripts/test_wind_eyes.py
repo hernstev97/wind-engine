@@ -37,6 +37,27 @@ class WindEyes(unittest.TestCase):
         self.assertEqual(ramp.getpixel((12, 4)), (255, 50, 37))
         self.assertEqual(ramp.getpixel((11, 4)), (16, 37, 124))
 
+    def test_gate_rejects_stale_frames_blur_and_region_regressions(self):
+        before = dict(red=8000, grass_red=5000, shadow_red=100, shadow_mean=1, detail=8)
+        after = dict(red=400, grass_red=200, shadow_red=10, shadow_mean=.5, detail=7)
+        clean = dict(fraction=0)
+        self.assertTrue(eyes.passes_gate(before, after, clean))
+        self.assertFalse(eyes.passes_gate(before, before, clean))
+        for key, value in (("red", 3000), ("grass_red", 1500), ("shadow_red", 51),
+                           ("shadow_mean", .8), ("detail", 6)):
+            self.assertFalse(eyes.passes_gate(before, {**after, key: value}, clean))
+
+    def test_disoccluded_actor_and_delayed_copy(self):
+        masks = [np.zeros((96, 256), bool) for _ in range(16)]
+        for i, mask in enumerate(masks):
+            mask[8:88, 10+10*i:50+10*i] = True
+        frames = [np.repeat(mask[:, :, None], 3, axis=2).astype("u1")*200 for mask in masks]
+        self.assertEqual(eyes.trail(frames, frames, masks)["suspect"], 0)
+        copies = [np.maximum(a, b) for a, b in zip(frames, frames[:4]+frames[:-4])]
+        self.assertEqual(eyes.trail(frames, copies, masks)["fraction"], 1)
+        with self.assertRaises(ValueError):
+            eyes.trail(frames, frames, [masks[0]]*16)
+
     def test_wrong_frame_size_and_short_sequences(self):
         rgb = np.zeros((4, 8, 3), np.uint8)
         for frames in ([rgb, rgb], [rgb, rgb, rgb[:2]]):

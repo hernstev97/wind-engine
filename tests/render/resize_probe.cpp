@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <source_location>
 #include <vector>
 #include <wind/render/renderer.hpp>
 
@@ -46,9 +47,9 @@ void require(const Status& status) {
     throw wind::Failure{status};
   }
 }
-void check(bool valid) {
+void check(bool valid, std::source_location where = std::source_location::current()) {
   if (!valid) {
-    throw wind::Failure{{3, "RESIZE_MISMATCH", {}, {}, {}}};
+    throw wind::Failure{{3, "RESIZE_MISMATCH", std::to_string(where.line()), {}, {}}};
   }
 }
 } // namespace
@@ -77,7 +78,9 @@ int main() try {
     } else {
       canvas.pixels.resize(std::size_t{size.width} * size.height);
       Readback image;
+      const auto resets = metrics.taa_resets;
       require(renderer.draw(frame, &image));
+      check(metrics.taa_resets == resets + 1);
       check(image.cols == std::min(size.width, 3840U) &&
             image.rows == std::min(size.height, 2160U));
       check(metrics.presented_frames == count + 1 && image.ids.size() == image.rgba.size() &&
@@ -91,6 +94,38 @@ int main() try {
                                {"render", {metrics.render_width, metrics.render_height}},
                                {"presented", metrics.presented_frames}});
   }
+  // Verify a live reprojected frame followed by a cut, rollback and
+  // toggle. A reset must match a fresh render of the very same pose.
+  const auto step = [&](float x, std::uint64_t tick, bool reuse) {
+    frame.camera.eye.x = x;
+    frame.motion_tick = tick;
+    const auto before = metrics.taa_frames;
+    const auto resets = metrics.taa_resets;
+    Readback shot;
+    require(renderer.draw(frame, &shot));
+    check(metrics.taa_frames == before + (reuse ? 1U : 0U));
+    check(metrics.taa_resets == resets + (frame.effects.taa && !reuse ? 1U : 0U));
+    return shot.rgba;
+  };
+  step(.01F, 1, true);
+  const auto cut = step(3.F, 2, false);
+  step(3.01F, 3, true);
+  check(step(3.F, 2, false) == cut);
+  frame.effects.taa = false;
+  step(3.01F, 3, false);
+  frame.effects.taa = true;
+  check(step(3.F, 2, false) == cut);
+  auto stopped = *scene;
+  stopped.playing = false;
+  Frame still{stopped, frame.camera, 2};
+  Readback stopped_image;
+  require(renderer.draw(still, &stopped_image));
+  check(stopped_image.rgba == cut);
+  still.camera.eye.x += .01F;
+  require(renderer.draw(still));
+  check(step(3.F, 2, false) == cut);
+  result["taa_frames"] = metrics.taa_frames;
+  result["taa_resets"] = metrics.taa_resets;
   require(renderer.shutdown());
   result["peak_bytes"] = metrics.peak_bytes;
   check(metrics.validate_sync && !metrics.validation_errors && !metrics.validation_warnings &&

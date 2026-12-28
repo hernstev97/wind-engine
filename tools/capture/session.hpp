@@ -39,7 +39,7 @@ struct Arguments {
   render::TerrainEffects terrain;
   PreviewMaterials materials;
   std::optional<std::uint64_t> tick;
-  std::uint64_t frames{};
+  std::uint64_t frames{}, sequence{};
   bool headless{}, bench{}, return_trip{}, watch{}, verify_motion{}, freeze{}, shadows{true};
 };
 

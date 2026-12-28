@@ -5,6 +5,13 @@ add_custom_target(gpu-check
   DEPENDS rendercheck wind_editor worldctl
   USES_TERMINAL VERBATIM)
 
+add_custom_target(shimmer_gate
+  COMMAND "${Python3_EXECUTABLE}" -B scripts/wind_eyes.py examples/robot/scene.json
+    --grass --character robot --validate --shimmer-gate --bin "$<TARGET_FILE_DIR:rendercheck>"
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+  DEPENDS rendercheck
+  USES_TERMINAL VERBATIM)
+
 add_custom_target(terrain-check
   COMMAND "${Python3_EXECUTABLE}" -B scripts/verify_terrain.py --bin "$<TARGET_FILE_DIR:rendercheck>"
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"

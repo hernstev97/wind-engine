@@ -33,7 +33,7 @@ struct ScenePass final {
   ScenePass& operator=(ScenePass&&) = delete;
 
   void init(const Options& options);
-  void resize(VkExtent2D size);
+  void resize(VkExtent2D size, bool temporal);
   void reload_shaders(std::span<const ShaderModule> modules);
   void prepare(const Frame& frame, bool capture);
   void record(const Frame& frame, bool capture);
@@ -96,8 +96,8 @@ private:
     Image color, depth;
   };
   struct Resources {
-    explicit Resources(Device& device) : depth(device) {}
-    Image depth;
+    explicit Resources(Device& device) : depth(device), history(device) {}
+    Image depth, history;
     std::unique_ptr<Mesh> mesh;
     std::unique_ptr<Mirror> mirror;
     std::unique_ptr<Water> water;
@@ -105,6 +105,23 @@ private:
     std::unique_ptr<Buffer> material_upload;
   };
   std::array<Resources, Device::flight_count> frames_;
+  struct History {
+    View view{};
+    std::uint64_t tick{};
+    std::uint32_t revision{}, phase{};
+    bool valid{}, playing{}, grass{}, robot{};
+  } history_;
+  struct Reprojection {
+    struct Row {
+      Vec3 axis;
+      float translation;
+    };
+    Row x, y, z;
+    float near_clip, far_clip;
+    std::uint32_t image_size, features;
+  } reprojection_{};
+  static_assert(sizeof(Reprojection) == 64);
+  void temporal_view(View& view, const Frame& frame);
   bool capture_landscape_{}, capture_water_{};
   struct Materials {
     explicit Materials(Device& device)
@@ -122,8 +139,8 @@ private:
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
   VkPipeline water_pipeline_{}, shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{},
-      projection_{}, ao_{}, composite_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{},
-      grass_compact_{};
+      projection_{}, ao_{}, composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{},
+      grass_cull_{}, grass_compact_{};
 
   void load_materials();
   void upload_materials() const;

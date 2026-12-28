@@ -3,6 +3,7 @@
 #include "error.hpp"
 #include "shaders/grassCompact.hpp"
 #include "shaders/grassCull.hpp"
+#include "shaders/taaMain.hpp"
 
 #include <algorithm>
 #include <array>
@@ -86,8 +87,9 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {water_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_,
-                        ao_, composite_, grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
+  for (auto pipeline :
+       {water_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_, ao_, composite_,
+        temporal_, grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -130,7 +132,8 @@ void ScenePass::init(const Options& options) {
 
 // Called only after draining both fences. Keep the shader pipelines, mesh
 // uploads and fixed-size lighting resources across drawable size changes.
-void ScenePass::resize(VkExtent2D size) {
+void ScenePass::resize(VkExtent2D size, bool temporal) {
+  history_ = {};
   staging.reset();
   for (auto& image : colors) {
     image.reset();
@@ -143,6 +146,7 @@ void ScenePass::resize(VkExtent2D size) {
   }
   for (auto& slot : frames_) {
     slot.depth.reset();
+    slot.history.reset();
     slot.mirror.reset();
     slot.water.reset();
   }
@@ -155,7 +159,16 @@ void ScenePass::resize(VkExtent2D size) {
   visibility.create(rgba8, sampled_storage, extent);
   final_color.create(rgba8, output, extent);
   lighting.create(rgba8, output, extent);
-  radiance.create(hdr, output, extent);
+  radiance.create(hdr, output | VK_IMAGE_USAGE_SAMPLED_BIT, extent);
+  if (temporal) {
+    if (!temporal_) {
+      temporal_ = compute_pipeline("taaMain", spirv::taaMain);
+    }
+    // Both views must exist before rebinding either flight.
+    for (auto& slot : frames_) {
+      slot.history.create(hdr, sampled_storage, extent);
+    }
+  }
   for (std::size_t i = 0; i < formats.size(); ++i) {
     colors[i].create(formats[i],
                      VkImageUsageFlags{VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT} |
@@ -401,13 +414,20 @@ void ScenePass::lighting_tables(const View& view) {
 }
 
 void ScenePass::post_process(bool gtao) {
-  // Both full-resolution kernels use 16 x 8 tiles. Keep the two dispatches
+  // All full-resolution kernels use 16 x 8 tiles. Keep the dispatches
   // in step even when the last tile extends past the image.
   const auto groups_x = (extent.width + 15) / 16;
   const auto groups_y = (extent.height + 7) / 8;
   frames_[gpu.index].depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   for (auto index : {0U, 2U, 3U, 4U, 5U}) {
     colors[index].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  if (history_.valid) {
+    colors[1].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    // A slot fence alone cannot retire the other flight's history read.
+    // Order both RAW and WAR on the graphics queue, including after a cut.
+    frames_[1U - gpu.index].history.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    frames_[gpu.index].history.transition(VK_IMAGE_LAYOUT_GENERAL);
   }
   if (gtao) {
     visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
@@ -419,6 +439,73 @@ void ScenePass::post_process(bool gtao) {
   lighting.transition(VK_IMAGE_LAYOUT_GENERAL);
   radiance.transition(VK_IMAGE_LAYOUT_GENERAL);
   dispatch(composite_, groups_x, groups_y);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 10);
+  if (history_.valid) {
+    radiance.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
+    vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(reprojection_), &reprojection_);
+    dispatch(temporal_, groups_x, groups_y);
+  }
+}
+
+namespace {
+std::uint32_t jitter(std::uint32_t index, std::uint32_t base) {
+  float weight = 1, value = 0;
+  while (index) {
+    weight /= static_cast<float>(base);
+    value += weight * static_cast<float>(index % base);
+    index /= base;
+  }
+  // With 4x MSAA keep the sequence within half a pixel peak-to-peak.
+  return static_cast<std::uint32_t>(std::lround((value - .5F) * 128)) & 255U;
+}
+} // namespace
+
+void ScenePass::temporal_view(View& view, const Frame& frame) {
+  if (!frame.effects.taa || frame.freeze_at_preset) {
+    history_ = {};
+    return;
+  }
+  auto& previous = history_.view;
+  const auto delta = view.eye - previous.eye;
+  const bool robot = frame.robot.asset && frame.effects.draw_robot;
+  const bool moving = frame.snapshot.playing || frame.motion_tick != history_.tick;
+  const bool changed = moving || view.eye != previous.eye || view.forward != previous.forward;
+  const bool reuse =
+      changed && history_.valid && dot(delta, delta) < 1.F &&
+      dot(view.forward, previous.forward) > .94F && view.scale_y == previous.scale_y &&
+      view.toward_light == previous.toward_light && view.features == previous.features &&
+      view.terrain_flags == previous.terrain_flags && view.shadows == previous.shadows &&
+      frame.snapshot.revision == history_.revision &&
+      frames_[1U - gpu.index].mesh->hash == frame.snapshot.world_hash &&
+      frame.snapshot.playing == history_.playing && history_.grass == bool(frame.meadow) &&
+      history_.robot == robot && frame.motion_tick >= history_.tick &&
+      frame.motion_tick - history_.tick <= 8;
+  const auto phase = reuse ? history_.phase % 16U + 1U : 0U;
+  // Fold inverse current projection, camera delta and previous projection
+  // into three rows once per frame. No per-pixel camera buffer fetch.
+  const auto row = [&](Vec3 axis) -> Reprojection::Row {
+    return {{dot(view.right, axis) / view.scale_x, -dot(view.up, axis) / view.scale_y,
+             dot(view.forward, axis)},
+            dot(delta, axis)};
+  };
+  reprojection_ = {row(previous.right * previous.scale_x),
+                   row(previous.up * (-previous.scale_y)),
+                   row(previous.forward),
+                   view.near_clip,
+                   view.far_clip,
+                   view.image_size,
+                   0};
+  history_ = {view, frame.motion_tick,      frame.snapshot.revision, phase,
+              true, frame.snapshot.playing, bool(frame.meadow),      robot};
+  view.features |= 512U | (moving ? 2048U : 0U);
+  if (reuse) {
+    view.features |= 1024U | (jitter(phase, 2) << 16U) | (jitter(phase, 3) << 24U);
+    ++gpu.metrics.taa_frames;
+  } else {
+    ++gpu.metrics.taa_resets;
+  }
+  reprojection_.features = view.features;
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {
@@ -442,6 +529,21 @@ void ScenePass::record(const Frame& frame, bool capture) {
       view.terrain_flags |= 16U;
     }
     mesh_->grass->prepare(view, *frame.meadow, capture);
+  }
+  temporal_view(view, frame);
+  if (view.shadows && (view.terrain_flags & 1U)) {
+    // At this azimuth the projected ground spans +/-44.8 m. Keep the
+    // .6% PCF guard inside the 46 m radius while following the eye.
+    // Quantize the centre, never the individual caster/receiver vertices.
+    const auto right = unit(cross(view.toward_light * -1.F, {0, 0, 1}));
+    const auto up = cross(right, view.toward_light * -1.F);
+    const Vec3 ground{view.eye.x, view.eye.y, 0};
+    const auto snap = [&](float distance) {
+      const auto step = 2.F * view.shadow_radius / static_cast<float>(shadow_extent.width);
+      return static_cast<std::uint32_t>(std::lround(std::clamp(distance, -.85F, .85F) / step)) &
+             255U;
+    };
+    view.shadows |= (snap(dot(ground, right)) << 16U) | (snap(-dot(ground, up)) << 24U);
   }
   if (capture) {
     view.features |= 64U;
@@ -536,7 +638,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 1);
   if (mesh_->grass) {
     mesh_->grass->cull(grass_cull_, grass_compact_, capture);
-    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 10);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 11);
   }
   constexpr VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(gpu.cmd(), 0, 1, &mesh_->vertices.handle, &offset);

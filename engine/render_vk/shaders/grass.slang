@@ -30,13 +30,17 @@ Leaf grassVertex(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInsta
     float depth = camera.farClip * (z-camera.nearClip)/(camera.farClip-camera.nearClip);
     leaf.position = float4(dot(rel,camera.right)*camera.scaleX,
                            -dot(rel,camera.up)*camera.scaleY,depth,z);
+    leaf.position.xy += jitterNdc() * z;
     return leaf;
 }
 
 [shader("vertex")]
 float4 grassShadow(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID) : SV_Position {
     float3 n, tint; float2 uv;
-    return float4(lightPoint(leafPoint(animatedBlade(instance),vertex,camera.eye,n,uv,tint)), 1);
+    // A caster must not widen with camera distance. Only the main view
+    // needs screen-space LOD compensation for subpixel blades.
+    Blade blade = animatedBlade(instance);
+    return float4(lightPoint(leafPoint(blade,vertex,blade.anchor,n,uv,tint)), 1);
 }
 
 [shader("fragment")]

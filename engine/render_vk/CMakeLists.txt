@@ -1,4 +1,4 @@
-set(common shaders/view.slang shaders/sky_hillaire.slang)
+set(common shaders/srgb.slang shaders/view.slang shaders/sky_hillaire.slang)
 set(scene ${common} shaders/shadow_pcf.slang shaders/pbr_metallic_roughness.slang shaders/landscape.slang shaders/water.slang shaders/surface_output.slang)
 set(post ${common} shaders/gtao.slang shaders/tonemap_agx.slang)
 set(grass ${common} shaders/shadow_pcf.slang shaders/surface_output.slang shaders/grass_instance.slang shaders/grass_shape.slang)
@@ -17,6 +17,7 @@ foreach(entry cullMain skyMain projectMain)
 endforeach()
 wind_shader(shaders/composite.slang compute gtaoMain ${post})
 wind_shader(shaders/composite.slang compute composeMain ${post})
+wind_shader(shaders/taa.slang compute taaMain shaders/srgb.slang shaders/tonemap_agx.slang)
 get_property(shaders DIRECTORY PROPERTY WIND_SHADER_HEADERS)
 add_custom_target(wind_shaders DEPENDS ${shaders})
 

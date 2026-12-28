@@ -56,8 +56,9 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a
                      + skyIrradiance(n) * diffuse);
         debugLighting[at] = float4(srgb(light/12),ao);
-        sceneRadiance[at] = float4(hdr,coverage);
     }
+    if (enabled(64 | 512)) sceneRadiance[at] = float4(hdr,coverage);
+    if (enabled(512)) return; // taaMain owns the display transform.
     float3 displayed = enabled(16) ? agx(hdr) : srgb(hdr);
     finalColor[at] = float4(displayed,1);
 }

@@ -124,6 +124,7 @@ Varying vertexMain(Vertex v) {
     if (v.id == 3 || v.id == 4) depth -= z * 0.0000006;
     result.position = float4(dot(rel, camera.right) * camera.scaleX,
                              -dot(rel, camera.up) * camera.scaleY, depth, z);
+    result.position.xy += jitterNdc() * z;
     return result;
 }
 

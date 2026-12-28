@@ -57,7 +57,7 @@ struct Device final {
   [[nodiscard]] VkQueryPool times() const {
     return current().times;
   }
-  static constexpr std::uint32_t query_count = Metrics::pass_count + 6;
+  static constexpr std::uint32_t query_count = Metrics::pass_count + 7;
   std::uint32_t timestamp_bits{};
   Budget budget;
 

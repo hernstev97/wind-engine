@@ -60,8 +60,9 @@ struct Metrics {
   std::uint32_t validation_errors{}, validation_warnings{}, sync_errors{}, budget_checks{};
   std::uint32_t visible_draws{}, presented_frames{}, samples{}, shadow_edge{};
   std::uint32_t render_width{}, render_height{}, peak_in_flight{}, completed_frames{};
+  std::uint32_t taa_frames{}, taa_resets{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
-  double grass_cull_ms{}, grass_draw_ms{};
+  double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{};
   double opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
   bool ball_visible{};
   // Cull, shadow, reflection, snapshot + water, scene + resolve, GTAO, composition.
@@ -73,7 +74,7 @@ struct Metrics {
 struct Effects {
   bool gtao{true}, atmosphere{true}, normals{true}, agx{true}, specular{true};
   float sun_elevation_deg{25};
-  bool robot_lights{true}, robot_maps{true}, draw_robot{true};
+  bool robot_lights{true}, robot_maps{true}, draw_robot{true}, taa{true};
 };
 
 struct TerrainEffects {

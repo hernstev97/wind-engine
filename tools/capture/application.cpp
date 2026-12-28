@@ -6,6 +6,7 @@
 #include "scan.hpp"
 #include "script.hpp"
 #include "session.hpp"
+#include "staging.hpp"
 
 #include <algorithm>
 #include <array>
@@ -109,6 +110,11 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.inputs = value();
     } else if (key == "--tick") {
       config.tick = number(value(), 4'294'967'295ULL);
+    } else if (key == "--sequence" && !editor) {
+      config.sequence = number(value(), 600);
+      if (config.sequence < 2) {
+        invalid("Expected 2..600 sequence frames");
+      }
     } else if (key == "--benchmark" && !editor) {
       config.bench = true;
       config.gpu.image_height = 1080;
@@ -131,6 +137,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       }
       (ball ? config.materials.ball_mass_kg : config.materials.timber_kg_m3) =
           static_cast<float>(amount);
+    } else if (key == "--no-taa") {
+      config.effects.taa = false;
     } else if (key == "--no-gtao") {
       config.effects.gtao = false;
     } else if (key == "--no-sky") {
@@ -280,6 +288,13 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   if (config.bench && config.gpu.quality != render::Quality::native) {
     invalid("Benchmark requires native quality");
   }
+  if (config.sequence && (config.bench || config.verify_motion || config.views.empty() ||
+                          config.terrain.water_probe || config.freeze)) {
+    invalid("Sequence requires --views without benchmark, probes or motion overrides");
+  }
+  if (!editor && !config.sequence && !config.bench) {
+    config.effects.taa = false; // Independent stills, including the motion control.
+  }
   if (config.return_trip && !config.bench) {
     invalid("Return trip requires a benchmark");
   }
@@ -394,6 +409,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
                       active.transform(),  model,          tool,
                       active.layout.get(), active.deck(),  active.meadow(),
                       active.robot_frame()};
+  frame.effects.taa &= config.sequence || (show_tool && !config.freeze && !config.tick);
   brush_visible = tool.tool != render::BrushTool::off;
   if (mode == Capture::display) {
     require(renderer.draw(frame));
@@ -599,6 +615,9 @@ Json Session::report(const Status& status) const {
       {"model_corners", model ? model->vertices.size() : 0U},
       {"shadows", config.shadows},
       {"gtao", config.effects.gtao},
+      {"taa", config.effects.taa},
+      {"taa_frames", metrics.taa_frames},
+      {"taa_resets", metrics.taa_resets},
       {"sky", config.effects.atmosphere},
       {"agx", config.effects.agx},
       {"normal_maps", config.effects.normals},
@@ -651,6 +670,8 @@ Json Session::execute(std::span<char*> args) {
   if (config.headless) {
     script.emplace(config);
   }
+  std::optional<PendingDirectory> series;
+  Json samples = Json::array();
   {
     std::optional<platform::GpuLock> lock(std::in_place);
     if (!lock->held()) {
@@ -711,6 +732,29 @@ Json Session::execute(std::span<char*> args) {
         script->start();
       }
       window_loop(renderer, lock, script ? &*script : nullptr);
+    } else if (config.sequence) {
+      series.emplace(config.output);
+      const auto from = cameras[0], to = cameras[1];
+      if (from.vertical_fov_deg != to.vertical_fov_deg) {
+        invalid("Sequence endpoints must use the same field of view");
+      }
+      for (std::uint64_t i = 0; i < config.sequence; ++i) {
+        const auto interpolate = [&](world::Vec3 a, world::Vec3 b) {
+          const auto f = static_cast<float>(i) / static_cast<float>(config.sequence - 1);
+          return world::Vec3{std::lerp(a.x, b.x, f), std::lerp(a.y, b.y, f),
+                             std::lerp(a.z, b.z, f)};
+        };
+        cameras[0].eye = interpolate(from.eye, to.eye);
+        cameras[0].target = interpolate(from.target, to.target);
+        if (i && world->snapshot()->playing) {
+          require(preview.advance(1));
+          ++motion_tick;
+        }
+        capture(renderer, 0, Capture::scene);
+        const auto folder = series->path() / ("view-" + std::to_string(i));
+        samples.push_back(write_sample(folder, shots.back(), motion_tick));
+        shots.clear();
+      }
     } else if (config.bench) {
       performance = benchmark(renderer, metrics,
                               {*world->snapshot(),
@@ -733,6 +777,14 @@ Json Session::execute(std::span<char*> args) {
     if (!script->status()) {
       std::cerr << script->status().code << ' ' << script->status().message << '\n';
     }
+    return data;
+  }
+  if (series) {
+    auto data = report({});
+    data["views"] = std::move(samples);
+    data["hashes"]["binary"] = binary_hash();
+    write_report(series->path(), data);
+    series->publish(config.output);
     return data;
   }
   if (shots.empty()) {
