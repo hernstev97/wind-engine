@@ -24,7 +24,7 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, out float3 normal, out float2
     // shoots before crossing the second list's 20 m culling boundary.
     bool close = leaf >= 3;
     float distance = length(eye-b.anchor);
-    float vigor = close ? 1 - smoothstep(11,20,distance) : 1;
+    float vigor = close ? 1 - smoothstep(13,20,distance) : 1;
     float patch = .5 + .25*sin(dot(b.anchor.xy,float2(1.43,.95)))
                       + .25*sin(dot(b.anchor.xy,float2(-.64,2.38)) + sin(b.anchor.y*4));
     float growth = lerp(.72,1.08,patch);
@@ -37,6 +37,10 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, out float3 normal, out float2
     float3 lay = float3(b.lay,0);
     lay.z = -dot(lay,b.ground) / b.ground.z;
     float3 sweep = lerp(curl + bend, lay * height, press) * vigor;
+    // The elastic offset grows with t². Shorten the vertical projection
+    // with its integrated squared slope so a gust also lowers the canopy.
+    // Keep the measured horizontal bend unchanged and bound the fold.
+    float drop = min(.5*height, (2.0/3)*dot(bend,bend)/height) * (1-press) * vigor;
     float width = (.0041 + .0047*variation.x) * (1 - .70*t*t) * vigor;
     width *= close ? .9 : 1.22 + .76*smoothstep(7,22,distance);
     float3 base = b.anchor;
@@ -46,7 +50,8 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, out float3 normal, out float2
     float buried = leaf > 0 ? .024 : .009;
     float3 stem = axis * (height*(1-press)*vigor + buried);
     float3 point = base - buried*b.ground + stem*t + sweep*(t*t);
-    float3 tangent = normalize(stem + 2*t*sweep);
+    point.z -= drop*t*t*t;
+    float3 tangent = normalize(stem + 2*t*sweep - float3(0,0,3*drop*t*t));
     float3 edge = normalize(across + (t-.5)*.94*outwards);
     normal = normalize(cross(edge,tangent) + .32*side*edge);
     float gold = saturate(.72*variation.z + .55*patch - .14);
