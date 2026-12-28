@@ -107,6 +107,7 @@ float2 surfaceSample(int2 at, int2 last) {
 void displace(int2 at, inout Varying result) {
     uint w,h;
     shoreField.GetDimensions(w,h);
+    if (terrainEnabled(2048)) h = w;
     int2 last = int2(w,h)-1;
     float2 column = shoreField.Load(int3(at,0)).xy;
     float2 l = surfaceSample(at-int2(1,0),last);
@@ -236,15 +237,50 @@ float4 contact(int2 at) {
     return float4(cell.z,cell.w,1,max(0,cell.y)) * (cell.w > 0 ? 1 : 0);
 }
 
+// Sample both adjacent film levels at one common world height before
+// interpolating in XY. Interpolating wet/dry vertex flags first produces
+// permanent triangular teeth on an otherwise smooth shoreline.
+float columnFilm(int2 at, int side, float z) {
+    float bed = shoreField.Load(int3(at,0)).x;
+    float level = z*100-floor(bed*100)+15;
+    int lo = clamp(int(floor(level)),0,30);
+    int hi = lo+1;
+    float a = shoreField.Load(int3(at.x,at.y+side*(1+lo/4),0))[lo%4];
+    float b = shoreField.Load(int3(at.x,at.y+side*(1+hi/4),0))[hi%4];
+    return lerp(a,b,saturate(level-lo))*saturate(31-level);
+}
+
+// Cubic B-spline footprint for old contact only. Current submersion
+// still intersects the exact three vertices used by the water draw.
+float4 filmWeights(float t) {
+    float s = 1-t;
+    return float4(s*s*s,4-6*t*t+3*t*t*t,4-6*s*s+3*s*s*s,t*t*t)/6;
+}
+
 float shoreFilm(float3 p, out float immersed) {
     immersed = 0;
     float4 grid = wind[0];
     float2 q = (p.xy-grid.xy)/grid.z-.5;
     uint w,h;
     shoreField.GetDimensions(w,h);
+    if (terrainEnabled(2048)) h = w;
     if (any(q<0) || any(q>float2(w-1,h-1))) return 0;
     int2 a = min(int2(q),int2(w-2,h-2));
     float2 f = q-float2(a);
+    if (terrainEnabled(2048)) {
+        float z = p.z-grid.w-wind[1].w;
+        int2 last = int2(w,h)-1;
+        float current = surfaceSample(a,last).x*(1-max(f.x,f.y)) + surfaceSample(a+1,last).x*min(f.x,f.y)
+            + surfaceSample(a+(f.x>f.y ? int2(1,0) : int2(0,1)),last).x*abs(f.x-f.y);
+        immersed = smoothstep(.003,.035,current-z);
+        if (immersed == 1) return 1;
+        float4 wx = filmWeights(f.x), wy = filmWeights(f.y);
+        float film = 0;
+        [unroll] for (int j=0; j<4; ++j)
+            [unroll] for (int i=0; i<4; ++i)
+                film += wx[i]*wy[j]*columnFilm(clamp(a+int2(i,j)-1,0,last),w,z);
+        return max(film,immersed);
+    }
     float4 history = contact(a)*(1-max(f.x,f.y)) + contact(a+1)*min(f.x,f.y)
         + contact(a+(f.x>f.y ? int2(1,0) : int2(0,1)))*abs(f.x-f.y);
     float head = history.x-(p.z-grid.w-wind[1].w)*history.z;

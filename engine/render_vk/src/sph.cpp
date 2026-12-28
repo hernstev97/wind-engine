@@ -149,7 +149,7 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   const auto cells = VkDeviceSize{p.side} * p.side;
   gather.create(cells * 16, storage, local);
   blurred.create(cells * 16, storage, local);
-  film.create(cells * 16, probe, local);
+  film.create(cells * 16 * planes, probe, local);
   flow.create(cells * 16, probe, local);
   descriptors();
   passes[0] = make_compute(device, layout, "sphHash", spirv::sphHash);
@@ -234,21 +234,22 @@ void Sph::record(const Frame& frame, Image& image, bool audit) {
   }
   VkBufferImageCopy copy{};
   copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  copy.imageExtent = {p.side, p.side, 1};
+  copy.imageExtent = {p.side, p.side * planes, 1};
   image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
   vkCmdCopyBufferToImage(cmd, film.handle, image.handle, image.layout, 1, &copy);
   image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   audited = audit;
   if (audit) {
     if (!read.handle) {
-      read.create(particles.size_bytes + film.size_bytes + flow.size_bytes,
-                  VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+      read.create(particles.size_bytes + 2 * flow.size_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                  Buffer::Memory::readback);
     }
     VkDeviceSize offset = 0;
     for (const auto* src : {&particles, &film, &flow}) {
-      const VkBufferCopy region{0, offset, src->size_bytes};
+      const auto bytes = src == &film ? film.size_bytes / planes : src->size_bytes;
+      const VkBufferCopy region{0, offset, bytes};
       vkCmdCopyBuffer(cmd, src->handle, read.handle, 1, &region);
-      offset += src->size_bytes;
+      offset += bytes;
     }
     buffer_barrier(cmd, read, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -266,11 +267,12 @@ void Sph::unpack(Readback& output) const {
   output.shore.resize(std::size_t{p.side} * p.side);
   output.flow.resize(std::size_t{p.side} * p.side);
   std::memcpy(output.columns.data(), data, particles.size_bytes);
-  std::memcpy(output.shore.data(), data + particles.size_bytes, film.size_bytes);
+  std::memcpy(output.shore.data(), data + particles.size_bytes, film.size_bytes / planes);
   // The draw consumes signed clearance. The hydraulic probe reports depth.
   for (auto& c : output.shore) {
     c[1] = std::max(c[1], 0.F);
   }
-  std::memcpy(output.flow.data(), data + particles.size_bytes + film.size_bytes, flow.size_bytes);
+  std::memcpy(output.flow.data(), data + particles.size_bytes + film.size_bytes / planes,
+              flow.size_bytes);
 }
 } // namespace wind::render::detail

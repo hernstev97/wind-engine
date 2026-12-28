@@ -702,8 +702,14 @@ Following [Solenthaler et al.](https://cgl.ethz.ch/Downloads/Publications/Papers
 the display smooths particle density. It filters free-surface elevations
 with support weights and normalizes near banks. Signed clearance extends
 the surface behind dry triangles for the depth test. The RGBA32F field
-carries bed, clearance and the two WIND-16 film channels. The hydraulic
-probe reports nonnegative depths. This display integral can differ from
+carries bed, clearance and the two WIND-16 film channels. Eight additional
+RGBA planes hold exposure at 32 world-aligned elevations spaced 1 cm apart
+around each bed sample. These records decay with a one-second half-life.
+The rock shader samples history at the fragment's height with a cubic
+B-spline footprint. Current immersion uses the water triangle itself.
+The 250k check also looks for abrupt film changes on exposed land along
+the back wall, shoulder and round bank, plus persistent patches at tick 600.
+The hydraulic probe reports nonnegative depths. This display integral can differ from
 the sum of particle volumes. `flow.f32` carries velocity XY in m/s, peak
 hydrostatic pressure in Pa and kernel depth in m. The device buffer is a
 producer for future emitters. No particles leave the patch.

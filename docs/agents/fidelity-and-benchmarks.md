@@ -95,12 +95,12 @@ adds the opaque snapshot and surface draw before percentile calculation.
 
 | Particles | Hash | Scan/sort | Density | Forces | SDF | Reconstruction | Compute | Water | Frame GPU | FPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64k | 0.0082 | 0.0154 | 0.0174 | 0.0383 | 0.0061 | 0.0461 | 0.1273 | 0.8305 | 2.1538 | 554.3 |
-| 128k | 0.0113 | 0.0236 | 0.0338 | 0.0734 | 0.0072 | 0.1702 | 0.3135 | 0.7788 | 2.2169 | 547.2 |
-| 250k | 0.0225 | 0.1802 | 0.1946 | 0.2805 | 0.0256 | 0.0790 | 0.6858 | 1.1306 | 2.5452 | 475.7 |
+| 64k | 0.0082 | 0.0154 | 0.0174 | 0.0383 | 0.0061 | 0.4116 | 0.4949 | 0.9246 | 2.3447 | 526.3 |
+| 128k | 0.0113 | 0.0236 | 0.0328 | 0.0734 | 0.0072 | 0.4096 | 0.5758 | 0.9324 | 2.3750 | 508.0 |
+| 250k | 0.0225 | 0.0543 | 0.1505 | 0.2785 | 0.0266 | 0.2724 | 0.8381 | 1.2724 | 2.6705 | 452.4 |
 
-Peak local memory was 363,200,512 bytes. The separate 64k 4× MSAA
-comparison **missed** the water target at 1.394 ms. Keep the two AA paths
+Peak local memory during these runs was 393,216,000 bytes. The separate 64k 4× MSAA
+comparison **missed** the water target at 1.638 ms. Keep the two AA paths
 separate. These numbers cover the closed flume with a fixed sun and camera.
 In the 600-tick sweep particle volume drift was zero for all tiers. Maximum
 display-volume discrepancies were 2.07%, 1.83% and 1.21%, respectively.
