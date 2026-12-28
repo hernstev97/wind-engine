@@ -2,6 +2,7 @@
 
 #include "device.hpp"
 #include "geometry.hpp"
+#include "grass.hpp"
 
 #include <array>
 #include <memory>
@@ -32,7 +33,7 @@ struct ScenePass final {
   void reload_shaders(std::span<const ShaderModule> modules);
   void prepare(const Frame& frame, bool capture);
   void record(const Frame& frame, bool capture);
-  void finish(Readback* output);
+  void finish(const Frame& frame, Readback* output);
 
   Device& gpu;
   std::array<Image, formats.size()> colors;
@@ -61,6 +62,7 @@ private:
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
     std::shared_ptr<Texture> texture;
+    std::unique_ptr<GrassBuffers> grass;
     std::uint32_t draw_count{}, terrain_draws{}, caster_vertices{}, caster_draws{}, ball_draw{};
     bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{};
     std::optional<float> mirror_level;
@@ -86,7 +88,7 @@ private:
   VkDescriptorSet set_{};
   VkPipelineLayout layout_{};
   VkPipeline shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{},
-      composite_{};
+      composite_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{}, grass_compact_{};
 
   void load_materials();
   void upload_materials() const;
@@ -99,7 +101,7 @@ private:
   void create_descriptors();
   void bind_mesh(const Mesh& mesh) const;
   void pipelines();
-  enum class Pass : std::uint8_t { shadow, reflection, scene };
+  enum class Pass : std::uint8_t { shadow, reflection, scene, grass, grass_shadow };
   void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},
                          std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);

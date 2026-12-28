@@ -1,6 +1,12 @@
 set(common shaders/view.slang shaders/sky_hillaire.slang)
-set(scene ${common} shaders/shadow_pcf.slang shaders/pbr_metallic_roughness.slang shaders/landscape.slang)
+set(scene ${common} shaders/shadow_pcf.slang shaders/pbr_metallic_roughness.slang shaders/landscape.slang shaders/surface_output.slang)
 set(post ${common} shaders/gtao.slang shaders/tonemap_agx.slang)
+set(grass ${common} shaders/shadow_pcf.slang shaders/surface_output.slang shaders/grass_instance.slang shaders/grass_shape.slang)
+wind_shader(shaders/grass_cull.slang compute grassCull shaders/grass_instance.slang shaders/grass_shape.slang)
+wind_shader(shaders/grass_cull.slang compute grassCompact shaders/grass_instance.slang shaders/grass_shape.slang)
+wind_shader(shaders/grass.slang vertex grassVertex ${grass})
+wind_shader(shaders/grass.slang vertex grassShadow ${grass})
+wind_shader(shaders/grass.slang fragment grassPixel ${grass})
 wind_shader(shaders/scene.slang vertex vertexMain ${scene})
 wind_shader(shaders/scene.slang vertex shadowMain ${scene})
 wind_shader(shaders/scene.slang fragment reflectionMain ${scene})
@@ -15,7 +21,7 @@ add_custom_target(wind_shaders DEPENDS ${shaders})
 
 add_library(render_vk STATIC
   src/budget.cpp src/device.cpp src/materials.cpp src/geometry.cpp src/construction.cpp src/pipelines.cpp
-  src/presenter.cpp src/renderer.cpp src/resources.cpp src/scene_pass.cpp)
+  src/presenter.cpp src/renderer.cpp src/grass.cpp src/resources.cpp src/scene_pass.cpp)
 wind_target(render_vk)
 add_dependencies(render_vk wind_shaders)
 target_include_directories(render_vk PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

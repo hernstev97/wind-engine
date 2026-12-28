@@ -126,6 +126,18 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.terrain.bridges = false;
     } else if (key == "--no-bending") {
       config.terrain.bending = false;
+    } else if (key == "--grass" || key == "--direct-grass") {
+      if (config.terrain.grass) {
+        invalid("Select only one grass draw path");
+      }
+      config.terrain.grass = true;
+      config.terrain.direct_grass = key == "--direct-grass";
+    } else if (key == "--no-wind") {
+      config.terrain.wind = false;
+    } else if (key == "--no-tracks") {
+      config.terrain.tracks = false;
+    } else if (key == "--no-transmission") {
+      config.terrain.transmission = false;
     } else if (key == "--verify-motion" && !editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
@@ -299,9 +311,10 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   const auto tool = editor && mode != Capture::scene && !snapshot->playing ? editor->footprint()
                                                                            : render::Footprint{};
   const auto& active = brush ? brush_preview : preview;
-  const render::Frame frame{*snapshot,      cameras[view],       motion_tick,        config.shadows,
-                            config.effects, config.terrain,      active.transform(), model,
-                            tool,           active.layout.get(), active.deck()};
+  const render::Frame frame{*snapshot,           cameras[view],  motion_tick,
+                            config.shadows,      config.effects, config.terrain,
+                            active.transform(),  model,          tool,
+                            active.layout.get(), active.deck(),  active.meadow()};
   brush_visible = tool.tool != render::BrushTool::off;
   if (mode == Capture::display) {
     require(renderer.draw(frame));
@@ -327,7 +340,7 @@ void Session::offscreen(render::Renderer& renderer) {
     const std::uint64_t interval = preview.has_ball() ? 30 : 3;
     const auto advanced = motion_tick + (snapshot->playing && !config.freeze ? interval : 0);
     Playback moved;
-    require(moved.load(*snapshot, advanced));
+    require(moved.load(*snapshot, advanced, config.terrain));
     render::Readback next;
     require(renderer.draw({*snapshot,
                            cameras.front(),
@@ -339,7 +352,8 @@ void Session::offscreen(render::Renderer& renderer) {
                            model,
                            {},
                            moved.layout.get(),
-                           moved.deck()},
+                           moved.deck(),
+                           moved.meadow()},
                           &next));
     const auto ticks = advanced - motion_tick;
     const auto a = preview.pose.body.position;
@@ -507,6 +521,14 @@ Json Session::report(const Status& status) const {
       {"crossings", config.terrain.crossings},
       {"draw_bridges", config.terrain.bridges},
       {"bending", config.terrain.bending},
+      {"grass", grass_counts(metrics.grass)},
+      {"grass_id", render::grass_id},
+      {"grass_path", !config.terrain.grass         ? "off"
+                     : config.terrain.direct_grass ? "direct"
+                                                   : "indirect"},
+      {"wind", config.terrain.wind},
+      {"tracks", config.terrain.tracks},
+      {"transmission", config.terrain.transmission},
       {"motion_tick", motion_tick},
       {"benchmark", performance},
       {"changed_moving_pixels", motion.changed_pixels},
@@ -594,7 +616,7 @@ Json Session::execute(std::span<char*> args) {
                                config.terrain,
                                {},
                                model},
-                              config.gpu.validation);
+                              config.gpu.validation, counter);
     } else {
       offscreen(renderer);
     }
@@ -614,8 +636,9 @@ Json Session::execute(std::span<char*> args) {
   return write_capture(config.output, shots, report({}), start);
 }
 
-int run(std::span<char*> args, Editor* editor) noexcept try {
+int run(std::span<char*> args, Editor* editor, AllocationCounter counter) noexcept try {
   Session session(editor);
+  session.counter = counter;
   Status result;
   try {
     const auto data = session.execute(args);

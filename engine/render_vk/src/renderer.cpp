@@ -57,7 +57,7 @@ struct Renderer::Impl {
     gpu.metrics.frame_ms = elapsed.count();
     gpu.budget.guard();
     gpu.validate();
-    pass.finish(capture);
+    pass.finish(frame, capture);
     if (presenter) {
       presenter->read(presented);
     }

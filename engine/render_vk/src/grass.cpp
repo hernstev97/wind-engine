@@ -1,0 +1,284 @@
+#include "grass.hpp"
+
+#include "error.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace wind::render::detail {
+namespace {
+struct Parameters {
+  std::array<placement::GrassPlane, 6> planes;
+  Vec3 eye;
+  float range_squared;
+  std::uint32_t count, blocks, vertices, lod_mask;
+  float detail_squared;
+  std::uint32_t detail_vertices;
+  std::uint32_t capture, padding;
+};
+static_assert(sizeof(Parameters) == 144 && offsetof(Parameters, eye) == 96 &&
+              offsetof(Parameters, count) == 112);
+struct Command {
+  VkDrawIndirectCommand draw;
+  std::uint32_t overflow;
+};
+static_assert(sizeof(Command) == 20);
+
+placement::GrassFrustum frustum(const View& view) {
+  // Plane support of the swept canopy, in metres. Only testing the root
+  // would remove bent tips close to the lower and side edges of the image.
+  const auto plane = [&](Vec3 n, float offset = 0) {
+    constexpr float reach_m = .65F;
+    return placement::GrassPlane{n, offset - dot(n, view.eye) + reach_m * std::sqrt(dot(n, n))};
+  };
+  const auto x = view.right * view.scale_x;
+  const auto y = view.up * view.scale_y;
+  const auto f = view.forward;
+  return {{plane(f, -view.near_clip), plane(f * -1, view.far_clip), plane(f + x), plane(f - x),
+           plane(f + y), plane(f - y)},
+          view.eye,
+          view.far_clip};
+}
+} // namespace
+
+GrassBuffers::GrassBuffers(Device& device, const Meadow& meadow, bool direct_draw)
+    : gpu(device), transfer(device), instances(device), visible(device), parameters(device),
+      runs(device), command(device), readback(device), tips(device), direct(direct_draw) {
+  count = static_cast<std::uint32_t>(meadow.instances().size());
+  const auto bytes = meadow.instances().size_bytes();
+  transfer.create(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Buffer::Memory::upload);
+  instances.create(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                   Buffer::Memory::local);
+  reference.resize(std::size_t{2} * count);
+  indices.resize(std::size_t{2} * count);
+  if (direct) {
+    visible.create(indices.size() * sizeof(DrawIndex), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                   Buffer::Memory::upload);
+  } else {
+    blocks = (count + 255U) / 256U;
+    visible.create(indices.size() * sizeof(DrawIndex),
+                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                   Buffer::Memory::local);
+    parameters.create(sizeof(Parameters), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                      Buffer::Memory::upload);
+    runs.create(sizeof(std::uint32_t) * 18 * blocks, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                Buffer::Memory::local);
+    tips.create(count * sizeof(std::array<float, 4>), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                Buffer::Memory::readback);
+    command.create(2 * sizeof(Command),
+                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                   Buffer::Memory::readback);
+  }
+}
+
+void GrassBuffers::prepare(const View& view, const Meadow& meadow, bool capture) {
+  const auto rows = meadow.instances();
+  if (rows.size() != count) {
+    fail(3, "GRASS_REVISION", "Grass upload differs from allocated revision");
+  }
+  transfer.upload(std::as_bytes(rows));
+  auto volume = frustum(view);
+  if (!direct) {
+    const Parameters params{volume.planes,
+                            volume.camera_m,
+                            volume.max_distance_m * volume.max_distance_m,
+                            count,
+                            blocks,
+                            vertices,
+                            (1U << volume.lod) - 1U,
+                            detail_range_m * detail_range_m,
+                            detail_vertices,
+                            capture ? 1U : 0U,
+                            0};
+    parameters.upload(std::as_bytes(std::span(&params, 1)));
+    if (!capture) {
+      return;
+    }
+    if (!readback.handle) {
+      readback.create(visible.size_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                      Buffer::Memory::readback);
+    }
+  }
+  for (std::size_t list = 0; list < reference_count.size(); ++list) {
+    if (list) {
+      volume.max_distance_m = std::min(volume.max_distance_m, detail_range_m);
+    }
+    auto ids = std::span(reference).subspan(list * count, count);
+    const auto result = placement::GrassFrustumCuller::cull(meadow, volume, ids);
+    if (!result) {
+      fail(3, "GRASS_CULL", "Invalid reference frustum or buffer");
+    }
+    reference_count[list] = result.visible_count;
+    if (direct) {
+      std::uint32_t index = 0;
+      for (std::uint32_t i = 0; i < result.visible_count; ++i) {
+        while (index < count && rows[index].instance_id < ids[i]) {
+          ++index;
+        }
+        if (index >= count || rows[index].instance_id != ids[i]) {
+          fail(3, "GRASS_REFERENCE", "Missing stable root");
+        }
+        indices[list * count + i] = {index, ids[i]};
+      }
+    }
+  }
+  if (direct) {
+    visible.upload(std::as_bytes(std::span(indices)));
+  }
+}
+
+void GrassBuffers::upload() const {
+  const VkBufferCopy copy{0, 0, transfer.size_bytes};
+  vkCmdCopyBuffer(gpu.cmd, transfer.handle, instances.handle, 1, &copy);
+  buffer_barrier(gpu.cmd, instances, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+}
+
+void GrassBuffers::cull(VkPipeline classify, VkPipeline compact, bool capture) const {
+  if (direct) {
+    return;
+  }
+  constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+  constexpr auto write = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+  constexpr auto read = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, classify);
+  vkCmdDispatch(gpu.cmd, blocks, 1, 1);
+  buffer_barrier(gpu.cmd, runs, compute, write, compute, read);
+  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compact);
+  vkCmdDispatch(gpu.cmd, blocks, 2, 1);
+  // Two consumers of the same dispatch: draw arguments and the vertex
+  // shader's compact row indices. A capture also copies the actual list.
+  buffer_barrier(gpu.cmd, command, compute, write,
+                 VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
+                 VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
+  buffer_barrier(gpu.cmd, visible, compute, write,
+                 VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
+                 read | VK_ACCESS_2_TRANSFER_READ_BIT);
+  if (capture) {
+    buffer_barrier(gpu.cmd, tips, compute, write, VK_PIPELINE_STAGE_2_HOST_BIT,
+                   VK_ACCESS_2_HOST_READ_BIT);
+    const VkBufferCopy copy{0, 0, visible.size_bytes};
+    vkCmdCopyBuffer(gpu.cmd, visible.handle, readback.handle, 1, &copy);
+    buffer_barrier(gpu.cmd, readback, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+  }
+}
+
+void GrassBuffers::draw(VkPipeline pipeline) const {
+  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  if (direct) {
+    vkCmdDraw(gpu.cmd, vertices, reference_count[0], 0, 0);
+    vkCmdDraw(gpu.cmd, detail_vertices, reference_count[1], vertices + 2, 0);
+  } else {
+    vkCmdDrawIndirect(gpu.cmd, command.handle, 0, 2, sizeof(Command));
+  }
+}
+
+void GrassBuffers::shadows(VkPipeline pipeline) const {
+  // Three mature shoots per root suffice at the 45 mm shadow texel footprint.
+  // Include offscreen casters, using the exact same root, curve and motion.
+  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  vkCmdDraw(gpu.cmd, vertices, count, 0, 0);
+}
+
+void GrassBuffers::finish(const Meadow& meadow, Readback* output) {
+  auto& stats = gpu.metrics.grass;
+  stats.valid = count;
+  auto counts = reference_count;
+  if (!direct) {
+    command.invalidate();
+    std::array<Command, 2> commands{};
+    std::memcpy(commands.data(), command.mapped, sizeof(commands));
+    for (std::size_t i = 0; i < commands.size(); ++i) {
+      const auto& [args, overflow] = commands[i];
+      counts[i] = args.instanceCount;
+      if (overflow || counts[i] > count || args.firstInstance ||
+          args.firstVertex != i * (vertices + 2) ||
+          args.vertexCount != (i == 0 ? vertices : detail_vertices)) {
+        fail(3, "GRASS_OVERFLOW", "Invalid indirect grass command");
+      }
+    }
+  }
+  const auto drawn = counts[0];
+  stats.drawn = drawn;
+  stats.detail = counts[1];
+  if (!output) {
+    return;
+  }
+  output->grass_tips.clear();
+  if (!direct) {
+    if (counts != reference_count) {
+      fail(3, "GRASS_COUNT_MISMATCH", "GPU and reference counts differ");
+    }
+    tips.invalidate();
+    output->grass_tips.resize(drawn);
+    if (drawn) {
+      std::memcpy(output->grass_tips.data(), tips.mapped, drawn * sizeof(std::array<float, 4>));
+    }
+    readback.invalidate();
+    std::memcpy(indices.data(), readback.mapped, indices.size() * sizeof(DrawIndex));
+  }
+  const auto rows = meadow.instances();
+  for (std::size_t list = 0; list < counts.size(); ++list) {
+    for (std::size_t i = list * count; i < list * count + counts[list]; ++i) {
+      const auto [index, id] = indices[i];
+      if (index >= count || id != reference[i] || rows[index].instance_id != id) {
+        fail(3, "GRASS_ID_MISMATCH", "Culled row does not match the sorted reference");
+      }
+    }
+  }
+  const auto bytes = std::as_bytes(rows);
+  output->grass_rows.assign(bytes.begin(), bytes.end());
+  output->grass_reference.assign(reference.begin(), reference.begin() + drawn);
+  output->grass_drawn.resize(drawn);
+  output->grass_detail_reference.assign(reference.begin() + count,
+                                        reference.begin() + count + counts[1]);
+  output->grass_detail_drawn.resize(counts[1]);
+  for (std::uint32_t i = 0; i < counts[1]; ++i) {
+    output->grass_detail_drawn[i] = indices[count + i].id;
+  }
+  std::vector<bool> sampled(rows.back().instance_id + 1);
+  output->grass_ids.resize(output->ids.size());
+  for (std::size_t i = 0; i < output->ids.size(); ++i) {
+    auto& id = output->ids[i];
+    if ((id & 0xE0000000U) == 0x20000000U) {
+      const auto root = id & 0x1FFFFFFFU;
+      if (!root || root >= sampled.size()) {
+        fail(3, "GRASS_PIXEL", "Invalid visible root ID");
+      }
+      stats.sampled += sampled[root] ? 0U : 1U;
+      sampled[root] = true;
+      output->grass_ids[i] = root;
+      id = grass_id;
+    } else {
+      output->grass_ids[i] = 0;
+    }
+  }
+  std::uint32_t matched = 0;
+  for (std::uint32_t i = 0; i < drawn; ++i) {
+    const auto [index, id] = indices[i];
+    output->grass_drawn[i] = id;
+    const auto& row = rows[index];
+    if (sampled[id]) {
+      ++matched;
+      if (row.trample_depth_m > 0) {
+        ++stats.pressed;
+      } else {
+        ++stats.untouched;
+        const float input = std::hypot(row.bend_x_m, row.bend_y_m);
+        const float excursion = direct ? input : output->grass_tips[i][3];
+        if (!(std::abs(excursion - input) <= .00001F)) {
+          fail(3, "GRASS_BEND", "Tip displacement differs from the metric meadow");
+        }
+        stats.deflected += excursion >= .01F ? 1U : 0U;
+      }
+    }
+  }
+  if (matched != stats.sampled) {
+    fail(3, "GRASS_PIXEL", "Visible ID absent from draw list");
+  }
+  output->grass = stats;
+}
+} // namespace wind::render::detail
