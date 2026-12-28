@@ -41,7 +41,6 @@ struct ScenePass final {
 
   Device& gpu;
   std::array<Image, formats.size()> colors;
-  Image depth;
   Image shadow, sky, visibility, final_color, lighting, radiance;
   Buffer coefficients;
   Buffer staging;
@@ -97,6 +96,8 @@ private:
     Image color, depth;
   };
   struct Resources {
+    explicit Resources(Device& device) : depth(device) {}
+    Image depth;
     std::unique_ptr<Mesh> mesh;
     std::unique_ptr<Mirror> mirror;
     std::unique_ptr<Water> water;

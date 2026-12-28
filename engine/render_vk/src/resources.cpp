@@ -159,6 +159,13 @@ void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
   check(vkCreateImageView(gpu.handle, &spec, nullptr, &view), "Create attachment view");
 }
 
+void Image::begin_attachment(VkImageLayout next) {
+  // The slot fence completed all prior accesses to this image. Discard its
+  // contents without waiting on unrelated shader reads from the other slot.
+  detail::transition(gpu.cmd(), handle, aspect, VK_IMAGE_LAYOUT_UNDEFINED, next);
+  layout = next;
+}
+
 void Image::transition(VkImageLayout next) {
   detail::transition(gpu.cmd(), handle, aspect, layout, next);
   layout = next;

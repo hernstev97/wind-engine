@@ -193,6 +193,7 @@ void ScenePass::snapshot(VkRect2D area) {
 
 void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   auto& mesh_ = frames_[gpu.index].mesh;
+  auto& depth = frames_[gpu.index].depth;
   auto& water_ = frames_[gpu.index].water;
   const bool msaa = samples_ != VK_SAMPLE_COUNT_1_BIT;
   const auto begin = [&](bool opaque) {
