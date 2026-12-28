@@ -144,6 +144,14 @@ void displace(int2 at, inout Varying result) {
         float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y+sw.x*sw.y+ne.x*ne.y)/max(1,count);
         z = min(column.x-.01, count>0 ? level : column.x-.01);
     }
+    // Estimate a one-sided tangent at a waterfall lip. The pool across
+    // the open face is not a neighbour on this surface.
+    if (terrainEnabled(131072)) {
+        if(abs(l.x-z)>.22) l.y=0;
+        if(abs(r.x-z)>.22) r.y=0;
+        if(abs(b.x-z)>.22) b.y=0;
+        if(abs(t.x-z)>.22) t.y=0;
+    }
     result.world.z = wind[0].w + z;
     result.wetnessOrDepth = z-column.x;
     float2 slope = float2((r.x-z)*r.y-(l.x-z)*l.y, (t.x-z)*t.y-(b.x-z)*b.y);
@@ -203,25 +211,45 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
             result.tangent = shoreField[at+int2(0,9*w)];
             result.material = shoreField[at+int2(0,10*w)];
             result.emission = result.uv.x;
-            result.uv = shoreField[at+int2(0,11*w)].xy;
+            float4 lastChart = shoreField[at+int2(0,11*w)];
+            result.uv = lastChart.xy;
         }
     } else if (v.id == 2) {
         result.uv.y = v.position.z;
         if (terrainEnabled(16384)) result.world.z += lakeOffset(result.world.xy,v.position.z);
     } else if (v.id == 9) {
-        float4 jet = asfloat(bands.Load4(16+32*instance));
-        float4 speed = asfloat(bands.Load4(32+32*instance));
+        uint b = bands.Load(32)+instance*64+(v.position.x>0 ? 32 : 0);
+        float4 lip = asfloat(bands.Load4(b));
+        float4 section = asfloat(bands.Load4(b+16));
+        float t = lerp(lip.w,section.z,v.position.y);
+        float2 axis = section.xy*rsqrt(max(.0001,dot(section.xy,section.xy)));
+        float2 side = float2(-axis.y,axis.x);
+        // The transverse coordinate must not rotate with the launch velocity.
+        float s = lip.x+lip.y;
+        float phase = t-wind[1].z;
+        float2 ripple = float2(sin(s*18+phase*13+t*7),sin(s*42-4*phase+t*23));
+        float2 spread = (side*dot(ripple,float2(.009,.004))+
+                        axis*dot(ripple,float2(.015,.006)))*smoothstep(.03,.31,t);
+        float3 offset = float3(wind[0].xy+.5*wind[0].z,wind[0].w);
+        float h = lerp(lip.z,section.w,smoothstep(0,.22,t));
+        result.world = offset+float3(lip.xy+section.xy*t+spread,h-4.905*t*t);
+        result.uv = float2(s,t);
+        result.material = float4(lip.xy,section.xy);
+        result.normal = normalize(float3(axis*9.81*t,max(.05,length(section.xy))));
+        result.tangent = float4(side,section.z,0);
+    } else if (v.id == 10) {
+        float4 jet = asfloat(bands.Load4(48+32*instance));
+        float4 speed = asfloat(bands.Load4(64+32*instance));
         float3 center = jet.xyz+float3(wind[0].xy+.5*wind[0].z,wind[0].w);
         float2 motion = float2(dot(camera.right,speed.xyz),dot(camera.up,speed.xyz));
         float2 axis = motion*rsqrt(max(1e-8,dot(motion,motion)));
-        float width = jet.w>0 ? .013 : .004+.055*speed.w*speed.w;
-        float2 delta = axis*v.position.y*(width+.012*length(motion))
+        float width = .008+.135*speed.w*speed.w;
+        float2 delta = axis*v.position.y*(width+.005*length(motion))
                      + float2(axis.y,-axis.x)*v.position.x*width;
         result.world = center + camera.right*delta.x + camera.up*delta.y;
         result.uv = v.position.xy;
         result.metal = jet.w;
         result.emission = speed.w;
-        result.id = jet.w>0 ? 9 : 10;
     } else if (v.id == 8) {
         float3 center = wind[291+2*instance].xyz;
         float3 velocity = wind[292+2*instance].xyz;

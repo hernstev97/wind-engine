@@ -12,6 +12,7 @@
 #include "shaders/sphJets.hpp"
 #include "shaders/sphOffsets.hpp"
 #include "shaders/sphScan.hpp"
+#include "shaders/sphSheet.hpp"
 #include "shaders/sphSort.hpp"
 #include "shaders/sphSurface.hpp"
 #include "shaders/sphTransport.hpp"
@@ -37,7 +38,8 @@ enum Pass : std::uint8_t {
   surface,
   transport,
   detail_pass,
-  emit
+  emit,
+  sheet
 };
 
 void barrier(VkCommandBuffer cmd) {
@@ -188,17 +190,17 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
     }
     flight_state.create(VkDeviceSize{p.count} * 32, probe | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         local);
-    jets.create(16 + VkDeviceSize{p.count} * 32,
+    jets.create(48 + VkDeviceSize{p.count} * 32 + cells * 64,
                 storage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 local);
-    impact.create(cells * 4, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
+    impact.create(cells * 32, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
   }
   if (layers(rapids) > planes) {
     if (!device.extended_storage) {
       fail(5, "UNSUPPORTED_FORMAT", "R16F storage unavailable");
     }
     froth.create(VK_FORMAT_R16_SFLOAT, VK_IMAGE_USAGE_STORAGE_BIT, {p.side, 2 * p.side});
-    coordinates.create(cells * 2 * 3 * 8, storage, local);
+    coordinates.create(cells * 2 * 4 * 8, storage, local);
   }
   descriptors();
   passes[0] = make_compute(device, layout, "sphHash", spirv::sphHash);
@@ -217,6 +219,7 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
     passes[detail_pass] = make_compute(device, layout, "sphDetail", spirv::sphDetail);
   }
   if (jets.handle) {
+    passes[sheet] = make_compute(device, layout, "sphSheet", spirv::sphSheet);
     passes[emit] = make_compute(device, layout, "sphJets", spirv::sphJets);
   }
 }
@@ -288,10 +291,15 @@ void Sph::record(const Frame& frame, Image& image, bool audit, std::uint32_t fir
       dispatch(detail_pass, tiles);
     }
     if (jets.handle) {
-      const VkDrawIndirectCommand draw{6, 0, first, 0};
-      vkCmdUpdateBuffer(cmd, jets.handle, 0, sizeof(draw), &draw);
+      // Two compacted streams. Spray uses the first quad, the sheet a tessellated strip.
+      const std::array<VkDrawIndirectCommand, 2> draws{
+          {{6 * segments, 0, first + 6, 0}, {6, 0, first, 0}}};
+      vkCmdUpdateBuffer(cmd, jets.handle, 0, sizeof(draws), draws.data());
+      const std::uint32_t offset = 48 + p.count * 32;
+      vkCmdUpdateBuffer(cmd, jets.handle, sizeof(draws), sizeof(offset), &offset);
       barrier(cmd);
       dispatch(emit, groups);
+      dispatch(sheet, tiles);
     }
     stamp(5);
   };

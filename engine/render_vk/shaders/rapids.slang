@@ -26,7 +26,7 @@ void sphTransport(uint i : SV_DispatchThreadID) {
     float2 back = float2(c)-v/(60*p.dx);
     int2 a = int2(floor(back));
     float2 f = frac(back);
-    float prev = 0;
+    float prev = 0, suspended = 0;
     float2 uv[3] = {float2(0),float2(0),float2(0)};
     if (wet && p.reset==0) {
         // Reject traces that jump a dry cell even at the Courant speed cap.
@@ -41,6 +41,7 @@ void sphTransport(uint i : SV_DispatchThreadID) {
             uint j = indexOf(at);
             float w = (k%2!=0 ? f.x : 1-f.x)*(k/2!=0 ? f.y : 1-f.y);
             if (valid && all(at>=0) && all(at<int(p.side)) && film[j].y>0 && ground[j].w>0) {
+                suspended += w*charts[j+(7-slice)*n].x;
                 prev += w*foam[at+int2(0,(1-slice)*p.side)];
                 [unroll] for(uint h=0;h<3;++h) uv[h]+=w*charts[j+(h+3*(1-slice))*n];
             }
@@ -67,7 +68,11 @@ void sphTransport(uint i : SV_DispatchThreadID) {
     float impact = 0;
     if(option(2)) impact = saturate(float(impacts[i]));
     float source = max(impact,max(max(wall,step),bore)*smoothstep(.035,.15,flow[i].w));
-    float turbidity = saturate(.15*rapid + .85*max(wall,smoothstep(1,7,shear+compression)) + impact);
+    // Entrain sediment gradually, then let suspended grains settle along
+    // their own trajectories. A static surface stays clear.
+    float agitation = saturate(.025*rapid + max(wall,smoothstep(3,14,shear+compression)) + impact);
+    float turbidity = wet ? lerp(suspended*.963,1.,.24*agitation) : 0;
+    charts[i+(6+slice)*n] = float2(turbidity,0);
     if(option(8)) source = p.reset!=0 && length(float2(c)*p.dx-float2(3,4))<.32 ? 1 : 0;
     float amount = option(8) ? source : saturate(.095*source+impact);
     float value = lerp(prev*exp2(-1./42),1.,amount);
@@ -98,28 +103,107 @@ void sphDetail(uint i : SV_DispatchThreadID) {
     film[i+11*n] = float4(offset[2],flow[i].xy);
 }
 
-// Compact the live stream into one indirect draw. One instance at most per ID.
-// After re-entry only a short-lived optical mist parcel remains.
+// Each airborne column votes for its actual launch cell. Four fixed-point
+// moments and the occupied interval in flight time reconstruct a continuous
+// ballistic sheet. These are rendering samples only, never extra mass.
+uint binBase(uint i) { return p.side*p.side + i*7; }
+
 [numthreads(128,1,1)]
 void sphJets(uint id : SV_DispatchThreadID) {
     if(id>=p.count) return;
     float4 state = flights[id];
     if(state.w==0) return;
     float4 launch = flights[id+p.count];
-    if(state.w<0 && launch.w<.24) return;
-    float3 v = float3(launch.xy,-gravity*state.w);
-    float seed = float(id*2654435761u)*2.3283064e-10;
-    if(state.w<0) {
-        float t = -state.w;
-        float angle = seed*2*pi;
-        v = float3(cos(angle),sin(angle),(.65+2.55*frac(173*seed))*saturate(launch.w/.7));
-        v.xy = v.xy*(.4+1.4*frac(719*seed))+.3*launch.xy;
-        state.xyz += t*v;
-        state.z -= .5*gravity*t*t;
-        v.z -= gravity*t;
+    if(state.w>0) {
+        uint cell = uint(launch.w);
+        uint b = binBase(cell);
+        float3 moment = float3(launch.xy,launch.z-ground[cell].x);
+        int3 q = int3(round(clamp(moment,-63.,63.)*128));
+        InterlockedAdd(impacts[b],1);
+        InterlockedAdd(impacts[b+1],uint(q.x));
+        InterlockedAdd(impacts[b+2],uint(q.y));
+        InterlockedAdd(impacts[b+3],uint(q.z));
+        InterlockedMax(impacts[b+4],asuint(state.w));
+        InterlockedMax(impacts[b+5],~asuint(state.w));
+        return;
     }
+    // A landing marks the end of the water sheet, even though its
+    // short-lived optical spray is no longer in the airborne mass sum.
+    float2 origin = state.xy-launch.xy*launch.w;
+    int2 cell = int2(round((origin-launch.xy*p.dt)/p.dx));
+    InterlockedMax(impacts[binBase(indexOf(cell))+6],asuint(launch.w));
+    if(launch.w<.18) return;
+    float seed = float(id*2654435761u)*2.3283064e-10;
+    float t = -state.w;
+    float angle = seed*2*pi;
+    float3 v = float3(cos(angle),sin(angle),(.85+2.7*frac(173*seed))*saturate(launch.w/.7));
+    v.xy = v.xy*(.4+1.4*frac(719*seed))+.25*launch.xy;
+    state.xyz += t*v;
+    state.z -= .5*gravity*t*t;
+    v.z -= gravity*t;
+    uint dst;
+    jets.InterlockedAdd(20,1,dst);
+    jets.Store4(48+dst*32,asuint(state));
+    jets.Store4(64+dst*32,asuint(float4(v,seed)));
+}
+
+float4 section(int2 c, int2 along, out float2 interval, out bool landed) {
+    float4 sum = 0;
+    interval = float2(1e6,0);
+    landed = false;
+    uint k = indexOf(c);
+    [unroll] for(int j=-5;j<=5;++j) {
+        uint i = indexOf(c+j*along);
+        uint b = binBase(i);
+        float weight = 6-abs(j);
+        uint count = impacts[b];
+        if(count==0 || abs(ground[i].x-ground[k].x)>.32) continue;
+        float3 q = float3(int(impacts[b+1]),int(impacts[b+2]),int(impacts[b+3]))/128;
+        sum += weight*float4(q.xy,q.z+ground[i].x*count,count);
+        landed = landed || impacts[b+6]>0;
+        interval.x = min(interval.x,asfloat(~impacts[b+5]));
+        interval.y = max(interval.y,asfloat(impacts[b+4]));
+    }
+    return float4(sum.xyz/max(1,sum.w),sum.w);
+}
+
+[numthreads(128,1,1)]
+void sphSheet(uint i : SV_DispatchThreadID) {
+    if(i>=p.side*p.side || impacts[binBase(i)]==0) return;
+    int2 c = int2(i%p.side,i/p.side);
+    float2 g = ground[i].yz;
+    int2 along = abs(g.x)>abs(g.y) ? int2(0,1) : int2(1,0);
+    uint next = indexOf(c+along);
+    if(next==i || impacts[binBase(next)]==0 || abs(ground[i].x-ground[next].x)>.32) return;
+    // A sub-cell trickle cannot span a resolved face of the sheet.
+    float volume = p.volume*float(impacts[binBase(i)]+impacts[binBase(next)]);
+    if(volume < p.dx*p.dx*p.dx*3) return;
     uint dst;
     jets.InterlockedAdd(4,1,dst);
-    jets.Store4(16+dst*32,asuint(state));
-    jets.Store4(32+dst*32,asuint(float4(v,seed)));
+    uint address = 48+p.count*32+dst*64;
+    [unroll] for(int j=0;j<2;++j) {
+        int2 at = c+along*j;
+        uint k = indexOf(at);
+        float2 interval;
+        bool landed;
+        float4 mean = section(at,along,interval,landed);
+        float start = max(0,interval.x-1./60);
+        float h = lerp(ground[k].x+max(.002,film[k].y),mean.z,smoothstep(0,.1,start));
+        // Intersect the reconstructed trajectory with the actual receiving
+        // surface. A mean of neighbouring trajectories can otherwise stop
+        // in mid-air at a sloping abutment. Keep a free leading edge until
+        // this part of the sheet has actually reached the pool.
+        float end = interval.y+.012;
+        if(landed) {
+            for(int step=0;step<24;++step) {
+                int2 x = int2(round(float2(at)+mean.xy*end/p.dx));
+                uint cell = indexOf(x);
+                float head = ground[cell].x+max(0,film[cell].y);
+                if(mean.z-.5*gravity*end*end < head-.04) break;
+                end += 1./60;
+            }
+        }
+        jets.Store4(address+32*j,asuint(float4(float2(at)*p.dx,h,start)));
+        jets.Store4(address+32*j+16,asuint(float4(mean.xy,end,mean.z)));
+    }
 }

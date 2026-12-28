@@ -839,13 +839,22 @@ It does not remove mass or implement a general open-world source network.
   neighbour stencils. It retains horizontal momentum. Flight uses gravity
   at 9.81 m/s² until the column reaches the previous reconstructed head or
   bed. The same ID then rejoins the solver. Impact seeds foam and a
-  short-lived optical spray parcel. There is no 3D SPH solve. The
-  indirect draw uses the scene depth test, with IDs 9 and 10 for bands
-  and mist. The central 3 m step test excludes the banks. The wall
+  short-lived optical spray parcel. There is no 3D SPH solve. The draw
+  groups airborne IDs by their launch cell. Adjacent occupied cells
+  share the endpoints of 32-segment strips reconstructed from mean
+  launch velocities, heads and occupied flight times. This smooths
+  the display only. Separate streams can overlap or diverge. Sub-cell
+  trickles still transfer their mass. A half-cell offset between the
+  sample and the face is included in the impact error allowance.
+  The two indirect draws use the scene depth test, with IDs 9 and 10
+  for bands and mist. Mist blends into direct radiance and leaves the
+  underlying depth, normals and indirect light intact. The central
+  3 m step test excludes the banks. The wall
   control must obscure both IDs in a shot that otherwise shows both.
 * Sediment scales additional extinction by ln(2) per metre and changes
   in-scattering and caustic contrast. The local fraction depends on
-  agitation independently of foam. Uniform concentration is available
+  agitation independently of foam. Suspended grains advect in their
+  own field and settle gradually. Uniform concentration is available
   for controlled depth tests. In these diagnostic views the water
   albedo channels show visible foam, local source and sediment. The
   roughness byte shows the caustic contrast multiplier. The slab check

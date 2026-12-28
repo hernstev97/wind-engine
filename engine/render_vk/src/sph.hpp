@@ -22,6 +22,7 @@ class Sph final {
 public:
   // Base field plus eight RGBA rows of vertical film samples per surface row.
   static constexpr std::uint32_t planes = 9;
+  static constexpr std::uint32_t segments = 32;
   static constexpr std::uint32_t layers(const Rapids& r) {
     return planes + (r.foam || r.sediment > 0 ? 3U : 0U);
   }
@@ -65,7 +66,7 @@ private:
   VkDescriptorPool pool{};
   VkDescriptorSet set{};
   VkPipelineLayout layout{};
-  std::array<VkPipeline, 14> passes{};
+  std::array<VkPipeline, 15> passes{};
   std::uint32_t steps{}, revision{};
   std::string hash;
   nature::Vec2 origin{};

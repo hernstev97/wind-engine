@@ -91,8 +91,8 @@ ScenePass::ScenePass(Device& device)
 
 ScenePass::~ScenePass() {
   for (auto pipeline :
-       {water_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_, ao_, composite_,
-        temporal_, grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
+       {water_pipeline_, mist_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_,
+        ao_, composite_, temporal_, grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -395,8 +395,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (frame.rapids.falls && scene.caster_draws < scene.draws.size()) {
     for (unsigned i = 0; i < 6; ++i) {
       auto corner = scene.vertices[next->spray_first + i];
-      corner.object_id = 9;
+      corner.object_id = 10;
       scene.vertices.push_back(corner);
+    }
+    for (unsigned j = 0; j < Sph::segments; ++j) {
+      for (unsigned i = 0; i < 6; ++i) {
+        auto corner = scene.vertices[next->spray_first + i];
+        corner.object_id = 9;
+        corner.position.y = (float(j) + .5F * (1 + corner.position.y)) / float(Sph::segments);
+        scene.vertices.push_back(corner);
+      }
     }
   }
   const auto vertices = std::as_bytes(std::span(scene.vertices));
@@ -440,6 +448,9 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     next->grass = std::make_unique<GrassBuffers>(gpu, *frame.meadow, frame.terrain.direct_grass);
   }
   if (next->caster_draws < next->draw_count) {
+    if (frame.rapids.falls && !mist_pipeline_) {
+      graphics_pipeline(Pass::mist, mist_pipeline_);
+    }
     if (!water_pipeline_) {
       graphics_pipeline(Pass::water, water_pipeline_);
     }
