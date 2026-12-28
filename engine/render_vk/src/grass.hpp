@@ -21,7 +21,7 @@ struct GrassBuffers final {
   void cull(VkPipeline classify, VkPipeline compact, bool capture) const;
   void draw(VkPipeline pipeline) const;
   void shadows(VkPipeline pipeline) const;
-  void finish(const Meadow& meadow, Readback* output);
+  void finish(const Meadow* meadow, Readback* output);
 
   Device& gpu;
   Buffer transfer, instances, visible, parameters, runs, command, readback, tips;

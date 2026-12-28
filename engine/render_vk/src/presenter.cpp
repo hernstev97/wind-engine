@@ -40,14 +40,13 @@ VkExtent2D swap_size(const VkSurfaceCapabilitiesKHR& caps, VkExtent2D requested)
 
 Presenter::~Presenter() {
   const Budget::Scope scope(gpu_.budget);
+  if (attached_) {
+    target_.detach();
+  }
   reset();
 }
 
 void Presenter::reset() noexcept {
-  if (attached_) {
-    target_.detach();
-    attached_ = false;
-  }
   for (const auto& slot : slots_) {
     if (slot.view) {
       vkDestroyImageView(gpu_.handle, slot.view, nullptr);
@@ -57,26 +56,26 @@ void Presenter::reset() noexcept {
     }
   }
   slots_.clear();
-  if (available_) {
-    vkDestroySemaphore(gpu_.handle, available_, nullptr);
-    available_ = VK_NULL_HANDLE;
-  }
+  canvas_.reset();
+  readback_.reset();
   if (chain_) {
     vkDestroySwapchainKHR(gpu_.handle, chain_, nullptr);
     chain_ = VK_NULL_HANDLE;
   }
 }
 
-void Presenter::create() {
+bool Presenter::create(VkExtent2D requested_size) {
   VkSurfaceCapabilitiesKHR caps{0, 0, {}, {}, {}, 0, 0, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
                                 0, 0};
   check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_.physical, gpu_.surface, &caps),
         "Surface capabilities");
   const auto selected = choose_format(gpu_);
   format_ = selected.format;
-  dimensions_ = swap_size(caps, target_.extent());
-  if ((caps.supportedUsageFlags & use) != use || dimensions_.width == 0 ||
-      dimensions_.height == 0) {
+  dimensions_ = swap_size(caps, requested_size);
+  if (!dimensions_.width || !dimensions_.height) {
+    return false;
+  }
+  if ((caps.supportedUsageFlags & use) != use) {
     fail(5, "INVALID_SURFACE", "Surface does not support presentation readback");
   }
   const auto requested = std::max(caps.minImageCount, 3U);
@@ -114,7 +113,6 @@ void Presenter::create() {
   view.format = format_;
   view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   const auto semaphore = info<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
-  check(vkCreateSemaphore(gpu_.handle, &semaphore, nullptr, &available_), "Acquire semaphore");
   slots_.resize(count);
   for (std::size_t i = 0; i < count; ++i) {
     auto& slot = slots_[i];
@@ -126,9 +124,19 @@ void Presenter::create() {
   }
   attach(count);
   rebuild_ = false;
+  return true;
 }
 
 void Presenter::attach(std::uint32_t images) {
+  // Resizing alone does not invalidate ImGui's pipeline or font textures.
+  if (attached_) {
+    if (format_ == overlay_format_ && images == overlay_images_) {
+      return;
+    }
+    target_.detach();
+  }
+  overlay_images_ = images;
+  overlay_format_ = format_;
   attached_ = true;
   if (auto result = target_.attach(gpu_.instance, gpu_.physical, gpu_.handle, gpu_.family,
                                    gpu_.queue, format_, images);
@@ -138,22 +146,34 @@ void Presenter::attach(std::uint32_t images) {
   }
 }
 
-void Presenter::acquire(bool capture) {
+VkExtent2D Presenter::acquire(bool capture) {
+  const auto requested = target_.extent();
+  if (!requested.width || !requested.height) {
+    return {};
+  }
+  if (attached_ &&
+      (requested.width != dimensions_.width || requested.height != dimensions_.height)) {
+    if (gpu_.surface) {
+      rebuild_ = true;
+    } else {
+      reset(); // Host copies always complete before draw returns.
+    }
+  }
   if (!gpu_.surface) {
-    if (!attached_) {
-      dimensions_ = target_.extent();
+    const auto bytes = VkDeviceSize{requested.width} * requested.height * 4;
+    if (target_.offscreen_pixels().size_bytes() != bytes) {
+      fail(3, "OFFSCREEN_SIZE", "Unexpected overlay readback dimensions");
+    }
+    if (!canvas_.handle) {
+      dimensions_ = requested;
       format_ = VK_FORMAT_R8G8B8A8_UNORM;
-      const auto bytes = VkDeviceSize{dimensions_.width} * dimensions_.height * 4;
-      if (target_.offscreen_pixels().size_bytes() != bytes) {
-        fail(3, "OFFSCREEN_SIZE", "Unexpected overlay readback dimensions");
-      }
       canvas_.create(format_, use, dimensions_);
       readback_.create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
       // ImGui requires two frame buffers. The scene and overlay share one
       // submission and we wait for its fence before reusing the canvas.
       attach(2);
     }
-    return;
+    return dimensions_;
   }
   for (int attempt = 0; attempt < 2; ++attempt) {
     if (rebuild_) {
@@ -161,8 +181,8 @@ void Presenter::acquire(bool capture) {
       reset();
       gpu_.budget.set_swapchain(0);
     }
-    if (!chain_) {
-      create();
+    if (!chain_ && !create(requested)) {
+      return {};
     }
     if (capture) {
       const auto bytes = VkDeviceSize{dimensions_.width} * dimensions_.height * 4;
@@ -173,9 +193,14 @@ void Presenter::acquire(bool capture) {
         readback_.create(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
       }
     }
-    const auto result =
-        vkAcquireNextImageKHR(gpu_.handle, chain_, std::numeric_limits<std::uint64_t>::max(),
-                              available_, VK_NULL_HANDLE, &index_);
+    // A minimized WSI surface may retain a nonzero drawable and stop
+    // delivering images. Return to the event loop so it can observe restore.
+    constexpr std::uint64_t acquire_timeout_ns = 100'000'000;
+    const auto result = vkAcquireNextImageKHR(gpu_.handle, chain_, acquire_timeout_ns, available(),
+                                              VK_NULL_HANDLE, &index_);
+    if (result == VK_TIMEOUT || result == VK_NOT_READY) {
+      return {};
+    }
     if (result == VK_ERROR_OUT_OF_DATE_KHR) {
       rebuild_ = true;
       continue;
@@ -187,14 +212,14 @@ void Presenter::acquire(bool capture) {
     } else {
       check(result, "Acquire swapchain image");
     }
-    return;
+    return dimensions_;
   }
-  fail(5, "WINDOW_OUT_OF_DATE", "Swapchain size changed during acquire");
+  return {}; // Another resize raced both acquisitions. Retry on the next event loop turn.
 }
 
 void Presenter::compose(const Image& color, bool capture) {
   const auto slot = chain_ ? slots_[index_] : Slot{canvas_.handle, canvas_.view, {}};
-  const auto cmd = gpu_.cmd;
+  const auto cmd = gpu_.cmd();
   transition(cmd, slot.image, VK_IMAGE_ASPECT_COLOR_BIT,
              chain_ ? VK_IMAGE_LAYOUT_UNDEFINED : canvas_.layout,
              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -206,7 +231,7 @@ void Presenter::compose(const Image& color, bool capture) {
   blit.dstOffsets[1] = {static_cast<int>(dimensions_.width), static_cast<int>(dimensions_.height),
                         1};
   vkCmdBlitImage(cmd, color.handle, color.layout, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                 1, &blit, VK_FILTER_NEAREST);
+                 1, &blit, VK_FILTER_LINEAR);
   auto current = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   if (capture && chain_) {
     // Read the acquired presentation image itself before compositing editor-only UI.
@@ -285,6 +310,8 @@ void Presenter::read(Readback* capture) const {
     return;
   }
   readback_.invalidate();
+  capture->presented_cols = dimensions_.width;
+  capture->presented_rows = dimensions_.height;
   auto& rgba = capture->presented_rgba;
   rgba.resize(readback_.size_bytes / 4);
   std::memcpy(rgba.data(), readback_.mapped, readback_.size_bytes);
@@ -293,7 +320,8 @@ void Presenter::read(Readback* capture) const {
       pixel = (pixel & 0xff00ff00U) | ((pixel & 0x00ff0000U) >> 16U) | ((pixel & 0xffU) << 16U);
     }
   }
-  if (rgba != capture->rgba) {
+  if (dimensions_.width == capture->cols && dimensions_.height == capture->rows &&
+      rgba != capture->rgba) {
     fail(3, "PRESENTATION_MISMATCH", "Presentation RGB does not match the scene attachment");
   }
 }

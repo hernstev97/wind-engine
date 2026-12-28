@@ -18,6 +18,16 @@ cp examples/editor/scene.json "$work/scene.json"
 build/release/bin/wind_editor "$work/scene.json" --height 720 --ipc "$work/editor.sock"
 ```
 
+The editor renders at the window’s pixel size up to 4K. Add `--quality fast`
+to reduce GPU work while editing, or `--quality native` for the default.
+For a 3840 × 2160 still without opening a window, run the following command
+and open `runs/robot-4k/view-0/rgb.png`.
+
+```sh
+build/release/bin/rendercheck capture examples/robot/scene.json --character robot --grass \
+  --quality 4k --views examples/robot/views.json --out runs/robot-4k
+```
+
 1. Select **Gelände → Heben** and drag a short ridge just downhill of the
    ball. Release the mouse to commit the whole stroke.
 2. Press **Play** and watch the Jolt ball for five seconds. **Stopp**

@@ -47,14 +47,19 @@ bool has_extension(const std::vector<VkExtensionProperties>& list, std::string_v
 Device::~Device() {
   const Budget::Scope scope(budget);
   if (handle) {
-    if (times) {
-      vkDestroyQueryPool(handle, times, nullptr);
-    }
-    if (fence) {
-      vkDestroyFence(handle, fence, nullptr);
-    }
-    if (pool) {
-      vkDestroyCommandPool(handle, pool, nullptr);
+    for (const auto& flight : flights) {
+      if (flight.available) {
+        vkDestroySemaphore(handle, flight.available, nullptr);
+      }
+      if (flight.times) {
+        vkDestroyQueryPool(handle, flight.times, nullptr);
+      }
+      if (flight.fence) {
+        vkDestroyFence(handle, flight.fence, nullptr);
+      }
+      if (flight.pool) {
+        vkDestroyCommandPool(handle, flight.pool, nullptr);
+      }
     }
     if (allocator) {
       vmaDestroyAllocator(allocator);
@@ -259,20 +264,27 @@ void Device::init(const Options& options, WindowTarget* window) {
     config.flags = VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
   }
   budget.check_result(vmaCreateAllocator(&config, &allocator), "Initialize VMA");
-  auto commands = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
-  commands.queueFamilyIndex = family;
-  check(vkCreateCommandPool(handle, &commands, nullptr, &pool), "Create command pool");
-  auto buffers = info<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
-  buffers.commandPool = pool;
-  buffers.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  buffers.commandBufferCount = 1;
-  check(vkAllocateCommandBuffers(handle, &buffers, &cmd), "Allocate command buffer");
-  const auto fence_info = info<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
-  check(vkCreateFence(handle, &fence_info, nullptr, &fence), "Create fence");
-  auto queries = info<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
-  queries.queryCount = query_count;
-  queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
-  check(vkCreateQueryPool(handle, &queries, nullptr, &times), "Create timestamp queries");
+  for (auto& flight : flights) {
+    if (surface) {
+      const auto spec = info<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
+      check(vkCreateSemaphore(handle, &spec, nullptr, &flight.available), "Acquire semaphore");
+    }
+    auto commands = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
+    commands.queueFamilyIndex = family;
+    check(vkCreateCommandPool(handle, &commands, nullptr, &flight.pool), "Create command pool");
+    auto buffers =
+        info<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
+    buffers.commandPool = flight.pool;
+    buffers.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    buffers.commandBufferCount = 1;
+    check(vkAllocateCommandBuffers(handle, &buffers, &flight.cmd), "Allocate command buffer");
+    const auto fence_info = info<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
+    check(vkCreateFence(handle, &fence_info, nullptr, &flight.fence), "Create fence");
+    auto queries = info<VkQueryPoolCreateInfo>(VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO);
+    queries.queryCount = query_count;
+    queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    check(vkCreateQueryPool(handle, &queries, nullptr, &flight.times), "Create timestamp queries");
+  }
   validate();
   if (options.test_sync_hazard) {
     sync_probe();
@@ -290,12 +302,12 @@ void Device::sync_probe() {
   Buffer target(*this);
   target.create(4096, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::local);
   begin();
-  vkCmdFillBuffer(cmd, target.handle, 0, 4096, 0);
+  vkCmdFillBuffer(current().cmd, target.handle, 0, 4096, 0);
   // Deliberately omit the transfer-write -> transfer-write dependency on these overlapping bytes.
-  vkCmdFillBuffer(cmd, target.handle, 0, 4096, 1);
-  check(vkEndCommandBuffer(cmd), "End negative probe");
+  vkCmdFillBuffer(current().cmd, target.handle, 0, 4096, 1);
+  check(vkEndCommandBuffer(current().cmd), "End negative probe");
   // Recording is sufficient to trigger synchronization validation. Never submit the bad workload.
-  check(vkResetCommandPool(handle, pool, 0), "Reset negative probe");
+  check(vkResetCommandPool(handle, current().pool, 0), "Reset negative probe");
   const std::scoped_lock lock(diagnostic_mutex);
   if (metrics.sync_errors != 0 &&
       metrics.validation_message.find("WRITE-AFTER-WRITE") != std::string::npos) {
@@ -305,16 +317,16 @@ void Device::sync_probe() {
 }
 
 void Device::begin() const {
-  check(vkResetCommandPool(handle, pool, 0), "Reset commands");
+  check(vkResetCommandPool(handle, current().pool, 0), "Reset commands");
   auto begin_info = info<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
   begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  check(vkBeginCommandBuffer(cmd, &begin_info), "Begin frame");
+  check(vkBeginCommandBuffer(current().cmd, &begin_info), "Begin frame");
 }
 
 void Device::submit(VkSemaphore acquired, VkSemaphore finished) const {
-  check(vkEndCommandBuffer(cmd), "End frame");
+  check(vkEndCommandBuffer(current().cmd), "End frame");
   auto commands = info<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
-  commands.commandBuffer = cmd;
+  commands.commandBuffer = current().cmd;
   auto submission = info<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
   submission.commandBufferInfoCount = 1;
   submission.pCommandBufferInfos = &commands;
@@ -330,18 +342,23 @@ void Device::submit(VkSemaphore acquired, VkSemaphore finished) const {
     submission.signalSemaphoreInfoCount = 1;
     submission.pSignalSemaphoreInfos = &signal;
   }
-  check(vkResetFences(handle, 1, &fence), "Reset frame fence");
-  check(vkQueueSubmit2(queue, 1, &submission, fence), "Submit frame");
+  check(vkResetFences(handle, 1, &current().fence), "Reset frame fence");
+  check(vkQueueSubmit2(queue, 1, &submission, current().fence), "Submit frame");
 }
 
-void Device::wait() const {
-  check(vkWaitForFences(handle, 1, &fence, VK_TRUE, std::numeric_limits<std::uint64_t>::max()),
-        "Wait for frame");
+void Device::retire() const {
+  const auto status = vkGetFenceStatus(handle, current().fence);
+  if (status == VK_NOT_READY) {
+    check(vkWaitForFences(handle, 1, &current().fence, VK_TRUE,
+                          std::numeric_limits<std::uint64_t>::max()),
+          "Wait for frame");
+  } else {
+    check(status, "Poll frame fence");
+  }
   std::array<std::uint64_t, query_count> stamps{};
-  const auto queries = time_grass ? query_count : Metrics::pass_count + 3;
-  check(vkGetQueryPoolResults(handle, times, 0, queries, sizeof(stamps), stamps.data(),
-                              sizeof(std::uint64_t),
-                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+  const auto queries = current().time_grass ? query_count : Metrics::pass_count + 3;
+  check(vkGetQueryPoolResults(handle, current().times, 0, queries, sizeof(stamps), stamps.data(),
+                              sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
         "Read timestamps");
   const auto mask = std::numeric_limits<std::uint64_t>::max() >> (64U - timestamp_bits);
   const double period_ms = static_cast<double>(properties.limits.timestampPeriod) * 1.0e-6;
@@ -360,7 +377,7 @@ void Device::wait() const {
   metrics.resolve_ms = ms(9, 5);
   metrics.pass_ms[3] = ms(4, 9);
   metrics.opaque_ms = ms(3, 4);
-  if (time_grass) {
+  if (current().time_grass) {
     metrics.grass_cull_ms = ms(1, 10);
     metrics.grass_draw_ms = ms(11, 12);
     metrics.pass_ms[1] = ms(10, 2);

@@ -33,10 +33,11 @@ struct ScenePass final {
   ScenePass& operator=(ScenePass&&) = delete;
 
   void init(const Options& options);
+  void resize(VkExtent2D size);
   void reload_shaders(std::span<const ShaderModule> modules);
   void prepare(const Frame& frame, bool capture);
   void record(const Frame& frame, bool capture);
-  void finish(const Frame& frame, Readback* output);
+  void finish(const placement::MeadowInstancePacker* meadow, Readback* output);
 
   Device& gpu;
   std::array<Image, formats.size()> colors;
@@ -71,11 +72,10 @@ private:
     VkDeviceSize index_offset{};
     std::uint32_t draw_count{}, caster_indices{}, caster_draws{}, ball_draw{};
     bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{}, draw_robot{};
+    Vec3 water_low{}, water_high{};
     std::optional<float> mirror_level;
     std::string hash;
   };
-  std::unique_ptr<Mesh> mesh_;
-  std::unique_ptr<Image> mirror_;
   struct Water {
     Water(Device& device, VkExtent2D size);
     void bound(std::span<const Vertex> surface);
@@ -89,7 +89,14 @@ private:
     Image direct, indirect, depth, ids;
     Buffer wind, samples;
   };
-  std::unique_ptr<Water> water_;
+  struct Resources {
+    std::unique_ptr<Mesh> mesh;
+    std::unique_ptr<Image> mirror;
+    std::unique_ptr<Water> water;
+    VkDescriptorSet descriptors{};
+    std::unique_ptr<Buffer> material_upload;
+  };
+  std::array<Resources, Device::flight_count> frames_;
   bool capture_landscape_{}, capture_water_{};
   struct Materials {
     explicit Materials(Device& device)
@@ -105,7 +112,6 @@ private:
   VkSampler sampler_{}, linear_{};
   VkDescriptorSetLayout bindings_{};
   VkDescriptorPool pool_{};
-  VkDescriptorSet set_{};
   VkPipelineLayout layout_{};
   VkPipeline water_pipeline_{}, shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{},
       projection_{}, ao_{}, composite_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{},
@@ -120,7 +126,7 @@ private:
                                             std::span<const std::uint32_t> code) const;
 
   void create_descriptors();
-  void bind_mesh(const Mesh& mesh) const;
+  void bind_mesh(const Resources& slot, const Mesh& mesh) const;
   void pipelines();
   enum class Pass : std::uint8_t { shadow, reflection, scene, water, grass, grass_shadow };
   void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},

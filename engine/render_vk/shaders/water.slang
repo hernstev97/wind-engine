@@ -56,7 +56,7 @@ float viewZ(float d) {
 // opaque sample must already be under water there. Reject clear depth.
 bool below(int2 tap, float level) {
     float z = bedDepth[tap];
-    float slope = rayAt(tap).z + abs(camera.up.z)/(camera.scaleY*camera.imageHeight);
+    float slope = rayAt(tap).z + abs(camera.up.z)/(camera.scaleY*imageSize().y);
     return z < 1 && slope < 0 && camera.eye.z + slope*viewZ(z) < level - .002;
 }
 
@@ -75,7 +75,7 @@ Background throughSurface(Varying input, float3 n) {
     float column = max(0, input.world.z - camera.eye.z - ray.z*z);
     float shore = smoothstep(.01,.19,min(input.wetnessOrDepth,column));
     float2 tilt = float2(dot(-n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
-    float2 shift = tilt * (.165 * camera.imageHeight * camera.scaleY * shore)
+    float2 shift = tilt * (.165 * imageSize().y * camera.scaleY * shore)
                          * min(.53, column/max(.1,surfaceZ));
     shift = clamp(shift, -14, 14);
     int2 base = at + int2(floor(shift));

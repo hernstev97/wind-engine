@@ -33,7 +33,7 @@ void copy_opaque(Image& from, Image& to) {
   VkImageCopy copy{};
   copy.srcSubresource = copy.dstSubresource = {from.aspect, 0, 0, 1};
   copy.extent = {from.dimensions.width, from.dimensions.height, 1};
-  vkCmdCopyImage(from.gpu.cmd, from.handle, from.layout, to.handle, to.layout, 1, &copy);
+  vkCmdCopyImage(from.gpu.cmd(), from.handle, from.layout, to.handle, to.layout, 1, &copy);
   from.transition(layout);
 }
 } // namespace
@@ -89,7 +89,7 @@ void ScenePass::Water::probe() {
 void ScenePass::Water::readback() const {
   depth.copy_to(samples, 0);
   ids.copy_to(samples, samples.size_bytes / 2);
-  buffer_barrier(depth.gpu.cmd, samples, VK_PIPELINE_STAGE_2_COPY_BIT,
+  buffer_barrier(depth.gpu.cmd(), samples, VK_PIPELINE_STAGE_2_COPY_BIT,
                  VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
                  VK_ACCESS_2_HOST_READ_BIT);
 }
@@ -126,8 +126,8 @@ void ScenePass::Water::bound(std::span<const Vertex> surface) {
 
 VkRect2D ScenePass::Water::footprint(const View& view, bool reflected) const {
   const auto size = depth.dimensions;
-  const auto w = reflected ? size.width / 2 : size.width;
-  const auto h = reflected ? size.height / 2 : size.height;
+  const auto w = reflected ? std::max(1U, size.width / 2) : size.width;
+  const auto h = reflected ? std::max(1U, size.height / 2) : size.height;
   float left = 1, right = 0, top = 1, bottom = 0;
   for (const auto x : {low.x, high.x}) {
     for (const auto y : {low.y, high.y}) {
@@ -163,6 +163,7 @@ VkRect2D ScenePass::Water::footprint(const View& view, bool reflected) const {
 }
 
 void ScenePass::snapshot(VkRect2D area) {
+  auto& water_ = frames_[gpu.index].water;
   // A resolve-only rendering instance can cover just the lake and filter halo.
   // STORE retains the multisampled scene for the final per-sample depth test.
   const auto load = [&](Image& ms, Image& target, VkResolveModeFlagBits mode) {
@@ -186,11 +187,13 @@ void ScenePass::snapshot(VkRect2D area) {
   rendering.colorAttachmentCount = capture_water_ ? 3 : 2;
   rendering.pColorAttachments = targets.data();
   rendering.pDepthAttachment = &z;
-  vkCmdBeginRendering(gpu.cmd, &rendering);
-  vkCmdEndRendering(gpu.cmd);
+  vkCmdBeginRendering(gpu.cmd(), &rendering);
+  vkCmdEndRendering(gpu.cmd());
 }
 
 void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
+  auto& mesh_ = frames_[gpu.index].mesh;
+  auto& water_ = frames_[gpu.index].water;
   const bool msaa = samples_ != VK_SAMPLE_COUNT_1_BIT;
   const auto begin = [&](bool opaque) {
     std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
@@ -220,28 +223,29 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     rendering.colorAttachmentCount = targets.size();
     rendering.pColorAttachments = targets.data();
     rendering.pDepthAttachment = &z;
-    vkCmdBeginRendering(gpu.cmd, &rendering);
-    vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, opaque ? shade_ : water_pipeline_);
-    vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS);
+    vkCmdBeginRendering(gpu.cmd(), &rendering);
+    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      opaque ? shade_ : water_pipeline_);
+    vkCmdSetDepthCompareOp(gpu.cmd(), VK_COMPARE_OP_LESS);
   };
   begin(true);
-  vkCmdDrawIndexedIndirect(gpu.cmd, mesh_->commands.handle, 0, mesh_->caster_draws,
+  vkCmdDrawIndexedIndirect(gpu.cmd(), mesh_->commands.handle, 0, mesh_->caster_draws,
                            sizeof(VkDrawIndexedIndirectCommand));
   if (mesh_->grass) {
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 11);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 11);
     mesh_->grass->draw(grass_draw_);
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 12);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 12);
   }
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 4);
   if (!water_) {
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 8);
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 9);
-    vkCmdEndRendering(gpu.cmd);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 8);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 9);
+    vkCmdEndRendering(gpu.cmd());
     return;
   }
 
   // The extra store, snapshot, barriers and water draw are inside 4..9.
-  vkCmdEndRendering(gpu.cmd);
+  vkCmdEndRendering(gpu.cmd());
   if (msaa) {
     snapshot(water_->footprint(view, false));
     for (auto& color : msaa_colors_) {
@@ -262,12 +266,12 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   water_->direct.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   water_->indirect.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   water_->depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 8);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 8);
   begin(false);
   vkCmdDrawIndexedIndirect(
-      gpu.cmd, mesh_->commands.handle, sizeof(VkDrawIndexedIndirectCommand) * mesh_->caster_draws,
+      gpu.cmd(), mesh_->commands.handle, sizeof(VkDrawIndexedIndirectCommand) * mesh_->caster_draws,
       mesh_->draw_count - mesh_->caster_draws, sizeof(VkDrawIndexedIndirectCommand));
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 9);
-  vkCmdEndRendering(gpu.cmd);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 9);
+  vkCmdEndRendering(gpu.cmd());
 }
 } // namespace wind::render::detail

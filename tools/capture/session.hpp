@@ -118,7 +118,7 @@ struct Session {
   [[nodiscard]] Status load_scene();
   [[nodiscard]] Json report(const Status& status) const;
   [[nodiscard]] Json execute(std::span<char*> args);
-  enum class Capture : std::uint8_t { display, scene, editor_planes };
+  enum class Capture : std::uint8_t { display, scene, editor_planes, freeze };
   void capture(render::Renderer& renderer, std::size_t view, Capture mode);
   void window_loop(render::Renderer& renderer, std::optional<platform::GpuLock>& lock,
                    Script* script);

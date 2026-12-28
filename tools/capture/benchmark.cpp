@@ -95,11 +95,35 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   std::array<double, runs + 1> sag{}, drop{}, support{};
   const auto initial_z =
       bridge ? previews[0].planks()[placement::weak_plank].body.position.z : 0.0F;
+  std::size_t recorded = 0;
+  auto completed = metrics.completed_frames;
+  const auto record_gpu = [&] {
+    active(metrics.completed_frames == completed + 1 && recorded < gpu.size() &&
+           metrics.ball_visible);
+    completed = metrics.completed_frames;
+    const auto i = recorded++;
+    gpu[i] = metrics.gpu_ms;
+    for (std::size_t pass = 0; pass < passes.size(); ++pass) {
+      passes[pass][i] = metrics.pass_ms[pass];
+    }
+    water[i] = metrics.pass_ms[2] + metrics.pass_ms[3];
+    opaque[i] = metrics.opaque_ms;
+    snapshot[i] = metrics.snapshot_ms;
+    surface[i] = metrics.surface_ms;
+    resolve[i] = metrics.resolve_ms;
+    main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
+    post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
+    grass_cull[i] = metrics.grass_cull_ms;
+    grass_draw[i] = metrics.grass_draw_ms;
+    grass[i] = grass_cull[i] + grass_draw[i];
+    drawn[i] = metrics.grass.drawn;
+  };
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
   for (std::size_t r = 0; r < previews_needed; ++r) {
     auto& preview = previews[r];
     if (r == 1) {
+      completed = metrics.completed_frames;
       started = Clock::now();
     }
     const auto ticks = r == 0 && !validation ? lap : route;
@@ -134,6 +158,11 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       if (r == 0) {
         probe = tick == 0 ? &first : (tick + 1 == ticks ? &last : nullptr);
       }
+      // Prime the second set of persistent uploads during setup, before the
+      // first diagnostic fence. All subsequent frames count toward the heap gate.
+      if (probe == &first) {
+        checked(renderer.draw(frame));
+      }
       checked(renderer.draw(frame, probe));
       if (counter) {
         // Exclude the two diagnostic readbacks with owned output planes.
@@ -149,21 +178,9 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       headroom = std::min(headroom, metrics.vram_budget_bytes - metrics.vram_used_bytes);
       if (r > 0) {
         const auto i = (r - 1) * route + tick;
-        gpu[i] = metrics.gpu_ms;
-        for (std::size_t pass = 0; pass < passes.size(); ++pass) {
-          passes[pass][i] = metrics.pass_ms[pass];
+        if (metrics.completed_frames != completed) {
+          record_gpu();
         }
-        water[i] = metrics.pass_ms[2] + metrics.pass_ms[3];
-        opaque[i] = metrics.opaque_ms;
-        snapshot[i] = metrics.snapshot_ms;
-        surface[i] = metrics.surface_ms;
-        resolve[i] = metrics.resolve_ms;
-        main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
-        post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
-        grass_cull[i] = metrics.grass_cull_ms;
-        grass_draw[i] = metrics.grass_draw_ms;
-        grass[i] = grass_cull[i] + grass_draw[i];
-        drawn[i] = metrics.grass.drawn;
         ball_x[i] = frame.ball.center.x;
         ball_y[i] = frame.ball.center.y;
         ground_impulse[i] = preview.ground.impulse_ns;
@@ -197,6 +214,11 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
                drop[r] == drop.front());
       }
     }
+  }
+  // Include the tail in throughput and consume each timestamp set exactly once.
+  while (!validation && recorded < gpu.size()) {
+    checked(renderer.collect());
+    record_gpu();
   }
   const auto elapsed = ms(started);
   active(first.ids.size() == std::size_t{1920} * 1080 && last.ids.size() == first.ids.size());

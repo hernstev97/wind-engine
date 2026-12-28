@@ -91,10 +91,11 @@ void ScenePass::create_descriptors() {
   std::array<VkDescriptorPoolSize, 4> sizes{
       {{buffer, 0}, {sampled, 0}, {sampler_type, 0}, {storage, 0}}};
   for (auto& size : sizes) {
-    size.descriptorCount = static_cast<std::uint32_t>(std::ranges::count(types, size.type));
+    size.descriptorCount =
+        Device::flight_count * static_cast<std::uint32_t>(std::ranges::count(types, size.type));
   }
   auto pool = info<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
-  pool.maxSets = 1;
+  pool.maxSets = Device::flight_count;
   pool.poolSizeCount = sizes.size();
   pool.pPoolSizes = sizes.data();
   check(vkCreateDescriptorPool(gpu.handle, &pool, nullptr, &pool_), "Scene descriptor pool");
@@ -102,7 +103,10 @@ void ScenePass::create_descriptors() {
   allocate.descriptorPool = pool_;
   allocate.descriptorSetCount = 1;
   allocate.pSetLayouts = &bindings_;
-  check(vkAllocateDescriptorSets(gpu.handle, &allocate, &set_), "Scene descriptor set");
+  for (auto& slot : frames_) {
+    check(vkAllocateDescriptorSets(gpu.handle, &allocate, &slot.descriptors),
+          "Scene descriptor set");
+  }
   auto sampler = info<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
   sampler.magFilter = VK_FILTER_LINEAR;
   sampler.minFilter = VK_FILTER_LINEAR;
@@ -122,7 +126,10 @@ void ScenePass::create_descriptors() {
   check(vkCreateSampler(gpu.handle, &sampler, nullptr, &linear_), "Material sampler");
 }
 
-void ScenePass::bind_mesh(const Mesh& mesh) const {
+void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
+  auto& water_ = slot.water;
+  auto& mirror_ = slot.mirror;
+  auto& set_ = slot.descriptors;
   std::array<VkWriteDescriptorSet, types.size()> writes{};
   std::array<VkDescriptorBufferInfo, types.size()> buffers{};
   std::array<VkDescriptorImageInfo, types.size()> images{};
@@ -274,7 +281,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     graphics_pipeline(Pass::water, next[12], code[5], code[14]);
     sky_light_ = {};
   }
-  // Draw has waited for the prior submission's fence. No calls that can
+  // Reload drained both submissions before entering this method. No calls that can
   // fail below this point. On creation failure Swap owns only candidates.
   for (std::size_t i = 0; i < targets.size(); ++i) {
     if (next[i]) {
@@ -337,17 +344,10 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
       VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
   assembly.topology =
       grass ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-  const auto dimensions = shadow_only ? shadow_extent : (reflection ? mirror_extent : extent);
-  const VkViewport viewport{
-      0,    0,   static_cast<float>(dimensions.width), static_cast<float>(dimensions.height),
-      0.0F, 1.0F};
-  const VkRect2D scissor{{0, 0}, dimensions};
   auto view = info<VkPipelineViewportStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
   view.viewportCount = 1;
-  view.pViewports = &viewport;
   view.scissorCount = 1;
-  view.pScissors = &scissor;
   auto raster = info<VkPipelineRasterizationStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
   raster.polygonMode = VK_POLYGON_MODE_FILL;
@@ -370,11 +370,12 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   test.depthTestEnable = VK_TRUE;
   test.depthWriteEnable = VK_TRUE;
   test.depthCompareOp = VK_COMPARE_OP_LESS;
-  const auto state = reflection ? VK_DYNAMIC_STATE_SCISSOR : VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
+  constexpr std::array states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                              VK_DYNAMIC_STATE_DEPTH_COMPARE_OP};
   auto dynamic =
       info<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
-  dynamic.dynamicStateCount = 1;
-  dynamic.pDynamicStates = &state;
+  dynamic.dynamicStateCount = main_view ? 3U : 2U;
+  dynamic.pDynamicStates = states.data();
 
   std::array<VkPipelineColorBlendAttachmentState, formats.size()> blend{};
   for (auto& color : blend) {
@@ -402,7 +403,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   pipeline.pViewportState = &view;
   pipeline.pRasterizationState = &raster;
   pipeline.pDepthStencilState = &test;
-  pipeline.pDynamicState = main_view || reflection ? &dynamic : nullptr;
+  pipeline.pDynamicState = &dynamic;
   pipeline.pMultisampleState = &msaa;
   pipeline.pColorBlendState = &color;
   pipeline.layout = layout_;

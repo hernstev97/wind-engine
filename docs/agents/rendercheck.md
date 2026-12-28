@@ -162,7 +162,24 @@ timestamps. Only the swapchain path needs presentation support. CPU devices are 
 The [editor quick start](../human/overview.md#try-the-editor) uses a private
 copy of `examples/editor/scene.json`. With no arguments the editor opens that
 example directly at 1280 × 720. Save writes to the open file. Use `--height`
-540, 720 or 1080 for interaction. Legacy swapchain file captures require 960 × 540.
+540, 720 or 1080 for the initial size. The default `--quality native` follows
+the drawable in pixels, preserving aspect up to 3840 × 2160. Zero extents
+suspend presentation. `fast` uses 75% per axis, capped at 1280 × 720, with
+one sample. `4k` fixes the scene at 3840 × 2160 for stills. The editor uses
+a linear blit before drawing UI. Software pause keeps its startup-size source.
+
+Two flight slots own command pools, timestamps, acquire semaphores, descriptors
+and mutable uploads. The present semaphore follows the acquired image.
+Single-queue image barriers order shared render targets. Readback, shader
+replacement and resizing retire outstanding work before accessing it.
+GPU timings follow completed submissions. The native benchmark includes
+the last two fences and checks all 1,800 timestamp sets.
+
+Run `python3 scripts/wind11_resize.py --out runs/resize` for the private
+swapchain stress test and `python3 scripts/wind11_quality.py --out runs/quality`
+for the robot comparison. With the pinned validation layer on `VK_LAYER_PATH`,
+run `build/release/bin/wind_resize_probe` for zero extents, odd dimensions,
+the cap, exact native pixels and linear interpolation.
 
 Use `--character ball` (default) or `--character robot`, or select **Kugel**
 or **Roboter** while stopped. See [unit-07](robot.md) for movement controls,
@@ -389,8 +406,10 @@ no power-loss durability guarantee. World saves and imported meshes retain
 their separate file sync and atomic rename. All three views use one tick.
 Input replay accepts `--inputs events.json --tick N`.
 
-Every `view-0`, `view-1` and `view-2` contains the following files, each
-960 × 540 and top row first. The binary planes have no header or padding.
+Each of `view-0`, `view-1` and `view-2` uses its reported width and height,
+top row first. Without a quality flag, rendercheck preserves the 960 × 540
+calibration preset. Explicit `--quality fast|native|4k` gives 1280 × 720,
+1920 × 1080 or 3840 × 2160 respectively. The binary planes have no header or padding.
 
 | File | Meaning |
 | --- | --- |

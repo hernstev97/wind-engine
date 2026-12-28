@@ -49,9 +49,11 @@ GrassBuffers::GrassBuffers(Device& device, const Meadow& meadow, bool direct_dra
       runs(device), command(device), readback(device), tips(device), direct(direct_draw) {
   count = static_cast<std::uint32_t>(meadow.instances().size());
   const auto bytes = meadow.instances().size_bytes();
-  transfer.create(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Buffer::Memory::upload);
   instances.create(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                   Buffer::Memory::local);
+                   Buffer::Memory::streaming);
+  if (!instances.mapped) {
+    transfer.create(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Buffer::Memory::upload);
+  }
   reference.resize(std::size_t{2} * count);
   indices.resize(std::size_t{2} * count);
   if (direct) {
@@ -79,7 +81,8 @@ void GrassBuffers::prepare(const View& view, const Meadow& meadow, bool capture)
   if (rows.size() != count) {
     fail(3, "GRASS_REVISION", "Grass upload differs from allocated revision");
   }
-  transfer.upload(std::as_bytes(rows));
+  // This slot's fence has retired every prior GPU reader. Flush before submit.
+  (instances.mapped ? instances : transfer).upload(std::as_bytes(rows));
   auto volume = frustum(view);
   if (!direct) {
     const Parameters params{volume.planes,
@@ -131,9 +134,12 @@ void GrassBuffers::prepare(const View& view, const Meadow& meadow, bool capture)
 }
 
 void GrassBuffers::upload() const {
+  if (instances.mapped) {
+    return;
+  }
   const VkBufferCopy copy{0, 0, transfer.size_bytes};
-  vkCmdCopyBuffer(gpu.cmd, transfer.handle, instances.handle, 1, &copy);
-  buffer_barrier(gpu.cmd, instances, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+  vkCmdCopyBuffer(gpu.cmd(), transfer.handle, instances.handle, 1, &copy);
+  buffer_barrier(gpu.cmd(), instances, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
 }
@@ -145,47 +151,48 @@ void GrassBuffers::cull(VkPipeline classify, VkPipeline compact, bool capture) c
   constexpr auto compute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
   constexpr auto write = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
   constexpr auto read = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, classify);
-  vkCmdDispatch(gpu.cmd, blocks, 1, 1);
-  buffer_barrier(gpu.cmd, runs, compute, write, compute, read);
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, compact);
-  vkCmdDispatch(gpu.cmd, blocks, 2, 1);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, classify);
+  vkCmdDispatch(gpu.cmd(), blocks, 1, 1);
+  buffer_barrier(gpu.cmd(), runs, compute, write, compute, read);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, compact);
+  vkCmdDispatch(gpu.cmd(), blocks, 2, 1);
   // Two consumers of the same dispatch: draw arguments and the vertex
   // shader's compact row indices. A capture also copies the actual list.
-  buffer_barrier(gpu.cmd, command, compute, write,
+  buffer_barrier(gpu.cmd(), command, compute, write,
                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
                  VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
-  buffer_barrier(gpu.cmd, visible, compute, write,
+  buffer_barrier(gpu.cmd(), visible, compute, write,
                  VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT,
                  read | VK_ACCESS_2_TRANSFER_READ_BIT);
   if (capture) {
-    buffer_barrier(gpu.cmd, tips, compute, write, VK_PIPELINE_STAGE_2_HOST_BIT,
+    buffer_barrier(gpu.cmd(), tips, compute, write, VK_PIPELINE_STAGE_2_HOST_BIT,
                    VK_ACCESS_2_HOST_READ_BIT);
     const VkBufferCopy copy{0, 0, visible.size_bytes};
-    vkCmdCopyBuffer(gpu.cmd, visible.handle, readback.handle, 1, &copy);
-    buffer_barrier(gpu.cmd, readback, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+    vkCmdCopyBuffer(gpu.cmd(), visible.handle, readback.handle, 1, &copy);
+    buffer_barrier(gpu.cmd(), readback, VK_PIPELINE_STAGE_2_COPY_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                   VK_ACCESS_2_HOST_READ_BIT);
   }
 }
 
 void GrassBuffers::draw(VkPipeline pipeline) const {
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
   if (direct) {
-    vkCmdDraw(gpu.cmd, vertices, reference_count[0], 0, 0);
-    vkCmdDraw(gpu.cmd, detail_vertices, reference_count[1], vertices + 2, 0);
+    vkCmdDraw(gpu.cmd(), vertices, reference_count[0], 0, 0);
+    vkCmdDraw(gpu.cmd(), detail_vertices, reference_count[1], vertices + 2, 0);
   } else {
-    vkCmdDrawIndirect(gpu.cmd, command.handle, 0, 2, sizeof(Command));
+    vkCmdDrawIndirect(gpu.cmd(), command.handle, 0, 2, sizeof(Command));
   }
 }
 
 void GrassBuffers::shadows(VkPipeline pipeline) const {
   // Three mature shoots per root suffice at the 45 mm shadow texel footprint.
   // Include offscreen casters, using the exact same root, curve and motion.
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-  vkCmdDraw(gpu.cmd, vertices, count, 0, 0);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  vkCmdDraw(gpu.cmd(), vertices, count, 0, 0);
 }
 
-void GrassBuffers::finish(const Meadow& meadow, Readback* output) {
+void GrassBuffers::finish(const Meadow* meadow, Readback* output) {
   auto& stats = gpu.metrics.grass;
   stats.valid = count;
   auto counts = reference_count;
@@ -222,7 +229,7 @@ void GrassBuffers::finish(const Meadow& meadow, Readback* output) {
     readback.invalidate();
     std::memcpy(indices.data(), readback.mapped, indices.size() * sizeof(DrawIndex));
   }
-  const auto rows = meadow.instances();
+  const auto rows = meadow->instances();
   for (std::size_t list = 0; list < counts.size(); ++list) {
     for (std::size_t i = list * count; i < list * count + counts[list]; ++i) {
       const auto [index, id] = indices[i];

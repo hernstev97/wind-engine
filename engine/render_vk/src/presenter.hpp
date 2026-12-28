@@ -16,12 +16,12 @@ public:
   Presenter(Presenter&&) = delete;
   Presenter& operator=(Presenter&&) = delete;
 
-  void acquire(bool capture);
+  [[nodiscard]] VkExtent2D acquire(bool capture);
   void compose(const Image& color, bool capture);
   void present();
   void read(Readback* capture) const;
   [[nodiscard]] VkSemaphore available() const {
-    return available_;
+    return gpu_.current().available;
   }
   [[nodiscard]] VkSemaphore finished() const {
     return chain_ ? slots_[index_].finished : VK_NULL_HANDLE;
@@ -41,11 +41,11 @@ private:
   VkExtent2D dimensions_{};
   VkFormat format_{};
   std::vector<Slot> slots_;
-  VkSemaphore available_{};
-  std::uint32_t index_{};
+  std::uint32_t index_{}, overlay_images_{};
+  VkFormat overlay_format_{};
   bool rebuild_{}, attached_{};
 
-  void create();
+  bool create(VkExtent2D requested_size);
   void attach(std::uint32_t images);
   void reset() noexcept;
 };

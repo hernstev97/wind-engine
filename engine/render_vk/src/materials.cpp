@@ -67,7 +67,7 @@ void ScenePass::upload_materials() const {
       offset += VkDeviceSize{side} * side * 4U;
     }
     image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdCopyBufferToImage(gpu.cmd, materials_->transfer->handle, image.handle, image.layout,
+    vkCmdCopyBufferToImage(gpu.cmd(), materials_->transfer->handle, image.handle, image.layout,
                            copies.size(), copies.data());
     image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
