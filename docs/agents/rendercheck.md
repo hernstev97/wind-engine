@@ -868,8 +868,12 @@ It does not remove mass or implement a general open-world source network.
   tracer prescribes a 1 m/s velocity for transport and turns off new
   sources. The rock and free channel pair instead use reconstructed SPH
   velocity, pressure, slope and solid proximity. The three displacement
-  charts reset ten ticks apart, with cosine weights and a Green-strain
-  spectral fade. These advect procedural detail normals.
+  charts reset five ticks apart. Each chart changes its sample origin
+  at zero cosine weight. The local flow Jacobian and screen footprint
+  limit fine foam and normal detail where the map folds or recedes.
+  This does not reset the R16F tracer. During the 720p hold the checker
+  subtracts each pixel's mean in the left channel and tests normalized
+  temporal covariance at lags 10, 15, 20, 30 and 60 against 0.25.
 * When a moving column crosses a bed drop steeper than 1.5 and the lower
   head is below the lip, its ID moves to a reserved sort bin outside the
   neighbour stencils. It retains horizontal momentum. Flight uses gravity

@@ -3,10 +3,20 @@ import unittest
 
 import numpy as np
 
-from check_rapids import black_reversals, spray_trails
+from check_rapids import black_reversals, foam_recurrence, spray_trails
 
 
 class Rapids(unittest.TestCase):
+    def test_repeated_texture_on_static_background(self):
+        rng = np.random.default_rng(42)
+        frames = rng.integers(0, 60, (240, 8, 8, 3), dtype=np.uint8)
+        frames[:, :4] += 150
+        self.assertLess(foam_recurrence(frames)["10"], .1)
+        with self.assertRaisesRegex(ValueError, "Repeating foam"):
+            foam_recurrence(np.tile(frames[:10], (24, 1, 1, 1)))
+        with self.assertRaisesRegex(ValueError, "Inactive foam"):
+            foam_recurrence(np.tile(frames[:1], (240, 1, 1, 1)))
+
     def test_sustained_nyquist_burst(self):
         images = np.full((16, 8, 8, 3), 50, np.uint8)
         images[1::2, 1, 2] = 180

@@ -3,7 +3,6 @@
 #include "gtao.slang"
 #include "tonemap_agx.slang"
 
-[[vk::binding(18,0)]] Texture2D<float4> indirectBuffer;
 [[vk::binding(19,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> finalColor;
 [[vk::binding(20,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> debugLighting;
 [[vk::binding(21,0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> sceneRadiance;

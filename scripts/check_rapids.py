@@ -238,6 +238,19 @@ def black_reversals(frames):
                 flicker_30hz_px=flicker, longest_alternation=int(longest.max()))
 
 
+def foam_recurrence(channel):
+    """Measure repeat motion after removing the static image at each pixel."""
+    luma = channel[..., :3] @ np.array([.2126, .7152, .0722], dtype=np.float32)
+    luma -= luma.mean(axis=0)
+    power = float(np.mean(luma*luma))
+    require(power > 1, "Inactive foam channel")
+    # Test the former shared reset and multiples, including a full chart.
+    recurrence = {str(t): float(np.mean(luma[t:]*luma[:-t])) / power
+                  for t in (10, 15, 20, 30, 60)}
+    require(max(recurrence.values()) < .25, f"Repeating foam pattern: {recurrence}")
+    return recurrence
+
+
 def temporal(root, control, output):
     a, b = read(root), read(control)
     require(a["taa_frames"] == 539 and b["taa_frames"] == 0 and a["samples"] == b["samples"] == 1,
@@ -273,7 +286,10 @@ def temporal(root, control, output):
     score, stats = shimmer(frames[0][156:172, :, :, :3])
     if output:
         heatmap(score, stats).save(output/"shimmer.png")
+    # Fixed left channel below the boulder during the four-second hold.
+    recurrence = foam_recurrence(frames[0][120:360, 340:660:2, 8:430:2])
     return dict(median_ratio=ratio, frames=len(ratios), min_pixels=min(counts),
+                foam_recurrence=recurrence,
                 shimmer_including_motion=stats, ratios=ratios,
                 black_reversals=black_reversals(frames[0][120:360]))
 

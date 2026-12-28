@@ -48,7 +48,7 @@ void sphTransport(uint i : SV_DispatchThreadID) {
         }
     }
     [unroll] for(uint h=0;h<3;++h) {
-        bool restart = !wet || p.reset!=0 || p.tickMod%30==10*h;
+        bool restart = !wet || p.reset!=0 || p.tickMod%15==5*h;
         charts[i+(h+3*slice)*n] = restart ? float2(0) : uv[h]-v/60;
     }
     float4 dx = hydraulic(c+int2(1,0),i)-hydraulic(c-int2(1,0),i);

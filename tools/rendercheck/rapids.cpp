@@ -69,7 +69,14 @@ struct Reach {
                                    {0, 2, {.44F, -2.62F, -1.67F}, 1.92F, -.16F},
                                    {2, 2, {.72F, 2.55F, -1.9F}, 1.07F, .44F},
                                    {1, 2, {2.72F, -3.22F, -2.63F}, 1.24F, .83F},
-                                   {4, 2, {2.36F, 1.7F, -2.94F}, 6.2F, .73F}});
+                                   {4, 2, {2.36F, 1.7F, -2.94F}, 6.2F, .73F},
+                                   // Continue the canyon beyond the open boundary. Keep
+                                   // the inlet clear of the support of each convex hull.
+                                   {0, 2, {-5.58F, -.42F, .23F}, 1.13F, .12F},
+                                   {2, 2, {-5.81F, -1.96F, .42F}, .78F, .0F},
+                                   {3, 2, {-5.23F, 1.19F, .17F}, 1.31F, 0.F},
+                                   {4, 2, {-5.17F, 2.4F, .23F}, 4.51F, 0.F},
+                                   {3, 2, {-5.36F, -3.45F, .43F}, 1.6F, .0F}});
       }
     }
     const auto bed = [=](double x, double y) {
@@ -135,6 +142,12 @@ struct Reach {
         };
         auto a = pt(x, y), b = pt(x + spacing, y), c = pt(x + spacing, y + spacing),
              d = pt(x, y + spacing);
+        if (i == 0 && step && stones) {
+          // Share the bed edge exactly. A fixed-height skirt leaves a crack
+          // below the inlet when the pebble relief rises above its edge.
+          const world::Vec3 west_a{-4.76F, a.y, -.16F}, west_d{-4.76F, d.y, -.16F};
+          quad(1, {west_a, a, d, west_d}, {0, 0, 1});
+        }
         if (step && i == 39) {
           auto e = pt(0, y), f = pt(0, y + spacing), g = e, h = f;
           g.z = float(bed(.0001, y));
@@ -160,7 +173,7 @@ struct Reach {
         if (i >= -40 && i < 40 && j >= -40 && j < 40) {
           continue;
         }
-        auto cliff = [step](int u, int v) {
+        auto cliff = [step, stones](int u, int v) {
           double x = u * .119, y = v * .119;
           double d = std::max(std::abs(x), std::abs(y)) - 4.76;
           double z = std::min(4., 1.4 * d) + .46 * std::sin(2 * x + 3 * y) +
@@ -168,6 +181,11 @@ struct Reach {
                      .12 * std::sin(21 * y);
           if (u <= -40) {
             z += .55;
+            if (step && stones) {
+              // Join the inlet at the bed and let the rim climb behind the scans.
+              const double run = std::clamp((-4.76 - x) * 1.75, 0., 1.);
+              z = -.16 + run * (z + .16);
+            }
           }
           if (std::abs(v) >= 40) {
             z += 1.75;
@@ -182,8 +200,10 @@ struct Reach {
     }
     for (int i = -40; i < 40; ++i) {
       auto a = .119F * float(i), b = a + .119F;
-      quad(0, {{{-4.75F, a, -2}, {-4.75F, b, -2}, {-4.75F, b, 1.25F}, {-4.75F, a, 1.25F}}},
-           {1, 0, 0});
+      if (!(stones && step)) {
+        quad(0, {{{-4.75F, a, -2}, {-4.75F, b, -2}, {-4.75F, b, 1.25F}, {-4.75F, a, 1.25F}}},
+             {1, 0, 0});
+      }
       for (float y : {-4.75F, 4.75F}) {
         quad(0, {{{a, y, -5}, {b, y, -5}, {b, y, 1.85F}, {a, y, 1.85F}}},
              {0, y > 0 ? -1.F : 1.F, 0});
