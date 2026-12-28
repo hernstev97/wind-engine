@@ -167,20 +167,27 @@ float4 section(int2 c, int2 along, out float2 interval, out bool landed) {
     return float4(sum.xyz/max(1,sum.w),sum.w);
 }
 
+// Sub-cell side splashes on a sloping abutment belong to the spray,
+// not to a second free-standing curtain. Compare airborne volume per
+// unit width to the area of a resolved column along the flight path.
+bool resolvedJet(uint cell) {
+    uint b = binBase(cell);
+    float t = asfloat(impacts[b+4]);
+    return impacts[b] > 0 && p.volume*impacts[b] >= p.dx*p.dx*max(2*p.dx,.5*gravity*t*t);
+}
+
 [numthreads(128,1,1)]
 void sphSheet(uint i : SV_DispatchThreadID) {
-    if(i>=p.side*p.side || impacts[binBase(i)]==0) return;
+    if(i>=p.side*p.side) return;
+    if(!resolvedJet(i)) return;
     int2 c = int2(i%p.side,i/p.side);
     float2 g = ground[i].yz;
     int2 along = abs(g.x)>abs(g.y) ? int2(0,1) : int2(1,0);
     uint next = indexOf(c+along);
-    if(next==i || impacts[binBase(next)]==0 || abs(ground[i].x-ground[next].x)>.32) return;
-    // A sub-cell trickle cannot span a resolved face of the sheet.
-    float volume = p.volume*float(impacts[binBase(i)]+impacts[binBase(next)]);
-    if(volume < p.dx*p.dx*p.dx*3) return;
+    if(next==i || !resolvedJet(next) || abs(ground[i].x-ground[next].x)>.32) return;
     uint dst;
     jets.InterlockedAdd(4,1,dst);
-    uint address = 48+p.count*32+dst*64;
+    uint address = 48+p.count*32+dst*80;
     [unroll] for(int j=0;j<2;++j) {
         int2 at = c+along*j;
         uint k = indexOf(at);
@@ -203,7 +210,22 @@ void sphSheet(uint i : SV_DispatchThreadID) {
                 end += 1./60;
             }
         }
-        jets.Store4(address+32*j,asuint(float4(float2(at)*p.dx,h,start)));
-        jets.Store4(address+32*j+16,asuint(float4(mean.xy,end,mean.z)));
+        float2 edge = 0;
+        [unroll] for (int side=-1; side<=1; side+=2) {
+            [loop] for (int d=1; d<=8; ++d) {
+                uint q = indexOf(at+side*d*along);
+                if (!resolvedJet(q) || abs(ground[q].x-ground[k].x)>.32) {
+                    // Only a bank within the support of the launch filter
+                    // can anchor this edge. Keep open edges in free flight.
+                    float bank = ground[indexOf(at+side*(d+5)*along)].x;
+                    float nearBank = smoothstep(-.18,-.03,bank-h);
+                    edge += float2(along)*side*(1-smoothstep(1,9,d))*nearBank;
+                    break;
+                }
+            }
+        }
+        jets.Store2(address+40*j+32,asuint(edge));
+        jets.Store4(address+40*j,asuint(float4(float2(at)*p.dx,h,start)));
+        jets.Store4(address+40*j+16,asuint(float4(mean.xy,end,mean.z)));
     }
 }

@@ -165,6 +165,22 @@ def proof(root):
     return dict(foam=foam(root), falls=falls(root), optics=optics(root), changed=changed)
 
 
+def black_reversals(frames):
+    """Count repeated one-frame black dropouts at a fixed camera, before encoding."""
+    count = np.zeros(frames.shape[1:3], dtype=np.uint16)
+    previous = middle = None
+    for frame in frames:
+        # Integer Rec. 709 luma, in 1/256 code values.
+        current = frame[:, :, :3].astype(np.uint16) @ np.array([54, 183, 19], dtype=np.uint16)
+        if previous is not None:
+            count += (middle < 12*256) & (previous >= 150*256) & (current >= 150*256)
+        previous, middle = middle, current
+    peak = int(count.max())
+    y, x = np.unravel_index(count.argmax(), count.shape)
+    require(peak < 3, f"Repeated black dropout at ({x},{y}): {peak}")
+    return dict(total=int(count.sum()), worst_pixel=peak)
+
+
 def temporal(root, control, output):
     a, b = read(root), read(control)
     require(a["taa_frames"] == 539 and b["taa_frames"] == 0 and a["samples"] == b["samples"] == 1,
@@ -201,7 +217,8 @@ def temporal(root, control, output):
     if output:
         heatmap(score, stats).save(output/"shimmer.png")
     return dict(median_ratio=ratio, frames=len(ratios), min_pixels=min(counts),
-                shimmer_including_motion=stats, ratios=ratios)
+                shimmer_including_motion=stats, ratios=ratios,
+                black_reversals=black_reversals(frames[0][120:360]))
 
 
 def performance(path):
@@ -237,6 +254,12 @@ def main():
             "Mixed executables")
     result = proof(root/"proof")
     result["taa"] = temporal(root/"movie", root/"--no-taa", args.out)
+    if (root/"demo").exists():
+        demo = read(root/"demo")
+        require(demo["mode"] == "demo" and demo["binary"] == read(root/"movie")["binary"],
+                "Mismatched demo")
+        images = np.memmap(root/"demo"/"frames.rgba", "u1", "r").reshape(480, 720, 1280, 4)
+        result["demo_black_reversals"] = black_reversals(images[240:])
     if args.timings:
         require(len({p.resolve() for p in args.timings}) == 3 and
                 len({read(p)["binary"] for p in args.timings}) == 1, "Mixed or duplicate runs")

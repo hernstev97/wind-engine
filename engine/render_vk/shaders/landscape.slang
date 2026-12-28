@@ -111,6 +111,13 @@ float3 landscape(float3 p, inout float3 n, float3 soil, float wet, float bed, in
         weights /= dot(weights,float3(1));
     }
     float3 texel = 0, gradient = 0;
+    // The projected material is written to UNORM8. Match the scan path's
+    // sub-quantum cutoff on near-flat receivers, retaining all three axes
+    // on sloping terrain. Renormalize to keep constant albedo invariant.
+    if (!terrainEnabled(1024)) {
+        weights = select(weights > .0001,weights,0);
+        weights /= dot(weights,float3(1));
+    }
     if (weights.z > 0) {
         float2 g;
         texel = weights.z * strata(p.xy, pixelWidth, rock, bed, g);

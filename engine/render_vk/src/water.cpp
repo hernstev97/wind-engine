@@ -327,7 +327,7 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     rendering.pDepthAttachment = &z;
     vkCmdBeginRendering(gpu.cmd(), &rendering);
     vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS,
-                      opaque ? shade_ : water_pipeline_);
+                      opaque ? shade_ : (mesh_->field ? water_pipeline_ : lake_pipeline_));
     vkCmdSetDepthCompareOp(gpu.cmd(), VK_COMPARE_OP_LESS);
   };
   begin(true);

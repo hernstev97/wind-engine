@@ -46,11 +46,13 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         // apron into horizon radiance from the same sky LUT, in linear light.
         float2 p = camera.eye.xy + ray.xy * distanceAt(int2(at));
         float haze = smoothstep(18, 32, max(abs(p.x), abs(p.y)));
-        float3 direction = normalize(ray);
-        float3 air = lerp(upperSky(float3(ray.xy,0)), sunlight[10].rgb,
-                          .55 * smoothstep(0, .35, -direction.z));
-        hdr = lerp(hdr, coverage * air, haze);
-        if (coverage < 1) hdr += (1-coverage) * (ray.z > 0 ? atmosphere(direction) : air);
+        if (haze > 0 || coverage < 1) {
+            float3 direction = normalize(ray);
+            float3 air = lerp(upperSky(float3(ray.xy,0)), sunlight[10].rgb,
+                              .55 * smoothstep(0, .35, -direction.z));
+            hdr = lerp(hdr, coverage * air, haze);
+            if (coverage < 1) hdr += (1-coverage) * (ray.z > 0 ? atmosphere(direction) : air);
+        }
     } else if (coverage < 1) hdr += (1-coverage) * atmosphere(normalize(ray));
     if (enabled(64)) {
         float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a

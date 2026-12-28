@@ -190,7 +190,7 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
     }
     flight_state.create(VkDeviceSize{p.count} * 32, probe | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         local);
-    jets.create(48 + VkDeviceSize{p.count} * 32 + cells * 64,
+    jets.create(48 + VkDeviceSize{p.count} * 32 + cells * 80,
                 storage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 local);
     impact.create(cells * 32, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
