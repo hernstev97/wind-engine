@@ -597,3 +597,40 @@ consumption and is ineligible for benchmark evidence.
   changes to a private smoothing expression and a relinked, executed CPU test
   after each edit. The elapsed rebuild includes Ninja. The test runs outside
   the timer. Optional strace audits CPU access to graphics devices and libraries.
+
+### Local overwash (WIND-16)
+
+After a release build, use fresh directories. Each command runs offscreen
+under the GPU lock. The proof and three-view run enable synchronization
+validation. Stop on failure, including a busy device or a budget rejection.
+
+```sh
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+"$tool" overwash --headless proof runs/surge
+python3 -B scripts/check_overwash.py runs/surge
+"$tool" overwash --headless views runs/surge-views
+"$tool" overwash --headless movie runs/surge-film
+"$tool" overwash --headless benchmark runs/surge-time
+python3 -B scripts/check_overwash.py runs/surge runs/surge-time
+```
+
+`Frame::overwash` borrows a completed 60 Hz state for one draw. Its tick and
+revision must match. A null pointer keeps the planar lake. The local mode
+uses sky reflection and replaces the lake draw. The grid spans all cell
+centres. Its RGBA16F channels are local bed, resolved depth, last contact
+level relative to the same datum and remaining film strength. The solver
+keeps sub-3 mm films in the volume. Reinitialize on edits. Stone-only chunks
+use material and object ID 6. Placed rocks and terrain share the height test.
+
+The 80 × 80 closed fixture uses 12 cm cells, no wind or foam and a one-second
+half-life. Single-sample 1080p probes compare projected CPU triangle interiors
+to D32, follow the same shoulder pixels through ticks 0, 70, 210 and 390 and
+test a shifted obstacle at tick 36. The dry and lowered-contact controls
+keep identical geometry. A separate 960 × 540 triple uses 4× MSAA where
+available. The movie writes 480 raw RGBA8 frames at 1920 × 1080 and 60 Hz.
+The benchmark warms up for 300 frames, then runs three 600-tick waves with
+two flights and no capture. Each timing row gives wall, GPU, field upload,
+opaque snapshot, surface, CPU preparation, simulation and opaque shading in
+ms. Sum upload, snapshot and surface per frame before computing P95.
+Material evaluation runs inside opaque shading. The fixed sky LUT is warm.

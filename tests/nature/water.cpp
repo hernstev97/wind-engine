@@ -3,7 +3,7 @@
 #include <array>
 #include <limits>
 #include <numeric>
-#include <wind/nature/shallow_water.hpp>
+#include <wind/nature/overwash.hpp>
 
 namespace wind::nature::test {
 namespace {
@@ -262,6 +262,24 @@ void extremes() {
 } // namespace
 
 void water() {
+  Overwash shore;
+  WaterGrid cell{2, 2};
+  cell.evaporation_m_s = .24;
+  const std::array bed{50000., 50001., 50001., 50001.};
+  checked(shore.reset(cell, bed, std::array{.004, 0., 0., 0.}, 50000, 7, 1));
+  near(shore.read().cells[0].last_wetted_height, .004, 1e-8);
+  for (int tick = 0; tick < 180; ++tick) {
+    checked(shore.step());
+  }
+  const auto view = shore.read();
+  require(view.revision == 7 && view.tick == 180 && view.cells[1].wetness_decay == 0,
+          "shore metadata or spill");
+  near(view.cells[0].wetness_decay, .125, 1e-5);
+  require(!shore.reset(cell, bed, {}, 50000, 8, 0) && shore.read().tick == 180,
+          "invalid half-life");
+  checked(shore.reset(cell, bed, {}, 50000, 8, 1));
+  require(shore.read().cells[0].wetness_decay == 0 && shore.read().tick == 0,
+          "stale shore history");
   hydraulic_oracles();
   basin();
   valley();

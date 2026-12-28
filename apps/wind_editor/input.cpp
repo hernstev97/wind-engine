@@ -82,6 +82,12 @@ void Controls::bind_mouse(SDL_Window* window) {
 Input Controls::poll(const capture::Event* sample) {
   layout_.gesture = {};
   if (pending_.action != Action::none) {
+    // A continuous scripted orbit supplies a fresh position while the
+    // preceding frame's camera action is being consumed. Keep both.
+    if (pending_.action == Action::camera && sample && sample->kind == Event::Kind::move &&
+        !mouse_.captured()) {
+      inject(*sample);
+    }
     return std::exchange(pending_, {});
   }
   const auto look = [&] {

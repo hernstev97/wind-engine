@@ -59,11 +59,22 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     uint id = objectId[at];
     // Robot joints and moving placements (including the ball and released
     // deck) have no camera-only correspondence. Reject them on BOTH sides.
-    bool reactive = enabled(2048) && (id == 7 || (id & 0xc0000000u) == 0xc0000000u);
+    // Refraction and the displaced free surface also have no rigid
+    // reprojection. Exclude placement and grass IDs with the same low byte.
+    bool water = (id & 0x600000ffu) == 2;
+    bool reactive = enabled(2048) && (water || id == 7 || (id & 0xc0000000u) == 0xc0000000u);
     bool grass = (id & 0x60000000u) == 0x20000000u;
     float3 color = current[at].rgb;
     float3 detail = 0;
-    if (enabled(1024)) {
+    if (enabled(1024) && reactive) {
+        // No history survives rejection. Only the four axial neighbours
+        // enter the same subpixel correction as on a disocclusion.
+        int2 p = int2(at), last = int2(imageSize())-1;
+        float3 dx = current[min(last,p+int2(1,0))].rgb - current[max(0,p-int2(1,0))].rgb;
+        float3 dy = current[min(last,p+int2(0,1))].rgb - current[max(0,p-int2(0,1))].rgb;
+        float2 offset = float2(int(camera.features << 8) >> 24, int(camera.features) >> 24) / 256.0;
+        color = max(0,color + .5*(dx*offset.x + dy*offset.y));
+    } else if (enabled(1024)) {
         // Both history and output use the unjittered pixel centre.
         float2 uv = (float2(at)+.5) / float2(imageSize());
         float4 p = float4((2*uv-1)*z,z,1);
@@ -96,7 +107,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         // Sample-zero depth flips between thin blades and their background.
         // Do not mistake these coverage changes for a moving rigid object.
         bool foliage = grass || tag < 0;
-        bool valid = !reactive && tag > -camera.farClip-1 && old.a >= -camera.farClip &&
+        bool valid = tag > -camera.farClip-1 && old.a >= -camera.farClip &&
                      (foliage || abs(tag-prevZ) < max(.035,.025*prevZ));
         if (inside && valid) {
             color = max(0,lerp(fresh,clipped,foliage ? .9 : .78));

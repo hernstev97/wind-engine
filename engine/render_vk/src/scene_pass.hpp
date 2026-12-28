@@ -64,6 +64,8 @@ private:
     std::vector<RigidTransform> rest, transforms;
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
+    std::unique_ptr<Texture> field;
+    Vec3 grid{}; // first corner XY and spacing
     std::shared_ptr<Texture> texture;
     std::shared_ptr<const RobotAsset> robot;
     std::shared_ptr<Texture> robot_maps;
@@ -81,6 +83,7 @@ private:
     [[nodiscard]] VkRect2D footprint(const View& view, bool reflected) const;
     Vec3 low{}, high{};
     void update(std::uint64_t tick, bool windy) const;
+    void upload_field(const nature::OverwashView& state, Mesh& mesh);
     void probe();
     void readback() const;
     void unpack(Readback& output) const;

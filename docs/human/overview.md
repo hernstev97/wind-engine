@@ -86,3 +86,13 @@ The [base model of unit-07](default-robot.md) can [cross the bridge](status.md#w
 Walk through the meadow, look back at the footprints, then watch the planks
 bend over the refracting lake. The [roadmap](roadmap.md) lists the remaining
 phase goals.
+
+## Watch a wave cross a rock
+
+Run the [offscreen water example](../agents/rendercheck.md#local-overwash-wind-16)
+and compare the `view-0/rgb.png` pictures in `before`, `crest`, `exposed`
+and `late`. A wave crosses the low shelf on the right. Once the water
+recedes, the shelf is still dark and glossy. The tip stays dry. The
+magnified `loupe_sheet.png` shows the same patch as it dries. Darker grey
+in the roughness channel means a smoother reflection. This example uses a
+closed basin. Lakes in the editor still use their original level and mirror.

@@ -12,6 +12,7 @@
 #include <span>
 #include <utility>
 #include <vector>
+#include <wind/nature/overwash.hpp>
 
 namespace wind::render::detail {
 VkRenderingAttachmentInfo attachment(const Image& image) {
@@ -210,7 +211,33 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (capture && !staging.handle) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
-  if (mesh_ && mesh_->model == frame.model && mesh_->robot == frame.robot.asset &&
+  const auto* field = frame.terrain.water ? frame.overwash : nullptr;
+  Vec3 grid{};
+  if (field) {
+    const auto& g = field->grid;
+    if (g.columns < 2 || g.rows < 2 || g.rows > nature::ShallowWater::max_cells / g.columns ||
+        g.columns > gpu.properties.limits.maxImageDimension2D ||
+        g.rows > gpu.properties.limits.maxImageDimension2D ||
+        field->cells.size() != g.rows * g.columns || !(g.cell_m >= .1 && g.cell_m <= 100) ||
+        !(std::abs(g.origin_m.x) <= 1e8 && std::abs(g.origin_m.y) <= 1e8) ||
+        !(std::abs(field->datum_m) <= 101024) || field->tick != frame.motion_tick ||
+        field->revision != frame.snapshot.revision) {
+      fail(2, "INVALID_OVERWASH", "Expected a matching water grid, revision and tick");
+    }
+    for (const auto& cell : field->cells) {
+      if (!(std::abs(cell.bed) <= 1024 && cell.depth >= 0 && cell.depth <= 1000 &&
+            std::abs(cell.last_wetted_height) <= 2024 && cell.wetness_decay >= 0 &&
+            cell.wetness_decay <= 1)) {
+        fail(2, "INVALID_OVERWASH", "Invalid local water column or film");
+      }
+    }
+    grid = {static_cast<float>(g.origin_m.x), static_cast<float>(g.origin_m.y),
+            static_cast<float>(g.cell_m)};
+  }
+  if (mesh_ && mesh_->grid == grid &&
+      (!field || (mesh_->field->image.dimensions.width == field->grid.columns &&
+                  mesh_->field->image.dimensions.height == field->grid.rows)) &&
+      mesh_->model == frame.model && mesh_->robot == frame.robot.asset &&
       mesh_->hash == frame.snapshot.world_hash && mesh_->draw_robot == frame.effects.draw_robot &&
       mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
       mesh_->paths == frame.terrain.paths && mesh_->crossings == frame.terrain.crossings &&
@@ -228,6 +255,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
+  if (field) {
+    next->grid = grid;
+    next->field = std::make_unique<Texture>(gpu);
+    next->field->image.create(hdr, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                              {static_cast<std::uint32_t>(field->grid.columns),
+                               static_cast<std::uint32_t>(field->grid.rows)});
+    next->field->transfer = std::make_unique<Buffer>(gpu);
+    next->field->transfer->create(field->cells.size() * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                  Buffer::Memory::upload);
+  }
   next->hash = frame.snapshot.world_hash;
   next->model = frame.model;
   if (frame.model) {
@@ -519,7 +556,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
 
   capture_water_ = capture && water_ && frame.terrain.water_probe;
   if (water_) {
-    water_->update(frame.motion_tick, frame.terrain.wind);
+    if (!mesh_->field) {
+      water_->update(frame.motion_tick, frame.terrain.wind);
+    }
     if (capture_water_) {
       water_->probe();
     }
@@ -586,6 +625,11 @@ void ScenePass::record(const Frame& frame, bool capture) {
   // otherwise charge the end of the preceding flight to this frame's cull.
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 0);
   vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
+  gpu.flights[gpu.index].time_field = bool(mesh_->field);
+  if (mesh_->field) {
+    water_->upload_field(*frame.overwash, *mesh_);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 14);
+  }
   if (mesh_->transfer) {
     const VkBufferCopy copy{0, 0, mesh_->vertices.size_bytes};
     vkCmdCopyBuffer(gpu.cmd(), mesh_->transfer->handle, mesh_->vertices.handle, 1, &copy);
@@ -763,7 +807,7 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
         const auto rock = static_cast<std::uint8_t>(id >> 16U);
         const auto raw = id;
         id &= 0xffU;
-        if (id == terrain_id) {
+        if (id == terrain_id || id == rock_id) {
           output->terrain[i] = {mask, rock, 0};
         } else if (id == water_id) {
           output->terrain[i].reflection = (raw & 0x80000000U) ? 255 : 0;

@@ -38,6 +38,9 @@ void cullMain(uint index : SV_DispatchThreadID) {
     commands[index] = draw;
 }
 
+[[vk::binding(43,0)]] Texture2D<float4> shoreField;
+[[vk::binding(36,0)]] StructuredBuffer<float4> wind;
+
 struct Vertex {
     [[vk::location(0)]] float3 position;
     [[vk::location(1)]] float3 normal;
@@ -96,6 +99,34 @@ float4 shadowMain(Vertex v) : SV_Position {
     return float4(lightPoint(positionOf(v)), 1.0);
 }
 
+float2 surfaceSample(int2 at, int2 last) {
+    float2 s = shoreField.Load(int3(clamp(at,0,last),0)).xy;
+    return float2(s.x+s.y, s.y>0 ? 1 : 0);
+}
+
+void displace(int2 at, inout Varying result) {
+    uint w,h;
+    shoreField.GetDimensions(w,h);
+    int2 last = int2(w,h)-1;
+    float2 column = shoreField.Load(int3(at,0)).xy;
+    float2 l = surfaceSample(at-int2(1,0),last);
+    float2 r = surfaceSample(at+int2(1,0),last);
+    float2 b = surfaceSample(at-int2(0,1),last);
+    float2 t = surfaceSample(at+int2(0,1),last);
+    float z = column.x+column.y;
+    if (column.y <= 0) {
+        // Extend the free surface into the bank, never up a dry cliff.
+        float count = l.y+r.y+b.y+t.y;
+        float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y)/max(1,count);
+        z = min(column.x-.01, count>0 ? level : column.x-.01);
+    }
+    result.world.z = wind[0].w + z;
+    result.wetnessOrDepth = z-column.x;
+    float2 slope = float2((r.x-z)*r.y-(l.x-z)*l.y, (t.x-z)*t.y-(b.x-z)*b.y);
+    slope /= max(1,float2(l.y+r.y,b.y+t.y))*wind[0].z;
+    result.normal = normalize(float3(-slope,1));
+}
+
 [shader("vertex")]
 Varying vertexMain(Vertex v) {
     Varying result;
@@ -116,6 +147,9 @@ Varying vertexMain(Vertex v) {
     result.emission = v.emission;
     result.material = v.material;
     result.wetnessOrDepth = v.wetnessOrDepth;
+    if (v.id == 2 && terrainEnabled(1024)) {
+        displace(int2(v.uv), result);
+    }
     float3 rel = result.world - camera.eye;
     float z = dot(rel, camera.forward);
     float depth = camera.farClip * (z - camera.nearClip) / (camera.farClip - camera.nearClip);
@@ -187,10 +221,33 @@ void dressedTimber(Varying input, inout Material mat) {
     }
 }
 
+// Interpolate the same triangle diagonal as the indexed surface. Exclude
+// never-wetted corners from the contact plane, even on a steep face.
+float3 contact(int2 at) {
+    float4 cell = shoreField.Load(int3(at,0));
+    return float3(cell.z,cell.w,1) * (cell.w > 0 ? 1 : 0);
+}
+
+float shoreFilm(float3 p) {
+    float4 grid = wind[0];
+    float2 q = (p.xy-grid.xy)/grid.z-.5;
+    uint w,h;
+    shoreField.GetDimensions(w,h);
+    if (any(q<0) || any(q>float2(w-1,h-1))) return 0;
+    int2 a = min(int2(q),int2(w-2,h-2));
+    float2 f = q-float2(a);
+    float3 history = contact(a)*(1-max(f.x,f.y)) + contact(a+1)*min(f.x,f.y)
+        + contact(a+(f.x>f.y ? int2(1,0) : int2(0,1)))*abs(f.x-f.y);
+    return (p.z-grid.w-.001)*history.z <= history.x ? history.y : 0;
+}
+
 Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
-    if (input.id == 1) {
+    if (input.id == 6) {
+        mat.base = landscape(input.world, mat.normal, mat.base, 0, 0, mat.rough, rock, true);
+        if (!enabled(8)) mat.normal = n;
+    } else if (input.id == 1) {
         if (enabled(1)) mat = groundMaterial(input.world, n);
         else if (terrainEnabled(1)) {
             wet = terrainEnabled(4) ? smoothstep(0, 1, input.wetnessOrDepth) : 0;
@@ -235,6 +292,13 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         mat.base *= modelColor.Sample(linearSampler, input.uv).rgb;
     } else if (abs(input.tangent.w) > .5) {
         mat = scanMaterial(input.uv, n, input.tangent);
+    }
+    if (terrainEnabled(1024) && terrainEnabled(4) &&
+        (input.id == 1 || input.id == 6 || input.tangent.w < -3.5 || abs(input.tangent.w)==1)) {
+        float film = shoreFilm(input.world);
+        wet = max(wet, film);
+        mat.base *= 1-.64*film;
+        mat.rough = lerp(mat.rough, min(mat.rough,.135),film);
     }
     if (!frontFace) {
         n = -n;
@@ -283,7 +347,7 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
     o.id = input.id;
     // Fixed surface IDs have no placement bits. Keep the two UNORM masks in
     // this sample-zero integer target, independent of geometry, AO and HDR.
-    if (terrainEnabled(1) && input.id == 1) {
+    if (terrainEnabled(1) && (input.id == 1 || input.id == 6)) {
         o.id |= uint(round(saturate(wet) * 255)) << 8;
         if (terrainEnabled(2)) o.id |= uint(round(saturate(rock) * 255)) << 16;
     }

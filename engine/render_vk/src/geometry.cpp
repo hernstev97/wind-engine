@@ -9,6 +9,7 @@
 #include <numeric>
 #include <set>
 #include <utility>
+#include <wind/nature/overwash.hpp>
 #include <wind/placement/bridge_assembly.hpp>
 
 namespace wind::render {
@@ -351,7 +352,7 @@ struct Builder {
 Geometry geometry(const Frame& data, const assets::Scan* scan) {
   const auto& snapshot = data.snapshot;
   const auto* model = data.model.get();
-  const bool water = data.terrain.water;
+  const bool water = data.terrain.water && !data.overwash;
   if (auto status = validate_placements(snapshot, model); !status) {
     throw Failure{std::move(status)};
   }
@@ -368,6 +369,11 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
   builder.scene.vertices.reserve(count + 8192 * snapshot.placements.size() +
                                  (data.robot.asset ? data.robot.asset->vertices.size() : 0));
   for (const auto& chunk : snapshot.chunks) {
+    builder.id = !chunk->triangles.empty() && chunk->triangles.front().material_id == rock_id &&
+                         std::ranges::all_of(chunk->triangles,
+                                             [](const auto& t) { return t.material_id == rock_id; })
+                     ? rock_id
+                     : terrain_id;
     // Fit a sphere to this mesh alone, including vertical relief and overhangs.
     Vec3 low = chunk->positions.front();
     Vec3 high = low;
@@ -511,6 +517,28 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
     }
     draw.count = static_cast<std::uint32_t>(indices.size()) - draw.first;
   }
+  if (data.overwash && data.terrain.water) {
+    const auto& g = data.overwash->grid;
+    const auto first = static_cast<std::uint32_t>(indices.size());
+    builder.id = water_id;
+    builder.origin = {};
+    for (std::uint32_t y = 0; y < g.rows; ++y) {
+      for (std::uint32_t x = 0; x < g.columns; ++x) {
+        builder.add({static_cast<float>(g.origin_m.x + (x + .5) * g.cell_m),
+                     static_cast<float>(g.origin_m.y + (y + .5) * g.cell_m), 0},
+                    z_axis, pool);
+        builder.scene.vertices.back().uv = {static_cast<float>(x), static_cast<float>(y)};
+        if (x && y) {
+          const auto b = static_cast<std::uint32_t>(builder.scene.vertices.size() - 1);
+          const auto a = b - static_cast<std::uint32_t>(g.columns);
+          indices.insert(indices.end(), {a - 1, a, b, a - 1, b, b - 1});
+        }
+      }
+    }
+    // The flight-local bounding sphere is filled from the current field.
+    builder.scene.draws.push_back(
+        {{}, 0, first, static_cast<std::uint32_t>(indices.size()) - first, 0, 0});
+  }
   return std::move(builder.scene);
 }
 
@@ -537,7 +565,8 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
       (landscape ? 1U : 0U) | (frame_data.terrain.triplanar ? 2U : 0U) |
       (frame_data.terrain.wetness ? 4U : 0U) | (frame_data.terrain.refraction ? 32U : 0U) |
       (frame_data.terrain.absorption ? 64U : 0U) | (frame_data.terrain.caustics ? 128U : 0U) |
-      (frame_data.terrain.meniscus ? 256U : 0U) | (frame_data.terrain.water ? 512U : 0U);
+      (frame_data.terrain.meniscus ? 256U : 0U) | (frame_data.terrain.water ? 512U : 0U) |
+      (frame_data.overwash && frame_data.terrain.water ? 1024U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};

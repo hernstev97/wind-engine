@@ -356,7 +356,7 @@ void Device::retire() const {
     check(status, "Poll frame fence");
   }
   std::array<std::uint64_t, query_count> stamps{};
-  const auto queries = current().time_grass ? query_count : Metrics::pass_count + 4;
+  const auto queries = current().time_grass ? query_count - 1 : Metrics::pass_count + 4;
   check(vkGetQueryPoolResults(handle, current().times, 0, queries, sizeof(stamps), stamps.data(),
                               sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
         "Read timestamps");
@@ -366,6 +366,13 @@ void Device::retire() const {
     return static_cast<double>((stamps[end] - stamps[begin]) & mask) * period_ms;
   };
   metrics.gpu_ms = ms(0, 7);
+  metrics.field_upload_ms = 0;
+  if (current().time_field) {
+    check(vkGetQueryPoolResults(handle, current().times, 14, 1, sizeof(stamps[14]), &stamps[14],
+                                sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
+          "Read field timestamp");
+    metrics.field_upload_ms = ms(0, 14);
+  }
   metrics.resolve_display_ms = ms(10, 7);
   for (std::size_t i = 0; i < metrics.pass_ms.size(); ++i) {
     metrics.pass_ms[i] = ms(i, i + 1);
