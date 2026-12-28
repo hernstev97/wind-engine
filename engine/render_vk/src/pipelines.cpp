@@ -62,19 +62,20 @@ constexpr auto sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 constexpr auto buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
-constexpr std::array types{
-    buffer,  buffer,  sampled, sampler_type, sampled, sampled, sampled, sampled, sampler_type,
-    storage, sampled, buffer,  buffer,       sampled, sampled, storage, sampled, sampled,
-    sampled, storage, storage, storage,      sampled, sampled, sampled, buffer,  sampled,
-    buffer,  buffer,  buffer,  buffer,       buffer,  buffer,  sampled, sampled, sampled,
-    buffer,  sampled, buffer,  sampled,      storage, sampled, sampled, sampled, buffer};
+constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled, sampled, sampled,
+                           sampled, sampler_type, storage, sampled,      buffer,  buffer,  sampled,
+                           sampled, storage,      sampled, sampled,      sampled, storage, storage,
+                           storage, sampled,      sampled, sampled,      buffer,  sampled, buffer,
+                           buffer,  buffer,       buffer,  buffer,       buffer,  sampled, sampled,
+                           sampled, buffer,       sampled, buffer,       sampled, storage, sampled,
+                           sampled, sampled,      buffer,  sampled,      sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if ((i >= 2 && i <= 7) || i == 24 || i == 26 || (i >= 33 && i <= 37)) {
+    if (i >= 45 || (i >= 2 && i <= 7) || i == 24 || i == 26 || (i >= 33 && i <= 37)) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 8 || i == 10 || i == 12 || i == 25) {
@@ -203,6 +204,12 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   buffers[44] = {mesh.sph && mesh.sph->bands() ? mesh.sph->bands() : mesh.bounds.handle, 0,
                  VK_WHOLE_SIZE};
   image(43, mesh.field ? mesh.field->image : mesh.waves ? mesh.waves->image : sky);
+  for (std::size_t i = 0; i < 2; ++i) {
+    image(45 + i, river_ ? river_->maps[i] : sky);
+    if (!river_) {
+      images[45 + i].imageView = sky.array_view;
+    }
+  }
   if (slot.history.handle) {
     static_assert(Device::flight_count == 2);
     image(39, (&slot == &frames_[0] ? frames_[1] : frames_[0]).history);
@@ -211,11 +218,10 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
     image(42, colors[1]);
   }
   if (!slot.history.handle) {
-    writes[39] = writes[43];
-    writes[40] = writes[44];
+    std::copy_n(writes.begin() + 43, 4, writes.begin() + 39);
   }
-  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : 41U, writes.data(), 0,
-                         nullptr);
+  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : writes.size() - 4,
+                         writes.data(), 0, nullptr);
 }
 
 void ScenePass::pipelines() {
@@ -282,7 +288,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 16> handles{};
+    std::array<VkPipeline, 17> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -292,10 +298,10 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
   } pending{gpu.handle};
   auto& next = pending.handles;
-  const std::array targets{&composite_,      &ao_,           &cull_,          &sky_pipeline_,
-                           &projection_,     &sun_,          &shade_,         &reflect_,
-                           &grass_draw_,     &grass_shadow_, &grass_cull_,    &grass_compact_,
-                           &water_pipeline_, &temporal_,     &mist_pipeline_, &lake_pipeline_};
+  const std::array targets{
+      &composite_,      &ao_,       &cull_,          &sky_pipeline_,  &projection_, &sun_,
+      &shade_,          &reflect_,  &grass_draw_,    &grass_shadow_,  &grass_cull_, &grass_compact_,
+      &water_pipeline_, &temporal_, &mist_pipeline_, &lake_pipeline_, &river_depth_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -309,6 +315,9 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     next[11] = compute_pipeline(names[13], code[13]);
     graphics_pipeline(Pass::water, next[12], code[5], code[14]);
     graphics_pipeline(Pass::lake, next[15], code[5], code[14]);
+    if (river_depth_) {
+      graphics_pipeline(Pass::river_depth, next[16], code[5], code[7]);
+    }
     if (mist_pipeline_) {
       graphics_pipeline(Pass::mist, next[14], code[5], code[14]);
     }
@@ -331,7 +340,8 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   const bool shadow_only = pass == Pass::shadow || pass == Pass::grass_shadow;
   const bool grass = pass == Pass::grass || pass == Pass::grass_shadow;
   const bool liquid = pass == Pass::lake || pass == Pass::water || pass == Pass::mist;
-  const bool main_view = pass == Pass::scene || pass == Pass::grass || liquid;
+  const bool main_view =
+      pass == Pass::scene || pass == Pass::river_depth || pass == Pass::grass || liquid;
   const bool reflection = pass == Pass::reflection;
   if (grass && vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::grassShadow)
@@ -427,6 +437,11 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                            VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
                            VK_COLOR_COMPONENT_A_BIT;
   }
+  if (pass == Pass::river_depth) {
+    for (auto& color : blend) {
+      color.colorWriteMask = 0;
+    }
+  }
   if (pass == Pass::mist) {
     // Mist attenuates direct radiance without stamping a disc into the receiver's
     // normal, AO, depth or indirect lighting. Preserve its ID for temporal rejection.
@@ -453,7 +468,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   auto pipeline =
       info<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);
   pipeline.pNext = &rendering;
-  pipeline.stageCount = shadow_only ? 1U : 2U;
+  pipeline.stageCount = (shadow_only || pass == Pass::river_depth) ? 1U : 2U;
   pipeline.pStages = shaders.data();
   pipeline.pVertexInputState = &input;
   pipeline.pInputAssemblyState = &assembly;

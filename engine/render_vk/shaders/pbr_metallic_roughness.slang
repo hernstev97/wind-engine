@@ -3,6 +3,9 @@
 [[vk::binding(6,0)]] Texture2D<float4> groundColor;
 [[vk::binding(7,0)]] Texture2D<float4> groundNormal;
 
+[[vk::binding(45,0)]] Texture2DArray<float4> riverColor;
+[[vk::binding(46,0)]] Texture2DArray<float4> riverNormal;
+
 struct Material {
     float3 base;
     float rough;
@@ -31,7 +34,7 @@ Material scanMaterial(float2 uv, float3 n, float4 tangent) {
 
 // Rotate tangent-space detail onto each projection. Flat maps preserve the
 // interpolated mesh normal, including across vertical and inverted surfaces.
-Material groundMaterial(float3 p, float3 n) {
+Material groundMaterial(float3 p, float3 n, int layer = -1) {
     float3 w = pow(abs(n), 4);
     w /= max(1e-6, w.x + w.y + w.z);
     float3 s = select(n < 0, float3(-1), float3(1));
@@ -41,11 +44,18 @@ Material groundMaterial(float3 p, float3 n) {
     float ao = 0;
     float3 gradient = 0;
     [unroll] for (int i = 0; i < 3; ++i) {
-        float2 uv = float2(dot(p, tangents[i]), -dot(p, bitangents[i])) / 2.17;
+        float2 uv = float2(dot(p, tangents[i]), -dot(p, bitangents[i])) / (layer == 6 ? 1.24 : layer == 7 ? 3.64 : 2.17);
         float2 dx = ddx(uv), dy = ddy(uv);
         if (w[i] > .0001) {
-            base += w[i] * groundColor.SampleGrad(linearSampler, uv, dx, dy);
-            float4 texel = groundNormal.SampleGrad(linearSampler, uv, dx, dy);
+            float4 texel;
+            if (layer >= 0) {
+                float level = max(0,12+.5*log2(max(1e-12,max(dot(dx,dx),dot(dy,dy)))));
+                base += w[i] * riverColor.SampleLevel(linearSampler, float3(uv,layer), level);
+                texel = riverNormal.SampleLevel(linearSampler, float3(uv,layer), level);
+            } else {
+                base += w[i] * groundColor.SampleGrad(linearSampler, uv, dx, dy);
+                texel = groundNormal.SampleGrad(linearSampler, uv, dx, dy);
+            }
             float3 map = texel.xyz * 2 - 1;
             gradient += w[i] * (map.x*tangents[i] + map.y*bitangents[i]) / max(.05, map.z);
             ao += w[i] * texel.a;

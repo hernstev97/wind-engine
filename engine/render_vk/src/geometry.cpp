@@ -9,6 +9,7 @@
 #include <numbers>
 #include <numeric>
 #include <set>
+#include <unordered_map>
 #include <utility>
 #include <wind/nature/overwash.hpp>
 #include <wind/placement/bridge_assembly.hpp>
@@ -350,7 +351,8 @@ struct Builder {
 
 } // namespace
 
-Geometry geometry(const Frame& data, const assets::Scan* scan) {
+Geometry geometry(const Frame& data, const assets::Scan* scan,
+                  std::span<const assets::Rock> rocks) {
   const auto& snapshot = data.snapshot;
   const auto* model = data.model.get();
   const bool water = data.terrain.water && !data.overwash;
@@ -366,6 +368,13 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       fail(3, "INVALID_MESH", "Missing terrain data");
     }
     count += chunk->positions.size() + (water ? 3 * chunk->water.size() : 0);
+  }
+  for (const auto& item : data.river_rocks) {
+    if (item.layer >= rocks.size() || item.lod >= 3 || !(item.scale > 0 && item.scale <= 100) ||
+        !std::isfinite(item.yaw) || !(dot(item.center, item.center) < 1e8F)) {
+      fail(2, "INVALID_MESH", "Invalid river rock");
+    }
+    count += rocks[item.layer].lod(item.lod).size();
   }
   builder.scene.vertices.reserve(count + 8192 * snapshot.placements.size() +
                                  (data.robot.asset ? data.robot.asset->vertices.size() : 0));
@@ -391,6 +400,38 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       radius_squared = std::max(radius_squared, dot(p - center, p - center));
     }
     builder.end_draw(center, std::sqrt(radius_squared));
+  }
+  std::vector<std::vector<std::uint32_t>> rock_indices;
+  for (const auto& item : data.river_rocks) {
+    auto& local = rock_indices.emplace_back();
+    std::unordered_map<std::string_view, std::uint32_t> shared;
+    const auto& rock = rocks[item.layer];
+    const auto c = std::cos(item.yaw), s = std::sin(item.yaw);
+    const auto rotate = [=](Vec3 p) { return Vec3{c * p.x - s * p.y, s * p.x + c * p.y, p.z}; };
+    for (const auto& v : rock.lod(item.lod)) {
+      // Reuse only bit-identical corners, including the tangent sign and
+      // both UV seam coordinates. Keys borrow the immutable loaded scan.
+      const auto key = std::string_view(reinterpret_cast<const char*>(&v), sizeof(v));
+      const auto [it, inserted] =
+          shared.try_emplace(key, static_cast<std::uint32_t>(shared.size()));
+      local.push_back(it->second);
+      if (!inserted) {
+        continue;
+      }
+      const auto pos = item.center + rotate(v.position - rock.proxy.center) * item.scale;
+      const auto t = rotate({v.tangent[0], v.tangent[1], v.tangent[2]});
+      builder.scene.vertices.push_back({pos,
+                                        rotate(v.normal),
+                                        {{1, 1, 1}, 1},
+                                        rock_id,
+                                        {},
+                                        0,
+                                        v.uv,
+                                        {t.x, t.y, t.z, v.tangent[3]},
+                                        float(item.layer)});
+    }
+    builder.end_draw(item.center, item.scale * rock.proxy.radius);
+    builder.scene.solids.push_back({item, rock.proxy});
   }
   add_routes(builder.scene, data);
   builder.first = static_cast<std::uint32_t>(builder.scene.vertices.size());
@@ -511,6 +552,8 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       for (const auto& triangle : snapshot.chunks[i]->triangles) {
         std::ranges::for_each(triangle.indices, corner);
       }
+    } else if (i - snapshot.chunks.size() < rock_indices.size()) {
+      std::ranges::for_each(rock_indices[i - snapshot.chunks.size()], corner);
     } else if (show_robot && i == robot_draw) {
       std::ranges::for_each(data.robot.asset->indices, corner);
     } else {
@@ -590,7 +633,8 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
       (frame_data.water_tier != WaterTier::off ? 2048U : 0U) |
       (frame_data.rapids.foam ? 65536U : 0U) | (frame_data.rapids.falls ? 131072U : 0U) |
       (frame_data.rapids.sediment > 0 ? 262144U : 0U) |
-      (frame_data.rapids.uniform_sediment ? 524288U : 0U);
+      (frame_data.rapids.uniform_sediment ? 524288U : 0U) |
+      (!frame_data.river_rocks.empty() ? 1048576U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};
@@ -611,7 +655,9 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
           frame_data.shadows ? 1U : 0U,
           features,
           toward_light,
-          landscape ? 46.0F : (scanned ? 3.5F : 8.0F),
+          !frame_data.river_rocks.empty() ? 12.F
+          : landscape                     ? 46.0F
+                                          : (scanned ? 3.5F : 8.0F),
           sphere_travel(frame_data.motion_tick),
           terrain_flags};
 }

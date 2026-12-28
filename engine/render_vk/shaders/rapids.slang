@@ -90,7 +90,20 @@ void sphDetail(uint i : SV_DispatchThreadID) {
     float2 offset[3];
     [unroll] for(uint k=0;k<3;++k) {
         uint b = (k+slice*3)*n;
-        offset[k]=charts[i+b];
+        // Filter display coordinates only. The transport slices and the
+        // R16F mass tracer continue to advect at the full solver rate.
+        float2 sum = 0;
+        float weight = 0;
+        [unroll] for (int y=-1;y<=1;++y) {
+            [unroll] for (int x=-1;x<=1;++x) {
+                uint q = indexOf(c+int2(x,y));
+                float a = film[q].y>0 && ground[q].w>0 && abs(ground[i].x-ground[q].x)<.21 ?
+                          (2-abs(x))*(2-abs(y)) : 0;
+                sum += charts[q+b]*a;
+                weight += a;
+            }
+        }
+        offset[k] = weight>0 ? sum/max(weight,1) : charts[i+b];
         float2 dx = (charts[indexOf(c+int2(1,0))+b]-charts[indexOf(c-int2(1,0))+b])/(2*p.dx)+float2(1,0);
         float2 dy = (charts[indexOf(c+int2(0,1))+b]-charts[indexOf(c-int2(0,1))+b])/(2*p.dx)+float2(0,1);
         // Spectral radius of Green strain (D^T D-I)/2.
@@ -222,7 +235,7 @@ void sphSheet(uint i : SV_DispatchThreadID) {
                     // can anchor this edge. Keep open edges in free flight.
                     float bank = ground[indexOf(at+side*(d+5)*along)].x;
                     float nearBank = smoothstep(-.18,-.03,bank-h);
-                    edge += float2(along)*side*(1-smoothstep(1,9,d))*nearBank;
+                    edge = float2(side*(1-smoothstep(1,9,d)),nearBank);
                     break;
                 }
             }

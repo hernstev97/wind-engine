@@ -136,6 +136,24 @@ void displace(int2 at, inout Varying result) {
     float2 r = surfaceSample(at+int2(1,0),last);
     float2 b = surfaceSample(at-int2(0,1),last);
     float2 t = surfaceSample(at+int2(0,1),last);
+    // Extrapolate the fluid head over the last few cells of a convex
+    // obstacle. The reconstructed head can lie above the solid sill here.
+    // Avoid joining that head to the bottom of the rock with vertical fins.
+    if (terrainEnabled(1048576) && column.x > wind[2].x-.14) {
+        float head = 0, weight = 0;
+        [unroll] for (int j=-3;j<=3;++j) {
+            [unroll] for (int i=-3;i<=3;++i) {
+                float2 s = shoreField.Load(int3(clamp(at+int2(i,j),0,last),0)).xy;
+                float k = s.x<=wind[2].x && s.y>0 && abs(s.x-column.x)<.8 ?
+                          1./(1+i*i+j*j) : 0;
+                head += k*(s.x+s.y);
+                weight += k;
+            }
+        }
+        float blend = smoothstep(wind[2].x-.14,wind[2].x,column.x);
+        float level = weight>0 ? head/max(.001,weight) : min(column.x-.01,wind[2].x);
+        column.y = lerp(column.y,level-column.x,blend);
+    }
     float z = column.x+column.y;
     if (column.y <= 0 && !terrainEnabled(2048)) {
         // Extend the free surface into the bank, never up a dry cliff.
@@ -152,7 +170,7 @@ void displace(int2 at, inout Varying result) {
     if (terrainEnabled(131072) && column.y <= 0) {
         float count = l.y+r.y+b.y+t.y;
         float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y)/max(1,count);
-        if (count > 0 && abs(level-column.x) < .24)
+        if (count > 0 && (terrainEnabled(1048576) || abs(level-column.x) < .24))
             z = min(column.x-.003,level);
     }
     // Estimate a one-sided tangent at a waterfall lip. The pool across
@@ -236,15 +254,17 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
                     lowHead = min(lowHead,q.x+max(0,q.y));
                 }
             }
-            result.crest.z = smoothstep(.5,1.1,length(slope))*
-                             smoothstep(.04,.16,bed-lowHead);
+            float shelf = terrainEnabled(1048576) ? smoothstep(.38,.83,bed-lowHead) : smoothstep(.04,.16,bed-lowHead);
+            result.crest.z = smoothstep(.5,1.1,length(slope))*shelf;
             // Carry the aeration transition upstream of an open face.
             // Distance is interpolated per fragment, including at the last edge.
             [unroll] for (int j=1; j<=6; ++j) {
                 int2 d = int2(j,0);
                 float low = min(min(shoreField[max(0,at-d)].x,shoreField[min(int(w)-1,at+d)].x),
                                 min(shoreField[max(0,at-d.yx)].x,shoreField[min(int(w)-1,at+d.yx)].x));
-                result.crest.x = max(result.crest.x, (7-j)/6. * smoothstep(.26,.55,bed-low-1.5*(j-1)*wind[0].z));
+                float drop = bed-low-1.5*(j-1)*wind[0].z;
+                float aeration = terrainEnabled(1048576) ? smoothstep(.55,1.2,drop) : smoothstep(.26,.55,drop);
+                result.crest.x = max(result.crest.x, (7-j)/6. * aeration);
             }
         }
         result.crest.y = result.uv.x;
@@ -281,7 +301,8 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         // The last connected columns fan out to the bank. Follow the
         // actual solid contour at this flight height, including its overhang
         // in projection. Adjacent strips share their endpoint weight.
-        float2 edge = asfloat(bands.Load2(b+32));
+        float2 margin = asfloat(bands.Load2(b+32));
+        float2 edge = (abs(axis.x)>abs(axis.y) ? float2(0,1) : float2(1,0))*margin.x*margin.y;
         if (lip.w == 0 && v.position.y == 0) {
             uint w,hRows;
             shoreField.GetDimensions(w,hRows);
@@ -321,6 +342,11 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
                 gap = above;
             }
         }
+        // The fall expands laterally as it entrains air. Fray the last
+        // strips with the same launch phase on both sides of a shared vertex.
+        float flutter = .058*sin(s*9+phase*31)+.03*sin(s*21+phase*82);
+        result.world.xy += side*margin.x*smoothstep(.04,.44,t)*flutter;
+        result.crest.x = abs(margin.x);
         result.uv = float2(s,t);
         result.material = float4(lip.xy,section.xy);
         result.normal = normalize(float3(axis*9.81*t,max(.05,length(section.xy))));
@@ -331,7 +357,12 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         float3 center = jet.xyz+float3(wind[0].xy+.5*wind[0].z,wind[0].w);
         float2 motion = float2(dot(camera.right,speed.xyz),dot(camera.up,speed.xyz));
         float2 axis = motion*rsqrt(max(1e-8,dot(motion,motion)));
-        float width = .008+.135*speed.w*speed.w;
+        // A sparse, expanding population of entrained aerosol travels
+        // above the ballistic droplets. Both keep the impact's XY drift.
+        float age = -jet.w;
+        float mist = speed.w > .90 ? 1 : 0;
+        center.z += mist*age*(.66+1.2*frac(speed.w*158.7));
+        float width = lerp(.0025+.012*speed.w*speed.w,.21+.86*age,mist);
         float2 delta = axis*v.position.y*(width+.005*length(motion))
                      + float2(axis.y,-axis.x)*v.position.x*width;
         result.world = center + camera.right*delta.x + camera.up*delta.y;
@@ -473,6 +504,13 @@ float shoreFilm(float3 p, out float immersed) {
         }
         immersed = smoothstep(.003,.035,current-z);
         if (immersed == 1) return 1;
+        if (terrainEnabled(1048576)) {
+            // The scans overhang the field. Read film at the same world Z
+            // on both sides of the contact instead of fitting a plane to it.
+            float near = lerp(columnFilm(a,w,z),columnFilm(a+int2(1,0),w,z),f.x);
+            float far = lerp(columnFilm(a+int2(0,1),w,z),columnFilm(a+1,w,z),f.x);
+            return max(immersed,lerp(near,far,f.y));
+        }
         float4 wx = filmWeights(f.x), wy = filmWeights(f.y);
         float film = 0;
         [unroll] for (int j=0; j<4; ++j)
@@ -492,7 +530,23 @@ float shoreFilm(float3 p, out float immersed) {
 Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
-    if (input.id == 6) {
+    if (terrainEnabled(1048576) && (input.id == 6 || input.id == 1)) {
+        rock = input.id == 6 ? 1 : 0;
+        if (abs(input.tangent.w)==1) {
+            float3 uv = float3(input.uv,input.metal);
+            float level = max(0,12.25+.5*log2(max(1e-12,max(dot(ddx(uv.xy),ddx(uv.xy)),dot(ddy(uv.xy),ddy(uv.xy))))));
+            float4 color = riverColor.SampleLevel(linearSampler,uv,level);
+            float4 map = riverNormal.SampleLevel(linearSampler,uv,level);
+            mat.base = color.rgb;
+            mat.rough = color.a;
+            mat.metal = 0;
+            mat.ao = map.a;
+            float3 t = normalize(input.tangent.xyz-n*dot(n,input.tangent.xyz));
+            if (enabled(8)) mat.normal = mappedNormal(n,t,input.tangent.w,map.xyz);
+        } else {
+            mat = groundMaterial(input.world,n,input.id==6 ? 7 : 6);
+        }
+    } else if (input.id == 6) {
         mat.base = landscape(input.world, mat.normal, mat.base, 0, 0, mat.rough, rock, true);
         if (!enabled(8)) mat.normal = n;
     } else if (input.id == 1) {
@@ -545,9 +599,29 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         (input.id == 1 || input.id == 6 || input.tangent.w < -3.5 || abs(input.tangent.w)==1)) {
         float immersed;
         float film = shoreFilm(input.world,immersed);
+        if (terrainEnabled(1048576) && input.id==6) {
+            // Extend the dark wet fringe above wetted neighbours on steep
+            // faces, where the vertical column alone cannot see the splash.
+            float2 q = (input.world.xy-wind[0].xy)/wind[0].z-.5;
+            uint w,h;
+            shoreField.GetDimensions(w,h);
+            float spray = 0;
+            [unroll] for (int j=0;j<4;++j) {
+                int2 at = int2(round(q)) + int2(j<2 ? 0 : 7, j<2 ? 7 : 0)*(j%2!=0 ? 1 : -1);
+                if (all(at>=0) && all(at<int(w))) {
+                    float2 cell = shoreField.SampleLevel(linearSampler,(float2(at)+.5+q-round(q))/float2(w,h),0).xy;
+                    float rise = input.world.z-wind[0].w-cell.x-cell.y;
+                    if (cell.x>wind[2].x) continue;
+                    spray = max(spray, smoothstep(.01,.08,cell.y)*(1-smoothstep(.04,.32,rise)));
+                }
+            }
+            film = max(film,.94*spray);
+            mat.base *= lerp(.74,.37,film);
+            mat.normal = normalize(lerp(mat.normal,n,.58*film));
+        }
         wet = max(wet, film);
         mat.base *= 1-.64*film;
-        mat.rough = lerp(mat.rough, min(mat.rough,.135),film*(1-immersed));
+        mat.rough = lerp(mat.rough, min(mat.rough,terrainEnabled(1048576) ? .24 : .135),film*(1-immersed));
     }
     if (!frontFace) {
         n = -n;
@@ -589,6 +663,12 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
     Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
     float3 indirect = indirectBrdf(mat,input.world,v);
+    if (terrainEnabled(1048576) && input.id==6 && wet>0) {
+        float3 r = reflect(-v,mat.normal);
+        float sky = smoothstep(-.17,.54,r.z);
+        direct += sky*wet*fresnel(float3(.043),saturate(dot(mat.normal,v)))*
+                  skyIrradiance(zenith)/pi;
+    }
     if (input.id == 1 && (!terrainEnabled(512) || input.wetnessOrDepth <= 1))
         brushRing(input.world, direct, indirect);
     Output o;

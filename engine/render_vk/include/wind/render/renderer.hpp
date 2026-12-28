@@ -119,6 +119,21 @@ struct RobotFrame {
   std::span<const RigidTransform> joints;
 };
 
+// Layer order shared by the verified upload, scan instances and capture evidence.
+inline constexpr std::array river_materials{"boulder_01",
+                                            "namaqualand_boulder_03",
+                                            "namaqualand_boulder_04",
+                                            "namaqualand_boulder_06",
+                                            "rock_07",
+                                            "rock_09",
+                                            "ganges_river_pebbles",
+                                            "mossy_rock"};
+struct RiverRock {
+  unsigned layer, lod;
+  world::Vec3 center; // world position of the local proxy center
+  float scale, yaw;
+};
+
 struct Rapids {
   bool foam{}, falls{};
   float sediment{};        // Suspended fraction, 0..1
@@ -151,6 +166,8 @@ struct Frame {
   bool spray{true};
   std::span<const world::Vec3> flow_queries{}; // XY only, returned on flight retirement
   Rapids rapids{};
+  // Immutable for the snapshot revision, like the water seed.
+  std::span<const RiverRock> river_rocks{};
   bool freeze_at_preset{}; // Software pause source at the startup dimensions.
 };
 

@@ -222,9 +222,18 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float r2 = dot(input.uv,input.uv);
         float coverage = saturate(1-r2);
         float age = -input.metal;
-        float opacity = lerp(.30,.028,input.emission)*coverage*coverage*
-                        smoothstep(0,.04,age)*(1-smoothstep(.15,.42,age));
-        if(opacity<.001) { mask=0; return (Output)0; }
+        float mist = input.emission > .90 ? 1 : 0;
+        float gap = viewZ(bedDepth[int2(input.position.xy)])-dot(input.world-camera.eye,camera.forward);
+        float soft = smoothstep(0,lerp(.018,.28,mist),gap);
+        float opacity = lerp(.29,.0065,mist)*coverage*coverage*soft*
+                        smoothstep(0,.045,age)*(1-smoothstep(.13,.46,age));
+        if (mist>0) {
+            float2 q = input.world.xy+input.world.z*float2(.7,1.3);
+            float3 billow = field(q*4.6-float2(.6,2.1)*wind[1].z);
+            float cloud = field(q*17+billow.yz*.72-float2(2.4,6.1)*wind[1].z).x;
+            opacity *= .28+1.23*smoothstep(.22,.78,.62*billow.x+.38*cloud);
+        }
+        if(opacity<.0007) { mask=0; return (Output)0; }
         float3 light = skyIrradiance(zenith)+sunlight[9].rgb*saturate(camera.towardLight.z);
         Output o = (Output)0;
         o.direct = float4(float3(.64,.77,.8)*light/pi,opacity);
@@ -233,30 +242,59 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     }
     if (localField && input.id==9) {
         float t = input.uv.y;
+        // A short hop at a scan is already covered by the reconstructed
+        // run-up. Avoid stretching an entire crest across a sub-cell step.
+        if (terrainEnabled(1048576) && input.tangent.z<.24) { mask=0; return (Output)0; }
         float2 f = float2(input.uv.x,t-wind[1].z);
-        float3 broad = field(f*float2(6,4));
-        float2 drift = float2(input.world.x+input.world.y,input.world.z);
-        float3 billow = field(drift*float2(6,4)+broad.x*.5);
-        float2 warped = f + float2(.029,.032)*broad.yz + .013*billow.yz;
-        float3 streak = field(warped*float2(26,9));
-        float3 fine = field(warped*float2(88,16)+streak.x*.63);
-        float3 lace = field(warped*float2(212,19)+fine.x*.6);
-        float3 spray = field(drift*float2(49,31)+streak.x*.41);
-        float mix = dot(float4(broad.x,streak.x,fine.x,lace.x),float4(.23,.24,.15,.11))
-                    +.14*billow.x+.13*spray.x;
-        float air = smoothstep(.005,.48,t+.37*(mix-.5));
-        float impact = smoothstep(input.tangent.z-.19,input.tangent.z,t+.1*(fine.x-.5));
+        // t is the reconstructed flight time. Constant phase travels
+        // with the launch velocity and accelerates by g along the sheet.
+        float3 plume = field(f*float2(3.2,2.4));
+        float3 warp = field(f*float2(8,5)+.37*plume.yz);
+        float2 ribbon = f+float2(.024,.012)*plume.yz+.009*warp.yz;
+        float2 crossflow = float2(input.world.x+input.world.y,input.world.z);
+        float3 eddy = field(crossflow*float2(8,5)+float2(0,wind[1].z*6));
+        ribbon.x += .017*eddy.y*smoothstep(.03,.46,t);
+        float3 cord = field(ribbon*float2(18,6));
+        float3 thread = field(ribbon*float2(78,13)+.67*cord.x);
+        float3 lace = field(ribbon*float2(187,21)+thread.x);
+        float impact = smoothstep(input.tangent.z-.21,input.tangent.z,t+.14*(eddy.x-.5));
+        float fall = smoothstep(.015,.38,t+.1*(warp.x-.5));
         float3 lateral = float3(input.tangent.xy,0);
-        float3 n = normalize(input.normal + lateral*(.22*broad.y+.15*streak.y+.08*fine.y));
+        float3 n = normalize(input.normal + lateral*(.17*warp.y+.12*cord.y+.07*thread.y));
         float3 v = normalize(camera.eye-input.world);
-        float3 light = skyIrradiance(n)+sunlight[9].rgb*(.5+.45*saturate(dot(n,camera.towardLight)));
+        float back = pow(saturate(dot(-v,camera.towardLight)),4);
+        float3 light = skyIrradiance(n)+sunlight[9].rgb*(.43+.4*saturate(dot(n,camera.towardLight))+.32*back);
         float3 sky = horizon(reflect(-v,n));
-        float fresnelWeight = .05+.83*pow(1-saturate(dot(v,n)),5);
-        float3 glass = lerp(float3(.038,.076,.086)*light/pi,sky,fresnelWeight);
-        float white = smoothstep(.14,.81,mix);
-        float3 bubbles = float3(.75,.89,.92)*light*(.22+.89*white)/pi;
-        float density = saturate(air*(.26+white)+impact*.53);
+        float fresnelWeight = .05+.72*pow(1-saturate(dot(v,n)),5);
+        // Composite the two optical depths against the actual opaque
+        // snapshot. Do not fetch a displaced tap across a foreground edge.
+        int2 at = int2(input.position.xy);
+        float3 wall = bedDirect[at].rgb+bedIndirect[at].rgb;
+        float3 glass = lerp(wall*float3(.72,.86,.89)+float3(.011,.02,.023)*light/pi,sky,fresnelWeight);
+        float core = smoothstep(.30,.73,.58*plume.x+.42*warp.x);
+        float filament = smoothstep(.27,.75,.49*cord.x+.35*thread.x+.16*lace.x);
+        float3 spray = field(crossflow*float2(46,27)+.6*eddy.yz+float2(0,wind[1].z*14));
+        float secondary = field(float2(f.x*32+eddy.x, f.y*9+spray.x)).x;
+        float3 atom = field(crossflow*float2(93,56)+spray.yz*.54+float2(0,wind[1].z*19));
+        float scatter = .31*eddy.x+.37*spray.x+.32*atom.x;
+        float3 spindrift = field(float2(f.x*13+2*plume.x,f.y*7)+spray.yz*.19);
+        float cloud = field(crossflow*float2(23,16)+.54*spindrift.yz+float2(0,wind[1].z*10)).x;
+        float edge = 1-smoothstep(.04,.97,input.crest.x+scatter-.46)*smoothstep(.025,.19,t);
+        float holes = smoothstep(.24,.69,.34*core+.24*filament+.26*scatter+.16*cloud);
+        float dissolve = saturate(edge + .78*(scatter-.5)*input.crest.x);
+        if (dissolve<.055 && t>.15) { mask=0; return (Output)0; }
+        filament = smoothstep(.23,.89,filament*.66+.34*spray.x);
+        float depth = (.04+.96*holes)*(.015+core*.96+filament*.84+.26*secondary)*(.13+.87*fall);
+        float density = 1-exp(-depth-.56*impact);
+        float3 bubbles = float3(.78,.89,.92)*light*(.28+.28*thread.x+.18*lace.x+.53*scatter)/pi;
+        float veil = smoothstep(.25,.78,.34*scatter+.34*spindrift.x+.32*cloud)*fall;
         float3 shade = lerp(glass,bubbles,density);
+        shade = lerp(shade,light*float3(.68,.75,.77)/pi,veil*(.45+.23*impact));
+        shade = lerp(wall,shade,smoothstep(.015,.83,dissolve));
+        // Diffuse spray at the receiving surface follows every landing
+        // strip, including impacts partly occluded by the far bank.
+        float boil = smoothstep(.54,.97,t/max(input.tangent.z,.01)+.18*(cloud-.5));
+        shade = lerp(shade,light*float3(.65,.74,.77)/pi,boil*(.22+.42*scatter));
         float3 geometric = n;
         float3 indirect = 0;
         float4 material = float4(lerp(float3(.055,.13,.14),float3(.75,.89,.92),density),.13+.47*density);
@@ -329,19 +367,41 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
             if(terrainEnabled(65536)) {
                 float2 offset[3] = {input.material.xy,input.material.zw,input.uv};
                 float3 noise = 0;
+                float web = 0, pores = 0;
+                float3 capillary = 0;
                 [unroll] for(int k=0;k<3;++k) {
                     float w = (1-cos(2*pi*(wind[1].x-k/3.)))/3;
+                    // Break up long straight triangle edges in the advected
+                    // charts with a ripple carried by the same parcel.
                     float2 xy = input.world.xy+offset[k];
+                    xy += .009*field(24*xy+.53*field(8*xy).yz).yz;
                     // Taper sub-frame wavelengths against the 60 Hz transport rate.
                     float2 fine = rotatePlane(xy);
-                    noise += w*(field(6*xy)+.6*field(13*fine)+.21*field(28*xy));
+                    float3 swirl = field(6*xy);
+                    float3 fold = field(13*fine+.21*swirl.yz);
+                    noise += w*(swirl+.6*fold+.21*field(28*xy));
+                    // Two advected cellular films. Filter the rims at the
+                    // screen footprint before cross-fading the three charts.
+                    float3 micro = field(49*fine+.53*fold.yz);
+                    float3 fizz = field(137*xy+.83*micro.yz);
+                    capillary += w*(micro+.63*fizz);
+                    float2 p = 38*fine+.84*swirl.yz+.42*fold.yz+.26*micro.yz+.11*fizz.yz;
+                    float rim = fracture(p);
+                    float width = clamp(pixel*9,.015,.19);
+                    web += w*(1-smoothstep(.048,.094+width,rim));
+                    pores += w*(1-smoothstep(.031,.084+width,fracture(rotatePlane(p)*2.65)));
                 }
                 strength = input.tangent.w*shore*(1-smoothstep(.009,.055,pixel));
                 n = normalize(n+float3(noise.yz*.103*strength,0));
-                float air = pow(saturate(input.tangent.x),.65);
-                float lace = field(input.world.xy*44+noise.x*.62).x;
-                float cover = smoothstep(.16,1.02,air+(noise.x-.88)*1.06*input.tangent.w);
-                froth = shore*cover*saturate(input.tangent.x*17)*(.51+.49*lace);
+                float air = pow(saturate(input.tangent.x),.61);
+                float grain = capillary.x-.815;
+                float body = air+(noise.x-.91)*.66+.31*grain;
+                float churn = saturate(input.tangent.w+.2);
+                n = normalize(n+float3((noise.yz*.053+capillary.yz*.054)*shore,0));
+                float lace = smoothstep(.12,.58,web+.46*pores);
+                float cover = smoothstep(.29,.64,body+.18*(lace-.4));
+                froth = shore*cover*saturate(input.tangent.x*19)*
+                        saturate(.32+.19*churn*lace+.27*smoothstep(.51,.91,body)+.18*pores+.31*grain);
             }
         }
     } else {
@@ -370,6 +430,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     // component also crosses the downwelling leg before reaching the bed.
     float3 sigma = terrainEnabled(64) ? float3(.93,.442,.316) : 0;
     const float extinction = .69314718*sediment;
+    if (fieldEnabled(1048576)) sigma *= float3(1.76,1.58,1.44);
     sigma += extinction;
     float3 T = exp(-sigma * bed.path*fade);
     float down = 1.333 / sqrt(1.333*1.333-1+camera.towardLight.z*camera.towardLight.z);
@@ -392,9 +453,11 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     // screen-space ground AO off that lobe, especially at the shaded bank.
     direct += volume*(1-T)*(1-F) + F*env;
     float rough = fieldEnabled(1024) ? sqrt(.082*.082+.084*bend) : .082+.094*strength;
-    if(fieldEnabled(65536)) rough = max(rough,.15);
+    if(fieldEnabled(65536)) rough = max(rough,.205);
     Material mat = {float3(0),rough,0,n,1};
-    direct += directBrdf(mat,v,camera.towardLight,waterF0)*beam*fade;
+    float3 glint = directBrdf(mat,v,camera.towardLight,waterF0)*beam*fade;
+    if (fieldEnabled(1048576)) glint /= 1+.81*glint;
+    direct += glint;
     if (!fieldEnabled(1024) && terrainEnabled(256) && bed.column < .065) {
         float line = smoothstep(.001,.012,bed.column)*(1-smoothstep(.012,.065,bed.column));
         float lace = field(input.world.xy*18 - wind[0].xy*(wind[0].z*.6)).x;
@@ -413,6 +476,9 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     }
     if(fieldEnabled(65536)) {
         float3 bubbles = float3(.72,.83,.85)*(diffuse+beam*camera.towardLight.z)/pi;
+        float boil = saturate(input.tangent.y)*saturate(froth);
+        bubbles += .06*boil*sunlight[9].rgb/pi;
+        bubbles *= .65+.43*saturate(dot(n,camera.towardLight));
         direct = lerp(direct,bubbles,froth);
         indirect *= 1-froth;
     }

@@ -793,6 +793,9 @@ synchronization validation. All of these commands are offscreen.
 set -e
 export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
 tool=build/release/bin/rendercheck
+# Cook the pinned CC0 inputs locally before the first run.
+python3 scripts/setup_pbr.py --group all
+python3 -B scripts/test_rapids.py
 out=runs/rapids
 python3 scripts/wind_doctor.py
 $tool rapids --headless views "$out/views"
@@ -805,6 +808,23 @@ for n in 1 2 3; do
 done
 python3 scripts/check_rapids.py "$out" --out "$out" --timings "$out"/perf-{1,2,3}
 ```
+
+Rapids requires the six WIND-26 rock scans, Ganges river pebbles and
+mossy rock in the local asset cache. The river instance list, including
+LOD, centre, scale and yaw, is part of the immutable scene revision.
+Use a new revision and restart at tick zero after moving a proxy. The
+seed uses the convex proxy and the solver uses the contour of the same
+transformed triangles. The offscreen edit records readback and decoded
+PNG latency separately. It does not measure a window presentation.
+
+Use `pilot` for the three 1080p views without running the full proof.
+Use `preview` for the 1920 × 1080 version of the demo. Both demo sizes
+write the final 240 ID frames to `mask.u8`. The 720p checker tracks
+spray (10) leaving rock (6) that stays clear for five frames. It rejects
+a residual above 20 RGB levels on both first frames relative to the
+last two stable dark frames. It also checks for 16 consecutive frames
+alternating by at least 50 luma levels at a held camera. These are
+specific artifact detectors, not a substitute for inspecting the film.
 
 The movie and control contain 480 RGBA8 frames, 1280 × 720 at 60 Hz after
 60 warmup ticks. The camera pans for two seconds, holds for four and

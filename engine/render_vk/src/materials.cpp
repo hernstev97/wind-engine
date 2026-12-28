@@ -13,6 +13,66 @@
 #include <utility>
 
 namespace wind::render::detail {
+void ScenePass::load_river() {
+  auto next = std::make_unique<River>(gpu);
+  const auto root = asset_root_ / "imported";
+  for (std::size_t i = 0; i < next->rocks.size(); ++i) {
+    if (auto status = assets::load_rock(root, river_materials[i], next->rocks[i]); !status) {
+      throw Failure{std::move(status)};
+    }
+  }
+  constexpr auto layers = river_materials.size();
+  next->transfer = std::make_unique<Buffer>(gpu);
+  next->transfer->create(2 * layers * assets::map_bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                         Buffer::Memory::host_cached);
+  auto* dst = static_cast<char*>(next->transfer->mapped);
+  for (std::size_t m = 0; m < 2; ++m) {
+    std::array<std::future<world::Status>, layers> reads;
+    for (std::size_t i = 0; i < layers; ++i) {
+      reads[i] = std::async(std::launch::async, [&, m, i] {
+        return assets::load_nature_map(
+            root, river_materials[i], m != 0,
+            {dst + (m * layers + i) * assets::map_bytes, assets::map_bytes});
+      });
+    }
+    for (auto& read : reads) {
+      if (auto status = read.get(); !status) {
+        throw Failure{std::move(status)};
+      }
+    }
+    next->maps[m].create(m == 0 ? VK_FORMAT_R8G8B8A8_SRGB : rgba8,
+                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         {assets::resolution, assets::resolution}, VK_SAMPLE_COUNT_1_BIT,
+                         assets::mip_count, layers);
+  }
+  check(vmaFlushAllocation(gpu.allocator, next->transfer->allocation, 0, VK_WHOLE_SIZE),
+        "Flush river materials");
+  river_ = std::move(next);
+}
+
+void ScenePass::upload_river() {
+  if (!river_ || !river_->transfer) {
+    return;
+  }
+  VkDeviceSize offset = 0;
+  for (auto& image : river_->maps) {
+    std::array<VkBufferImageCopy, river_materials.size() * assets::mip_count> copies{};
+    for (std::uint32_t i = 0; i < copies.size(); ++i) {
+      const auto mip = i % assets::mip_count;
+      const auto side = assets::resolution >> mip;
+      copies[i].bufferOffset = offset;
+      copies[i].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, i / assets::mip_count, 1};
+      copies[i].imageExtent = {side, side, 1};
+      offset += VkDeviceSize{side} * side * 4;
+    }
+    image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdCopyBufferToImage(gpu.cmd(), river_->transfer->handle, image.handle, image.layout,
+                           copies.size(), copies.data());
+    image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  frames_[gpu.index].river_upload = std::move(river_->transfer);
+}
+
 void ScenePass::load_materials() {
   auto next = std::make_unique<Materials>(gpu);
   if (auto result = assets::load(asset_root_, next->package); !result) {

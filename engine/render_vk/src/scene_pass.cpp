@@ -90,9 +90,9 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {lake_pipeline_, water_pipeline_, mist_pipeline_, shade_, sun_, reflect_,
-                        cull_, sky_pipeline_, projection_, ao_, composite_, temporal_, grass_draw_,
-                        grass_shadow_, grass_cull_, grass_compact_}) {
+  for (auto pipeline : {river_depth_, lake_pipeline_, water_pipeline_, mist_pipeline_, shade_, sun_,
+                        reflect_, cull_, sky_pipeline_, projection_, ao_, composite_, temporal_,
+                        grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -118,7 +118,7 @@ void ScenePass::init(const Options& options) {
   asset_root_ = options.asset_root;
   constexpr VkImageUsageFlags sampled_storage =
       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-  sky.create(hdr, sampled_storage, sky_extent);
+  sky.create(hdr, sampled_storage, sky_extent, VK_SAMPLE_COUNT_1_BIT, 1, 1, true);
   coefficients.create(sizeof(float) * 11U * 4U, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                       Buffer::Memory::local);
   shadow.create(depth_format,
@@ -290,7 +290,13 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (has_scan(frame.snapshot) && !materials_) {
     load_materials();
   }
-  auto scene = geometry(frame, materials_ ? &materials_->package.rock : nullptr);
+  if (!frame.river_rocks.empty() && !river_) {
+    load_river();
+    graphics_pipeline(Pass::river_depth, river_depth_);
+  }
+  auto scene = geometry(frame, materials_ ? &materials_->package.rock : nullptr,
+                        river_ ? std::span<const assets::Rock>(river_->rocks)
+                               : std::span<const assets::Rock>{});
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
       scene.vertices.empty() || scene.indices.empty() || scene.caster_draws == 0) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
@@ -654,7 +660,8 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
   } else {
     ++gpu.metrics.taa_resets;
   }
-  reprojection_.features = view.features | (camera_motion ? 0U : 4096U) |
+  reprojection_.features = view.features | (!frame.river_rocks.empty() ? 16384U : 0U) |
+                           (camera_motion ? 0U : 4096U) |
                            (samples_ == VK_SAMPLE_COUNT_1_BIT ? 8192U : 0U);
 }
 
@@ -776,6 +783,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
                                          frame.rapids.sediment, float(frame.motion_tick) / 60.F,
                                          frame.contact_offset_m};
       water_->wind.upload(std::as_bytes(std::span(control)), sizeof(mapping));
+      if (!frame.river_rocks.empty()) {
+        const std::array<float, 4> solid{frame.water_sill_m, 0, 0, 0};
+        water_->wind.upload(std::as_bytes(std::span(solid)), sizeof(mapping) + sizeof(control));
+      }
       water_->low.z = datum - 1024;
       water_->high.z = datum + 2024;
       const std::array sphere{water_->low.x, water_->low.y, datum, 2048.F};
@@ -822,6 +833,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     maps.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   upload_materials();
+  upload_river();
   if (materials_) {
     frames_[gpu.index].material_upload = std::move(materials_->transfer);
   }
@@ -912,6 +924,7 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
     mesh_->robot_maps->transfer.reset();
   }
   frames_[gpu.index].material_upload.reset();
+  frames_[gpu.index].river_upload.reset();
   gpu.metrics.visible_draws = 0;
   gpu.metrics.ball_visible = false;
   gpu.metrics.flow_count = 0;

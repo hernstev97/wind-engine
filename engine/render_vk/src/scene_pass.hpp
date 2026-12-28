@@ -110,7 +110,7 @@ private:
     std::unique_ptr<Mirror> mirror;
     std::unique_ptr<Water> water;
     VkDescriptorSet descriptors{};
-    std::unique_ptr<Buffer> material_upload;
+    std::unique_ptr<Buffer> material_upload, river_upload;
   };
   std::array<Resources, Device::flight_count> frames_;
   struct History {
@@ -138,6 +138,15 @@ private:
     std::array<Image, 4> images;
     std::unique_ptr<Buffer> transfer;
   };
+  struct River {
+    explicit River(Device& d) : maps{Image(d), Image(d)} {}
+    std::array<Image, 2> maps;
+    std::array<assets::Rock, 6> rocks;
+    std::unique_ptr<Buffer> transfer;
+  };
+  std::unique_ptr<River> river_;
+  void load_river();
+  void upload_river();
   std::filesystem::path asset_root_;
   std::unique_ptr<Materials> materials_;
   Vec3 sky_light_{};
@@ -146,9 +155,9 @@ private:
   VkDescriptorSetLayout bindings_{};
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
-  VkPipeline lake_pipeline_{}, water_pipeline_{}, mist_pipeline_{}, shade_{}, sun_{}, reflect_{},
-      cull_{}, sky_pipeline_{}, projection_{}, ao_{}, composite_{}, temporal_{}, grass_draw_{},
-      grass_shadow_{}, grass_cull_{}, grass_compact_{};
+  VkPipeline river_depth_{}, lake_pipeline_{}, water_pipeline_{}, mist_pipeline_{}, shade_{},
+      sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, composite_{}, temporal_{},
+      grass_draw_{}, grass_shadow_{}, grass_cull_{}, grass_compact_{};
 
   void load_materials();
   void upload_materials() const;
@@ -165,6 +174,7 @@ private:
     shadow,
     reflection,
     scene,
+    river_depth,
     lake,
     water,
     mist,

@@ -331,8 +331,18 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     vkCmdSetDepthCompareOp(gpu.cmd(), VK_COMPARE_OP_LESS);
   };
   begin(true);
+  if (view.terrain_flags & 1048576U) {
+    // Occlude the bed and rear faces of overlapping scans before
+    // sampling the 4K material layers and vertical wetting history.
+    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, river_depth_);
+    vkCmdDrawIndexedIndirect(gpu.cmd(), mesh_->commands.handle, 0, mesh_->caster_draws,
+                             sizeof(VkDrawIndexedIndirectCommand));
+    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, shade_);
+    vkCmdSetDepthCompareOp(gpu.cmd(), VK_COMPARE_OP_EQUAL);
+  }
   vkCmdDrawIndexedIndirect(gpu.cmd(), mesh_->commands.handle, 0, mesh_->caster_draws,
                            sizeof(VkDrawIndexedIndirectCommand));
+  vkCmdSetDepthCompareOp(gpu.cmd(), VK_COMPARE_OP_LESS);
   if (mesh_->grass) {
     vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 12);
     mesh_->grass->draw(grass_draw_);

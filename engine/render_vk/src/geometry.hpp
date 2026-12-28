@@ -56,7 +56,12 @@ struct Draw {
 };
 static_assert(sizeof(Draw) == 32);
 
+struct RiverSolid {
+  RiverRock instance;
+  assets::RockProxy proxy;
+};
 struct Geometry {
+  std::vector<RiverSolid> solids;
   std::vector<Vertex> vertices;
   std::vector<std::uint32_t> indices;
   std::vector<Draw> draws;
@@ -89,7 +94,8 @@ struct View {
 static_assert(sizeof(View) == 128);
 
 [[nodiscard]] View view_constants(const Frame& frame, std::uint32_t draw_count, bool relief);
-[[nodiscard]] Geometry geometry(const Frame& frame, const assets::Scan* scan);
+[[nodiscard]] Geometry geometry(const Frame& frame, const assets::Scan* scan,
+                                std::span<const assets::Rock> rocks = {});
 void add_routes(Geometry& scene, const Frame& frame);
 void add_bridge(Geometry& scene, const world::Placement& item);
 void add_stone(Geometry& scene, const world::Placement& item);
