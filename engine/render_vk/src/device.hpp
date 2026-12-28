@@ -76,7 +76,7 @@ struct Buffer final {
   Buffer(Buffer&&) = delete;
   Buffer& operator=(Buffer&&) = delete;
 
-  enum class Memory : std::uint8_t { upload, readback, host_cached, local, streaming };
+  enum class Memory : std::uint8_t { upload, readback, host_cached, local };
   void create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
   void upload(std::span<const std::byte> bytes, VkDeviceSize offset = 0) const;
   void invalidate() const;

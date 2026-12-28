@@ -170,6 +170,10 @@ a linear blit before drawing UI. Software pause keeps its startup-size source.
 
 Two flight slots own command pools, timestamps, acquire semaphores, descriptors
 and mutable uploads. The present semaphore follows the acquired image.
+Each slot stages wind bends as two floats per root. The remaining grass data
+uses 64-root pages compared against that slot’s last upload. Adjacent dirty
+pages share a copy region. Transfer writes become visible to compute and
+vertex shaders before culling and drawing, including direct grass draws.
 Single-queue image barriers order shared render targets. Readback, shader
 replacement and resizing retire outstanding work before accessing it.
 GPU timings follow completed submissions. The native benchmark includes

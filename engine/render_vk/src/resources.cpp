@@ -61,17 +61,9 @@ void Buffer::create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory) 
   config.usage = usage;
   config.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   VmaAllocationCreateInfo alloc{};
-  if (memory == Memory::local || memory == Memory::streaming) {
+  if (memory == Memory::local) {
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-    if (memory == Memory::streaming) {
-      // Prefer a directly writable VRAM block. Keep the staging path on devices
-      // without a host-visible local memory type or enough BAR space.
-      alloc.flags = VmaAllocationCreateFlags{VMA_ALLOCATION_CREATE_MAPPED_BIT} |
-                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                    VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT;
-      alloc.preferredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-    }
   } else {
     // A concurrent meadow upload can saturate the host link. Keep repeatedly
     // sampled pose and wind buffers local when the device supports mapping.

@@ -20,7 +20,7 @@ struct Leaf {
 Leaf grassVertex(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID) {
     uint count, stride;
     blades.GetDimensions(count, stride);
-    Blade blade = blades[visible[instance + (vertex >= 27 ? count : 0)].x];
+    Blade blade = animatedBlade(visible[instance + (vertex >= 27 ? count : 0)].x);
     Leaf leaf;
     leaf.world = leafPoint(blade, vertex, camera.eye, leaf.normal, leaf.uv, leaf.tint);
     leaf.id = blade.id;
@@ -36,7 +36,7 @@ Leaf grassVertex(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInsta
 [shader("vertex")]
 float4 grassShadow(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInstanceID) : SV_Position {
     float3 n, tint; float2 uv;
-    return float4(lightPoint(leafPoint(blades[instance],vertex,camera.eye,n,uv,tint)), 1);
+    return float4(lightPoint(leafPoint(animatedBlade(instance),vertex,camera.eye,n,uv,tint)), 1);
 }
 
 [shader("fragment")]

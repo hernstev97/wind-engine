@@ -65,20 +65,20 @@ constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled
                            sampled, storage,      sampled, sampled,      sampled, storage, storage,
                            storage, sampled,      sampled, sampled,      buffer,  sampled, buffer,
                            buffer,  buffer,       buffer,  buffer,       buffer,  sampled, sampled,
-                           sampled, buffer,       sampled};
+                           sampled, buffer,       sampled, buffer};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if ((i >= 2 && i <= 7) || i == 24 || i == 26 || i >= 33) {
+    if ((i >= 2 && i <= 7) || i == 24 || i == 26 || (i >= 33 && i <= 37)) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 8 || i == 10 || i == 12) {
       access |= VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    if (i == 25 || i == 27 || i == 28) {
+    if (i == 25 || i == 27 || i == 28 || i == 38) {
       access |= VK_SHADER_STAGE_VERTEX_BIT;
     }
     spec[i] = {i, types[i], 1, access, nullptr};
@@ -150,6 +150,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   buffers[25] = {mesh.poses.handle ? mesh.poses.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[1] = {mesh.commands.handle, 0, VK_WHOLE_SIZE};
   buffers[27] = {mesh.grass ? mesh.grass->instances.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[38] = {mesh.grass ? mesh.grass->bends.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[28] = {mesh.grass ? mesh.grass->visible.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   const bool indirect = mesh.grass && !mesh.grass->direct;
   buffers[29] = {indirect ? mesh.grass->parameters.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};

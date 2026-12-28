@@ -91,7 +91,7 @@ void grassCompact(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex,
     uint slot = first + countbits(mask[word] & (bit-1));
     [unroll] for (uint i = 0; i < 7; ++i) slot += i < word ? countbits(mask[i]) : 0;
     if (slot >= f.count) return;
-    Blade blade = blades[index];
+    Blade blade = animatedBlade(index);
     compacted[list*f.count+slot] = uint2(index,blade.id);
     // Compare the actual vertex function with its zero-bend counterpart
     // on capture only. XYZ is in world metres, W is the horizontal excursion.
