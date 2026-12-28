@@ -15,6 +15,29 @@ float arc(float lo, float hi, float gamma, float2 normal) {
     return .25 * (2*normal.x - cos(2*hi-gamma) - cos(2*lo-gamma) + 2*(hi+lo)*normal.y);
 }
 
+// Specialize the native 16-tap path. With fixed strata the compiler can
+// issue the independent depth fetches together, including opposite sides.
+void sampleHorizon(int2 at, float3 position, float3 normal, float3 v, float2 axis,
+                   float pixels, float radius, float jitter, int step, int steps, int phase,
+                   float2 flat, inout float2 horizon) {
+    bool stagger = steps == 6 && step >= 2;
+    [ForceUnroll] for (int side = 0; side < 2; ++side) {
+        int stratum = step + (stagger ? (side ^ phase) : 0);
+        float u = (stratum + jitter) / steps;
+        float2 offset = axis * (1.5 + u*u * pixels);
+        int2 sampleAt = at + int2(round(side == 0 ? -offset : offset));
+        if (any(sampleAt < 0) || any(sampleAt >= int2(imageSize()))) continue;
+        float z = distanceAt(sampleAt);
+        float3 d = rayAt(sampleAt)*z - position;
+        float d2 = dot(d,d);
+        // Reject distant discontinuities and points below the local tangent plane.
+        if (d2 >= radius*radius || d2 < 1e-10 || dot(normal,d) < .0004) continue;
+        float cosine = clamp(dot(d,v)*rsqrt(d2)-.012,-1.0,1.0);
+        float fade = 1 - smoothstep(.08,1.0,d2/(radius*radius));
+        horizon[side] = max(horizon[side],lerp(flat[side],cosine,fade));
+    }
+}
+
 float groundTruthAO(int2 at, float depth, float3 normal) {
     float3 position = rayAt(at) * depth;
     float3 v = normalize(-position);
@@ -42,24 +65,15 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
         float2 flat = float2(projected.y, -projected.y);
         float2 horizon = flat;
         int phase = (at.x ^ at.y ^ slice) & 1;
-        [loop] for (int step = 0; step < steps; ) {
-            bool stagger = steps == 6 && step >= 2;
-            [unroll] for (int side = 0; side < 2; ++side) {
-                int stratum = step + (stagger ? (side ^ phase) : 0);
-                float u = (stratum + jitter) / steps;
-                float2 offset = axis * (1.5 + u*u * pixels);
-                int2 sampleAt = at + int2(round(side == 0 ? -offset : offset));
-                if (any(sampleAt < 0) || any(sampleAt >= int2(imageSize()))) continue;
-                float z = distanceAt(sampleAt);
-                float3 d = rayAt(sampleAt)*z - position;
-                float d2 = dot(d,d);
-                // Reject distant discontinuities and points below the local tangent plane.
-                if (d2 >= radius*radius || d2 < 1e-10 || dot(normal,d) < .0004) continue;
-                float cosine = clamp(dot(d,v)*rsqrt(d2)-.012,-1.0,1.0);
-                float fade = 1 - smoothstep(.08,1.0,d2/(radius*radius));
-                horizon[side] = max(horizon[side],lerp(flat[side],cosine,fade));
+        if (steps == 6) {
+            [ForceUnroll] for (int pair = 0; pair < 4; ++pair) {
+                int step = pair < 3 ? pair : 4;
+                sampleHorizon(at,position,normal,v,axis,pixels,radius,jitter,step,6,phase,flat,horizon);
             }
-            step += stagger ? 2 : 1;
+        } else {
+            [loop] for (int step = 0; step < 8; ++step) {
+                sampleHorizon(at,position,normal,v,axis,pixels,radius,jitter,step,8,phase,flat,horizon);
+            }
         }
         float2 extent = acos(clamp(horizon,-1,1));
         sum += magnitude * arc(-extent.x, extent.y, gamma, projected);

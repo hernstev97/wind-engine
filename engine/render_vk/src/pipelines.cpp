@@ -14,6 +14,7 @@
 #include "shaders/shadowMain.hpp"
 #include "shaders/skyMain.hpp"
 #include "shaders/vertexMain.hpp"
+#include "shaders/waterMain.hpp"
 
 #include <algorithm>
 #include <array>
@@ -63,14 +64,15 @@ constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled
                            sampled, sampler_type, storage, sampled,      buffer,  buffer,  sampled,
                            sampled, storage,      sampled, sampled,      sampled, storage, storage,
                            storage, sampled,      sampled, sampled,      buffer,  sampled, buffer,
-                           buffer,  buffer,       buffer,  buffer,       buffer};
+                           buffer,  buffer,       buffer,  buffer,       buffer,  sampled, sampled,
+                           sampled, buffer};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if ((i >= 2 && i <= 7) || i == 24 || i == 26) {
+    if ((i >= 2 && i <= 7) || i == 24 || i == 26 || i >= 33) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 8 || i == 10 || i == 12) {
@@ -177,6 +179,10 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
   image(23, colors[2]);
   image(26, mesh.texture ? mesh.texture->image : sky);
   image(24, mirror_ ? *mirror_ : sky);
+  image(33, water_ ? water_->direct : sky);
+  image(34, water_ ? water_->indirect : sky);
+  image(35, water_ ? water_->depth : shadow);
+  buffers[36] = {water_ ? water_->wind.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   vkUpdateDescriptorSets(gpu.handle, writes.size(), writes.data(), 0, nullptr);
 }
 
@@ -215,16 +221,16 @@ VkPipeline ScenePass::compute_pipeline(const char* name,
 void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   // Reflection covers descriptors, strides, push constants, stage IO and
   // workgroup sizes for *every* emitted entry, including unused passes.
-  constexpr std::array names{"composeMain",    "gtaoMain",    "cullMain",    "skyMain",
-                             "projectMain",    "vertexMain",  "shadowMain",  "pixelMain",
-                             "reflectionMain", "grassVertex", "grassShadow", "grassPixel",
-                             "grassCull",      "grassCompact"};
+  constexpr std::array names{"composeMain",    "gtaoMain",     "cullMain",    "skyMain",
+                             "projectMain",    "vertexMain",   "shadowMain",  "pixelMain",
+                             "reflectionMain", "grassVertex",  "grassShadow", "grassPixel",
+                             "grassCull",      "grassCompact", "waterMain"};
   constexpr std::array interfaces{
-      spirv::composeMain_signature, spirv::gtaoMain_signature,    spirv::cullMain_signature,
-      spirv::skyMain_signature,     spirv::projectMain_signature, spirv::vertexMain_signature,
-      spirv::shadowMain_signature,  spirv::pixelMain_signature,   spirv::reflectionMain_signature,
-      spirv::grassVertex_signature, spirv::grassShadow_signature, spirv::grassPixel_signature,
-      spirv::grassCull_signature,   spirv::grassCompact_signature};
+      spirv::composeMain_signature, spirv::gtaoMain_signature,     spirv::cullMain_signature,
+      spirv::skyMain_signature,     spirv::projectMain_signature,  spirv::vertexMain_signature,
+      spirv::shadowMain_signature,  spirv::pixelMain_signature,    spirv::reflectionMain_signature,
+      spirv::grassVertex_signature, spirv::grassShadow_signature,  spirv::grassPixel_signature,
+      spirv::grassCull_signature,   spirv::grassCompact_signature, spirv::waterMain_signature};
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
@@ -239,7 +245,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 12> handles{};
+    std::array<VkPipeline, 13> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -249,9 +255,10 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
   } pending{gpu.handle};
   auto& next = pending.handles;
-  const std::array targets{&composite_,  &ao_,           &cull_,       &sky_pipeline_,
-                           &projection_, &sun_,          &shade_,      &reflect_,
-                           &grass_draw_, &grass_shadow_, &grass_cull_, &grass_compact_};
+  const std::array targets{&composite_,     &ao_,           &cull_,       &sky_pipeline_,
+                           &projection_,    &sun_,          &shade_,      &reflect_,
+                           &grass_draw_,    &grass_shadow_, &grass_cull_, &grass_compact_,
+                           &water_pipeline_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -263,6 +270,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     graphics_pipeline(Pass::grass_shadow, next[9], code[10], code[11]);
     next[10] = compute_pipeline(names[12], code[12]);
     next[11] = compute_pipeline(names[13], code[13]);
+    graphics_pipeline(Pass::water, next[12], code[5], code[14]);
     sky_light_ = {};
   }
   // Draw has waited for the prior submission's fence. No calls that can
@@ -279,7 +287,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                                   std::span<const std::uint32_t> fragment) const {
   const bool shadow_only = pass == Pass::shadow || pass == Pass::grass_shadow;
   const bool grass = pass == Pass::grass || pass == Pass::grass_shadow;
-  const bool main_view = pass == Pass::scene || pass == Pass::grass;
+  const bool main_view = pass == Pass::scene || pass == Pass::grass || pass == Pass::water;
   const bool reflection = pass == Pass::reflection;
   if (grass && vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::grassShadow)
@@ -289,16 +297,19 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   if (vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
                          : std::span<const std::uint32_t>(spirv::vertexMain);
-    fragment = reflection ? std::span<const std::uint32_t>(spirv::reflectionMain)
-                          : std::span<const std::uint32_t>(spirv::pixelMain);
+    fragment = pass == Pass::water ? std::span<const std::uint32_t>(spirv::waterMain)
+               : reflection        ? std::span<const std::uint32_t>(spirv::reflectionMain)
+                                   : std::span<const std::uint32_t>(spirv::pixelMain);
   }
   const Shader vs(gpu.handle, vertex);
   const Shader fs(gpu.handle, fragment);
   const std::array shaders{
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, grass ? (shadow_only ? "grassShadow" : "grassVertex")
                                                  : (shadow_only ? "shadowMain" : "vertexMain")),
-      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT,
-               grass ? "grassPixel" : (reflection ? "reflectionMain" : "pixelMain"))};
+      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, grass ? "grassPixel"
+                                             : pass == Pass::water
+                                                 ? "waterMain"
+                                                 : (reflection ? "reflectionMain" : "pixelMain"))};
   constexpr VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
   constexpr std::array<VkVertexInputAttributeDescription, 11> attributes{{
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
@@ -358,11 +369,11 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   test.depthTestEnable = VK_TRUE;
   test.depthWriteEnable = VK_TRUE;
   test.depthCompareOp = VK_COMPARE_OP_LESS;
-  const VkDynamicState depth_compare = VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
+  const auto state = reflection ? VK_DYNAMIC_STATE_SCISSOR : VK_DYNAMIC_STATE_DEPTH_COMPARE_OP;
   auto dynamic =
       info<VkPipelineDynamicStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO);
   dynamic.dynamicStateCount = 1;
-  dynamic.pDynamicStates = &depth_compare;
+  dynamic.pDynamicStates = &state;
 
   std::array<VkPipelineColorBlendAttachmentState, formats.size()> blend{};
   for (auto& color : blend) {
@@ -390,7 +401,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   pipeline.pViewportState = &view;
   pipeline.pRasterizationState = &raster;
   pipeline.pDepthStencilState = &test;
-  pipeline.pDynamicState = main_view ? &dynamic : nullptr;
+  pipeline.pDynamicState = main_view || reflection ? &dynamic : nullptr;
   pipeline.pMultisampleState = &msaa;
   pipeline.pColorBlendState = &color;
   pipeline.layout = layout_;

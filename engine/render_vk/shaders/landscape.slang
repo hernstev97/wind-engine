@@ -49,7 +49,21 @@ float2 unrotate(float2 p) {
     return float2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
 }
 
-float3 strata(float2 uv, float pixelWidth, float rock, out float2 gradient) {
+// Offset overlapping grains at two scales. Smooth height derivatives
+// keep sun-facing edges bright without outlining each grain.
+float gravelBed(float2 p, float pixelWidth, inout float2 gradient) {
+    float3 pebbles = field(p);
+    float3 scatter = field(2.63*p + .37*pebbles.x);
+    float fine = 1-smoothstep(.08,.27,pixelWidth);
+    float h = pebbles.x + (scatter.x-.5)*.49*fine;
+    float height = smoothstep(.49,.77,h);
+    float slope = 4*height*(1-height);
+    float filter = 1-smoothstep(.087,.45,pixelWidth);
+    gradient += filter*(.51*slope+.12*height)*(pebbles.yz+.83*fine*scatter.yz);
+    return filter*(.18*(height-.34) - .067*slope + .22*fine*(scatter.x-.5));
+}
+
+float3 strata(float2 uv, float pixelWidth, float rock, float bed, out float2 gradient) {
     float2 q = rotatePlane(uv);
     float3 broad = field(0.85 * q);
     float3 medium = field(3.43 * uv + 1.7 * broad.x);
@@ -70,10 +84,17 @@ float3 strata(float2 uv, float pixelWidth, float rock, out float2 gradient) {
     }
     gradient = lerp(0.44, 1.0, rock) *
         (0.13 * medium.yz + 0.17 * unrotate(grain.yz) + 0.15 * fines.yz + 0.19 * unrotate(grit.yz));
+    if (bed > 0 && pixelWidth < .025) {
+        float2 slope = 0;
+        float gravel = gravelBed(q*18.6 + medium.x, pixelWidth*18.6, slope);
+        float coverage = bed*(1-rock*.76)*smoothstep(.19,.62,medium.x);
+        detail += coverage*gravel;
+        gradient += coverage*unrotate(slope);
+    }
     return float3(broad.x, detail, joint);
 }
 
-float3 landscape(float3 p, inout float3 n, float3 soil, float wet, inout float rough,
+float3 landscape(float3 p, inout float3 n, float3 soil, float wet, float bed, inout float rough,
                  out float rock) {
     float3 dx = ddx(p), dy = ddy(p);
     float pixelWidth = max(length(dx), length(dy));
@@ -83,12 +104,12 @@ float3 landscape(float3 p, inout float3 n, float3 soil, float wet, inout float r
     float slope = 1 - abs(n.z);
     rock = smoothstep(0.105, 0.235, slope);
     float2 g;
-    float3 texel = strata(p.xy, pixelWidth, rock, g);
+    float3 texel = strata(p.xy, pixelWidth, rock, bed, g);
     float3 gradient = float3(g, 0);
     if (terrainEnabled(2) && (weights.x > 0 || weights.y > 0)) {
         float2 a, b;
-        float3 yz = strata(p.yz, pixelWidth, rock, a);
-        float3 zx = strata(p.zx, pixelWidth, rock, b);
+        float3 yz = strata(p.yz, pixelWidth, rock, bed, a);
+        float3 zx = strata(p.zx, pixelWidth, rock, bed, b);
         texel = weights.x * yz + weights.y * zx + weights.z * texel;
         gradient = weights.x * float3(0, a.x, a.y) + weights.y * float3(b.y, 0, b.x)
                  + weights.z * gradient;
@@ -105,48 +126,17 @@ float3 landscape(float3 p, inout float3 n, float3 soil, float wet, inout float r
     // Keep the underlying fractures and fine sediment visible through the
     // dark wet layer. Saturation follows the connected, interpolated bank.
     float3 mud = lerp(float3(0.045,0.029,0.018), float3(0.098,0.067,0.039), broad);
-    float3 damp = lerp(mud * (0.35 + 1.17 * detail), base * 0.23, 0.25 + 0.6 * rock);
-    base = lerp(base, damp, smoothstep(0.0,0.78,wet));
-    rough = lerp(rough - 0.17 * rock + 0.11 * (detail - 0.5), 0.18 + 0.21 * detail, wet);
-    n = normalize(n - (gradient - n * dot(gradient, n)) * (1 - 0.53 * wet));
+    float3 damp = lerp(mud * (0.35 + 1.17 * detail), base * .415, 0.25 + 0.6 * rock);
+    base = lerp(base, damp, wet * (.74 + .26*wet));
+    rough = lerp(rough - 0.17 * rock + 0.11 * (detail - 0.5), 0.285 + 0.19 * detail, wet);
+    // Sand and rounded gravel replace the thin specular film below the
+    // connected waterline. The same triplanar relief continues under water.
+    float3 sand = lerp(float3(.101,.078,.045), float3(.34,.283,.174),
+                       smoothstep(.16,.78,.28*broad + .72*detail));
+    float speckle = saturate((detail-.35)*3.1);
+    float3 gravel = lerp(sand, stone, .24 + .62*rock) * (.44 + .91*speckle);
+    base = lerp(base, gravel, bed);
+    rough = lerp(rough, .76 + .16*detail, bed);
+    n = normalize(n - (gradient - n * dot(gradient, n)) * (1 - 0.53 * wet + 1.18*bed));
     return base;
-}
-
-// Fixed level, optically deeper away from the bank. Small capillary waves
-// perturb lighting only, never the physical waterline or the depth plane.
-float3 lake(float3 p, float column, inout float3 n, float3 deep) {
-    float2 q = rotatePlane(p.xy);
-    float a = field(q * float2(1.9, 8.2)).x;
-    float b = field(rotatePlane(q) * float2(4.1, 15.6) + 0.81 * a).x;
-    float footprint = max(length(ddx(q)), length(ddy(q)));
-    float2 waves = (float2(a,b) - .5) * float2(.073,.12);
-    waves *= 1 - smoothstep(float2(.05,.024), float2(.18,.1), footprint);
-    n = normalize(float3(waves, 1));
-    float3 tint = lerp(float3(0.051, 0.133, 0.094), deep, 1 - exp(-1.65 * column));
-    return tint * lerp(0.37, 1.0, smoothstep(0, 0.21, column));
-}
-
-[[vk::binding(24,0)]] Texture2D<float4> mirror;
-// Normal-incidence air/water reflectance for IOR 1.333.
-static const float waterF0 = .02037;
-
-float3 lakeEnvironment(Varying input, Material mat, float3 v, out float reflected) {
-    reflected = 0;
-    float3 n = mat.normal;
-    float F = fresnel(float3(waterF0), dot(n,v)).x;
-    float3 volume = (1-F) * mat.base * skyIrradiance(n) / pi;
-    if (!enabled(32)) return volume;
-    // Sample the atmospheric LUT without a second solar disk. The direct
-    // specular lobe already integrates the attenuated beam and PCF shadow.
-    float3 environment = enabled(4) ? horizon(reflect(-v, n)) : 0;
-    if (terrainEnabled(8)) {
-        float2 uv = input.position.xy / float2(imageSize());
-        float2 tilt = float2(dot(n.xy, camera.right.xy), dot(n.xy, camera.forward.xy));
-        uv += tilt * float2(.18, .35) * saturate(input.wetnessOrDepth * 6);
-        float2 edge = 1.0 / float2(imageSize());
-        float4 hit = mirror.SampleLevel(linearSampler, clamp(uv, edge, 1-edge), 0);
-        reflected = hit.a;
-        environment = environment * (1-hit.a) + hit.rgb;
-    }
-    return volume + F * environment;
 }

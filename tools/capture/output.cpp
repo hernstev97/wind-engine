@@ -137,6 +137,17 @@ std::string write_png(const fs::path& path, Sample sample, unsigned cols = width
   return hash;
 }
 
+void write_water(const fs::path& folder, const render::Readback& image, Json& hashes) {
+  if (!image.water_optics.empty()) {
+    hashes["opaque-id.u32.bin"] =
+        write_bytes(folder / "opaque-id.u32.bin", std::as_bytes(std::span(image.opaque_ids)));
+    hashes["opaque-depth.f32.bin"] = write_bytes(folder / "opaque-depth.f32.bin",
+                                                 std::as_bytes(std::span(image.opaque_depth_m)));
+    hashes["water-optics.u32.bin"] =
+        write_bytes(folder / "water-optics.u32.bin", std::as_bytes(std::span(image.water_optics)));
+  }
+}
+
 void write_grass(const fs::path& folder, const render::Readback& image, Json& hashes) {
   if (image.grass.valid) {
     hashes["grass-id.u32.bin"] =
@@ -209,6 +220,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
       write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(image.depth_m)));
   hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(image.ids)));
   write_grass(folder, image, hashes);
+  write_water(folder, image, hashes);
   const auto eye = shot.camera.eye;
   const auto target = shot.camera.target;
   const auto range = std::hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z);
@@ -317,6 +329,16 @@ Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
     hashes["scene.png"] = write_png(
         folder / "scene.png", [&](std::size_t i) { return rgb(scene->rgba[i]); }, cols, rows);
     write_grass(folder, *scene, hashes);
+    write_water(folder, *scene, hashes);
+    if (!scene->water_optics.empty()) {
+      hashes["wetness.png"] = write_png(
+          folder / "wetness.png",
+          [&](std::size_t i) {
+            const auto value = scene->terrain[i].wetness;
+            return RGB{value, value, value};
+          },
+          cols, rows);
+    }
     if (!depth.empty()) {
       hashes["meadow-depth.f32.bin"] =
           write_bytes(folder / "meadow-depth.f32.bin", std::as_bytes(depth));

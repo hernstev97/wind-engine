@@ -200,6 +200,12 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
   for (const auto& beam : session.preview.planks()) {
     if (beam.fracture_tick) {
       row["fracture_ticks"].push_back(beam.fracture_tick);
+      if (session.config.terrain.water_probe) {
+        const auto p = beam.body.position;
+        const auto q = beam.rotation;
+        row["released_planks"].push_back(
+            {{"position_m", {p.x, p.y, p.z}}, {"rotation_xyzw", {q.x, q.y, q.z, q.w}}});
+      }
     }
   }
   if (!command_.empty()) {

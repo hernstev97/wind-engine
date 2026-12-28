@@ -475,8 +475,11 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
   const auto& effects = frame_data.effects;
   const bool scanned = !relief && has_scan(frame_data.snapshot);
   const bool landscape = !camera.metric_grid && !scanned;
-  const unsigned terrain_flags = (landscape ? 1U : 0U) | (frame_data.terrain.triplanar ? 2U : 0U) |
-                                 (frame_data.terrain.wetness ? 4U : 0U);
+  const unsigned terrain_flags =
+      (landscape ? 1U : 0U) | (frame_data.terrain.triplanar ? 2U : 0U) |
+      (frame_data.terrain.wetness ? 4U : 0U) | (frame_data.terrain.refraction ? 32U : 0U) |
+      (frame_data.terrain.absorption ? 64U : 0U) | (frame_data.terrain.caustics ? 128U : 0U) |
+      (frame_data.terrain.meniscus ? 256U : 0U) | (frame_data.terrain.water ? 512U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};

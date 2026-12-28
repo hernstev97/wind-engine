@@ -338,7 +338,7 @@ void Device::wait() const {
   check(vkWaitForFences(handle, 1, &fence, VK_TRUE, std::numeric_limits<std::uint64_t>::max()),
         "Wait for frame");
   std::array<std::uint64_t, query_count> stamps{};
-  const auto queries = time_grass ? query_count : Metrics::pass_count + 1;
+  const auto queries = time_grass ? query_count : Metrics::pass_count + 3;
   check(vkGetQueryPoolResults(handle, times, 0, queries, sizeof(stamps), stamps.data(),
                               sizeof(std::uint64_t),
                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
@@ -353,13 +353,19 @@ void Device::wait() const {
     metrics.pass_ms[i] = ms(i, i + 1);
   }
   metrics.grass_cull_ms = metrics.grass_draw_ms = 0;
+  // Keep the baseline charge for the full-frame resolve in scene, including
+  // on dry frames. The lake pays for its extra MIN/color resolve and draw.
+  metrics.snapshot_ms = ms(4, 8);
+  metrics.surface_ms = ms(8, 9);
+  metrics.resolve_ms = ms(9, 5);
+  metrics.pass_ms[3] = ms(4, 9);
+  metrics.opaque_ms = ms(3, 4);
   if (time_grass) {
-    // Keep the existing seven intervals for scenes without vegetation.
-    // Upload belongs to pass 0, shadow casters to 1 and MSAA resolves to 4.
-    metrics.grass_cull_ms = ms(1, 8);
-    metrics.grass_draw_ms = ms(9, 10);
-    metrics.pass_ms[1] = ms(8, 2);
-    metrics.pass_ms[4] = ms(4, 9) + ms(10, 5);
+    metrics.grass_cull_ms = ms(1, 10);
+    metrics.grass_draw_ms = ms(11, 12);
+    metrics.pass_ms[1] = ms(10, 2);
+    metrics.opaque_ms = ms(3, 11) + ms(12, 4);
   }
+  metrics.pass_ms[4] = metrics.opaque_ms + metrics.resolve_ms;
 }
 } // namespace wind::render::detail

@@ -149,6 +149,7 @@ float3 calibrationGrid(float3 p, float3 n) {
 #include "landscape.slang"
 
 #include "surface_output.slang"
+#include "water.slang"
 
 // The main view and the reflected scene share material evaluation, lighting
 // and receiver bias. Only the main view samples the reflection texture.
@@ -191,12 +192,10 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         if (enabled(1)) mat = groundMaterial(input.world, n);
         else if (terrainEnabled(1)) {
             wet = terrainEnabled(4) ? smoothstep(0, 1, input.wetnessOrDepth) : 0;
-            mat.base = landscape(input.world, mat.normal, mat.base, wet, mat.rough, rock);
+            float bed = smoothstep(1,1.52,input.wetnessOrDepth);
+            mat.base = landscape(input.world, mat.normal, mat.base, wet, bed, mat.rough, rock);
             if (!enabled(8)) mat.normal = n;
         } else mat.base = calibrationGrid(input.world, n);
-    } else if (input.id == 2) {
-        mat.base = lake(input.world, input.wetnessOrDepth, mat.normal, mat.base);
-        if (!enabled(8)) mat.normal = n;
     } else if (input.id == 3 || input.tangent.w < -3.5) {
         float3 p = input.world;
         float3 w = n*n;
@@ -235,7 +234,7 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
 float3 directLight(Varying input, Material mat, float3 n, float3 v, out float shadow) {
     shadow = sunVisibility(input.world, n);
     float3 l = camera.towardLight;
-    float3 direct = input.id == 2 ? directBrdf(mat,v,l,waterF0) : directBrdf(mat,v,l);
+    float3 direct = directBrdf(mat,v,l);
     direct *= shadow;
     direct *= sunlight[9].rgb;
     // A tangent detail normal must not illuminate the back side of a solid.
@@ -263,19 +262,15 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
     float wet, rock, shadow;
     Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
-    float3 indirect;
-    if (input.id == 2) {
-        indirect = lakeEnvironment(input, mat, v, wet);
-    } else {
-        indirect = indirectBrdf(mat,input.world,v);
-    }
-    if (input.id == 1 || input.id == 2) brushRing(input.world, direct, indirect);
+    float3 indirect = indirectBrdf(mat,input.world,v);
+    if (input.id == 1 && (!terrainEnabled(512) || input.wetnessOrDepth <= 1))
+        brushRing(input.world, direct, indirect);
     Output o;
     o.direct = float4(direct, 1);
     o.id = input.id;
     // Fixed surface IDs have no placement bits. Keep the two UNORM masks in
     // this sample-zero integer target, independent of geometry, AO and HDR.
-    if (terrainEnabled(1) && (input.id == 1 || input.id == 2)) {
+    if (terrainEnabled(1) && input.id == 1) {
         o.id |= uint(round(saturate(wet) * 255)) << 8;
         if (terrainEnabled(2)) o.id |= uint(round(saturate(rock) * 255)) << 16;
     }

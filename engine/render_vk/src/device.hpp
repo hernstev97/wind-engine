@@ -41,7 +41,7 @@ struct Device final {
   VkCommandBuffer cmd{};
   VkFence fence{};
   VkQueryPool times{};
-  static constexpr std::uint32_t query_count = Metrics::pass_count + 4;
+  static constexpr std::uint32_t query_count = Metrics::pass_count + 6;
   bool time_grass{};
   std::uint32_t timestamp_bits{};
   Budget budget;
