@@ -90,9 +90,9 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline :
-       {water_pipeline_, mist_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_,
-        ao_, composite_, temporal_, grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
+  for (auto pipeline : {lake_pipeline_, water_pipeline_, mist_pipeline_, shade_, sun_, reflect_,
+                        cull_, sky_pipeline_, projection_, ao_, composite_, temporal_, grass_draw_,
+                        grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -451,8 +451,9 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     if (frame.rapids.falls && !mist_pipeline_) {
       graphics_pipeline(Pass::mist, mist_pipeline_);
     }
-    if (!water_pipeline_) {
-      graphics_pipeline(Pass::water, water_pipeline_);
+    auto& liquid = field ? water_pipeline_ : lake_pipeline_;
+    if (!liquid) {
+      graphics_pipeline(field ? Pass::water : Pass::lake, liquid);
     }
     if (!water_) {
       water_ = std::make_unique<Water>(gpu, extent);
@@ -651,7 +652,7 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
   } else {
     ++gpu.metrics.taa_resets;
   }
-  reprojection_.features = view.features;
+  reprojection_.features = view.features | (camera_motion ? 0U : 4096U);
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {

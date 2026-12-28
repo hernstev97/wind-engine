@@ -41,6 +41,8 @@ void cullMain(uint index : SV_DispatchThreadID) {
 [[vk::binding(43,0)]] Texture2D<float4> shoreField;
 [[vk::binding(36,0)]] StructuredBuffer<float4> wind;
 
+// Let the driver remove the particle and sheet paths from ordinary lakes.
+[[vk::constant_id(0)]] const bool localField = true;
 [[vk::binding(44,0)]] ByteAddressBuffer bands;
 
 struct Vertex {
@@ -68,6 +70,7 @@ struct Varying {
     [[vk::location(6)]] nointerpolation float metal;
     [[vk::location(7)]] nointerpolation float emission;
     [[vk::location(8)]] centroid float wetnessOrDepth;
+    [[vk::location(9)]] float2 crest;
 };
 
 float3 turn(float3 p, float moving) {
@@ -144,6 +147,14 @@ void displace(int2 at, inout Varying result) {
         float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y+sw.x*sw.y+ne.x*ne.y)/max(1,count);
         z = min(column.x-.01, count>0 ? level : column.x-.01);
     }
+    // Reconstruct the interface across the last partial cell. An unsupported
+    // column must not fold the surface up the wall or into the receiving pool.
+    if (terrainEnabled(131072) && column.y <= 0) {
+        float count = l.y+r.y+b.y+t.y;
+        float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y)/max(1,count);
+        if (count > 0 && abs(level-column.x) < .24)
+            z = min(column.x-.003,level);
+    }
     // Estimate a one-sided tangent at a waterfall lip. The pool across
     // the open face is not a neighbour on this surface.
     if (terrainEnabled(131072)) {
@@ -194,7 +205,8 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
     result.emission = v.emission;
     result.material = v.material;
     result.wetnessOrDepth = v.wetnessOrDepth;
-    if (v.id == 2 && terrainEnabled(1024)) {
+    result.crest = 0;
+    if (localField && v.id == 2 && terrainEnabled(1024)) {
         int2 at = int2(v.uv);
         if (terrainEnabled(8192)) {
             uint w,h;
@@ -205,20 +217,33 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
             result.world.xy = wind[0].xy+(float2(at)+.5)*wind[0].z;
         }
         displace(at, result);
+        if (terrainEnabled(131072)) {
+            // Carry the aeration transition upstream of an open face.
+            // Distance is interpolated per fragment, including at the last edge.
+            uint w,h;
+            shoreField.GetDimensions(w,h);
+            float bed = shoreField[at].x;
+            [unroll] for (int j=1; j<=6; ++j) {
+                int2 d = int2(j,0);
+                float low = min(min(shoreField[max(0,at-d)].x,shoreField[min(int(w)-1,at+d)].x),
+                                min(shoreField[max(0,at-d.yx)].x,shoreField[min(int(w)-1,at+d.yx)].x));
+                result.crest.x = max(result.crest.x, (7-j)/6. * smoothstep(.26,.55,bed-low));
+            }
+        }
+        result.crest.y = result.uv.x;
         if(terrainEnabled(65536|262144)) {
             uint w,h;
             shoreField.GetDimensions(w,h);
             result.tangent = shoreField[at+int2(0,9*w)];
             result.material = shoreField[at+int2(0,10*w)];
-            result.emission = result.uv.x;
             float4 lastChart = shoreField[at+int2(0,11*w)];
             result.uv = lastChart.xy;
         }
     } else if (v.id == 2) {
         result.uv.y = v.position.z;
         if (terrainEnabled(16384)) result.world.z += lakeOffset(result.world.xy,v.position.z);
-    } else if (v.id == 9) {
-        uint b = bands.Load(32)+instance*64+(v.position.x>0 ? 32 : 0);
+    } else if (localField && v.id == 9) {
+        uint b = bands.Load(32)+instance*80+(v.position.x>0 ? 40 : 0);
         float4 lip = asfloat(bands.Load4(b));
         float4 section = asfloat(bands.Load4(b+16));
         float t = lerp(lip.w,section.z,v.position.y);
@@ -233,11 +258,46 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         float3 offset = float3(wind[0].xy+.5*wind[0].z,wind[0].w);
         float h = lerp(lip.z,section.w,smoothstep(0,.22,t));
         result.world = offset+float3(lip.xy+section.xy*t+spread,h-4.905*t*t);
+        // The last connected columns fan out to the bank. Follow the
+        // actual solid contour at this flight height, including its overhang
+        // in projection. Adjacent strips share their endpoint weight.
+        float2 edge = asfloat(bands.Load2(b+32));
+        if (any(edge != 0) && lip.w == 0) {
+            uint w,hRows;
+            shoreField.GetDimensions(w,hRows);
+            float2 outward = sign(edge);
+            float weight = length(edge);
+            float2 q = (result.world.xy-offset.xy)/wind[0].z;
+            float2 limit = float2(w-1);
+            float z = result.world.z-offset.z;
+            // Interpolate the first crossing of the continuous rock profile.
+            // Taper at the search radius instead of snapping to an absent hit.
+            float gap = 0;
+            [loop] for (int k=0; k<=40; ++k) {
+                float2 test = q+outward*k;
+                if (any(test<0) || any(test>limit)) break;
+                float2 uv = (test+.5)/float2(w,hRows);
+                float above = z-shoreField.SampleLevel(linearSampler,uv,0).x;
+                if (above <= 0) {
+                    float reach = k > 0 ? k-1+gap/max(1e-6,gap-above) : 0;
+                    float contact = (reach+.65)*(1-smoothstep(30,40,reach));
+                    // Keep the band embedded at the toe. A widening wall
+                    // below the entry point must not pull the sheet back out
+                    // of the solid when the receiving level fluctuates.
+                    float fall = saturate(t/max(section.z,.001));
+                    float toe = smoothstep(.72,1,fall);
+                    float reachAtToe = max(contact, dot(lip.xy/wind[0].z-q,outward));
+                    result.world.xy += outward*(lerp(contact,reachAtToe,toe)*wind[0].z*weight);
+                    break;
+                }
+                gap = above;
+            }
+        }
         result.uv = float2(s,t);
         result.material = float4(lip.xy,section.xy);
         result.normal = normalize(float3(axis*9.81*t,max(.05,length(section.xy))));
         result.tangent = float4(side,section.z,0);
-    } else if (v.id == 10) {
+    } else if (localField && v.id == 10) {
         float4 jet = asfloat(bands.Load4(48+32*instance));
         float4 speed = asfloat(bands.Load4(64+32*instance));
         float3 center = jet.xyz+float3(wind[0].xy+.5*wind[0].z,wind[0].w);
@@ -374,6 +434,15 @@ float shoreFilm(float3 p, out float immersed) {
         float z = p.z-grid.w-wind[1].w;
         int2 last = int2(w,h)-1;
         float current = localHead(a,f,last);
+        if (terrainEnabled(131072)) {
+            // Interpolating bed heights across a step creates a fictitious
+            // submerged strip. Require positive local water thickness too.
+            uint width,rows;
+            shoreField.GetDimensions(width,rows);
+            float2 uv = (q+.5)/float2(width,rows);
+            float thickness = shoreField.SampleLevel(linearSampler,uv,0).y;
+            current = min(current,z+max(0,thickness));
+        }
         immersed = smoothstep(.003,.035,current-z);
         if (immersed == 1) return 1;
         float4 wx = filmWeights(f.x), wy = filmWeights(f.y);

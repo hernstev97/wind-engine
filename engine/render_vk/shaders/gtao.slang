@@ -9,12 +9,6 @@ float distanceAt(int2 at) {
     return camera.nearClip * camera.farClip / (camera.farClip - depth*(camera.farClip-camera.nearClip));
 }
 
-// Integrate cos(theta - gamma) * |sin(theta)| between the two horizons.
-// gamma is the signed inclination of the projected normal in this slice.
-float arc(float lo, float hi, float gamma, float2 normal) {
-    return .25 * (2*normal.x - cos(2*hi-gamma) - cos(2*lo-gamma) + 2*(hi+lo)*normal.y);
-}
-
 // Specialize the native 16-tap path. With fixed strata the compiler can
 // issue the independent depth fetches together, including opposite sides.
 void sampleHorizon(int2 at, float3 position, float3 normal, float3 v, float2 axis,
@@ -26,15 +20,16 @@ void sampleHorizon(int2 at, float3 position, float3 normal, float3 v, float2 axi
         float u = (stratum + jitter) / steps;
         float2 offset = axis * (1.5 + u*u * pixels);
         int2 sampleAt = at + int2(round(side == 0 ? -offset : offset));
-        if (any(sampleAt < 0) || any(sampleAt >= int2(imageSize()))) continue;
-        float z = distanceAt(sampleAt);
-        float3 d = rayAt(sampleAt)*z - position;
+        int2 tap = clamp(sampleAt,0,int2(imageSize())-1);
+        float z = distanceAt(tap);
+        float3 d = rayAt(tap)*z - position;
         float d2 = dot(d,d);
-        // Reject distant discontinuities and points below the local tangent plane.
-        if (d2 >= radius*radius || d2 < 1e-10 || dot(normal,d) < .0004) continue;
-        float cosine = clamp(dot(d,v)*rsqrt(d2)-.012,-1.0,1.0);
+        // Evaluate both horizons without divergent early exits. The radial
+        // fade is exactly zero outside the sphere. Reject clamped taps.
+        float cosine = clamp(dot(d,v)*rsqrt(max(d2,1e-10))-.012,-1.0,1.0);
         float fade = 1 - smoothstep(.08,1.0,d2/(radius*radius));
-        horizon[side] = max(horizon[side],lerp(flat[side],cosine,fade));
+        if (all(tap == sampleAt) && d2 >= 1e-10 && dot(normal,d) >= .0004)
+            horizon[side] = max(horizon[side],lerp(flat[side],cosine,fade));
     }
 }
 
@@ -80,9 +75,14 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
                 sampleHorizon(at,position,normal,v,axis,pixels,radius,jitter,step,8,phase,flat,horizon);
             }
         }
+        // cos(2*theta-gamma) from the horizon cosines already in registers.
+        // At the tangent limits the unoccluded integral is x + gamma*y.
         float2 extent = acos(clamp(horizon,-1,1));
-        sum += magnitude * arc(-extent.x, extent.y, gamma, projected);
-        unoccluded += magnitude * arc(gamma-pi*.5, gamma+pi*.5, gamma, projected);
+        float2 sine = sqrt(max(0,1-horizon*horizon));
+        float aligned = (2-dot(horizon,horizon))*projected.x;
+        float tilted = extent.y-extent.x + horizon.x*sine.x-horizon.y*sine.y;
+        sum += .5*magnitude*(aligned+tilted*projected.y);
+        unoccluded += magnitude*(projected.x+gamma*projected.y);
     }
     return saturate(sum / max(.001, unoccluded));
 }

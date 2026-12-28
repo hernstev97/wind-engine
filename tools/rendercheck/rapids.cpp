@@ -73,12 +73,32 @@ struct Reach {
       }
       return std::max(z, bank * 1.28 - (step && x > 0 ? 3 : 0));
     };
+    // A shared vertex gets the same tangent on either side of the waterline.
+    // Take one-sided differences at the cliff so its vertical face stays sharp.
+    auto bank_normal = [&](world::Vec3 pt) {
+      const double x = pt.x, y = pt.y;
+      double left = x - spacing, right = x + spacing;
+      if (step) {
+        if (x > 0 || (x == 0 && pt.z < bed(0, y) - .001)) {
+          left = std::max(.0001, left);
+        } else {
+          right = std::min(0., right);
+        }
+      }
+      const double u = (left + right) * .5;
+      const double nx = (bed(left, y) - bed(right, y)) / (right - left);
+      const double ny = (bed(u, y - spacing) - bed(u, y + spacing)) / (2 * spacing);
+      const double length = std::hypot(nx, ny, 1.);
+      return world::Vec3{float(nx / length), float(ny / length), float(1 / length)};
+    };
     auto quad = [&](unsigned chunk, std::array<world::Vec3, 4> points, world::Vec3 normal) {
       auto& mesh = *chunks.at(chunk);
       auto k = static_cast<std::uint32_t>(mesh.positions.size());
       for (auto pt : points) {
         mesh.positions.push_back(pt);
-        mesh.normals.push_back(normal);
+        const bool bank =
+            stones && normal.z > 0 && std::abs(pt.x) < 4.75F && std::abs(pt.y) < 4.75F;
+        mesh.normals.push_back(bank ? bank_normal(pt) : normal);
         mesh.shore.push_back({chunk == 0 ? 0.F : 1.6F});
       }
       auto mat = chunk == 0 ? render::rock_id : render::terrain_id;
@@ -111,10 +131,10 @@ struct Reach {
           double nx = (a.z - b.z + d.z - c.z) / (2 * spacing),
                  ny = (a.z - d.z + b.z - c.z) / (2 * spacing);
           double length = std::hypot(nx, ny, 1);
-          quad(!optics && a.z > level - .18 ? 0U
-               : x < 0                      ? 1U
-               : y < 0                      ? 2U
-                                            : 3U,
+          quad(!optics && std::max({a.z, b.z, c.z, d.z}) > level - .18 ? 0U
+               : x < 0                                                 ? 1U
+               : y < 0                                                 ? 2U
+                                                                       : 3U,
                {a, b, c, d}, {float(nx / length), float(ny / length), float(1 / length)});
         }
       }

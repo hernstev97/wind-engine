@@ -812,7 +812,10 @@ returns for two. The sharpness ratio uses adjacent RGB differences on
 shared moving reactive water pixels during the entire hold. The shimmer
 map includes real motion. Run the independent static silhouette and
 Meadow shimmer checks in addition. The demo changes sediment in the
-first shot and cuts to the impact pool at four seconds.
+first shot and cuts to the impact pool at four seconds. The checker scans
+the entire hold and the second demo shot (when supplied) for single-frame
+black reversals in raw RGB. Three or more drops at the same pixel below
+12 luma levels between neighbours of at least 150 levels fail the check.
 
 Use `Frame::rapids` on a particle patch. Set `foam`, `falls` and
 `sediment` (0 to 1) independently. Default values retain the closed

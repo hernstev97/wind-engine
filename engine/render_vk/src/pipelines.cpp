@@ -282,7 +282,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 15> handles{};
+    std::array<VkPipeline, 16> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -292,10 +292,10 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
   } pending{gpu.handle};
   auto& next = pending.handles;
-  const std::array targets{&composite_,      &ao_,           &cull_,         &sky_pipeline_,
-                           &projection_,     &sun_,          &shade_,        &reflect_,
-                           &grass_draw_,     &grass_shadow_, &grass_cull_,   &grass_compact_,
-                           &water_pipeline_, &temporal_,     &mist_pipeline_};
+  const std::array targets{&composite_,      &ao_,           &cull_,          &sky_pipeline_,
+                           &projection_,     &sun_,          &shade_,         &reflect_,
+                           &grass_draw_,     &grass_shadow_, &grass_cull_,    &grass_compact_,
+                           &water_pipeline_, &temporal_,     &mist_pipeline_, &lake_pipeline_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -308,6 +308,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     next[10] = compute_pipeline(names[12], code[12]);
     next[11] = compute_pipeline(names[13], code[13]);
     graphics_pipeline(Pass::water, next[12], code[5], code[14]);
+    graphics_pipeline(Pass::lake, next[15], code[5], code[14]);
     if (mist_pipeline_) {
       graphics_pipeline(Pass::mist, next[14], code[5], code[14]);
     }
@@ -329,7 +330,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                                   std::span<const std::uint32_t> fragment) const {
   const bool shadow_only = pass == Pass::shadow || pass == Pass::grass_shadow;
   const bool grass = pass == Pass::grass || pass == Pass::grass_shadow;
-  const bool liquid = pass == Pass::water || pass == Pass::mist;
+  const bool liquid = pass == Pass::lake || pass == Pass::water || pass == Pass::mist;
   const bool main_view = pass == Pass::scene || pass == Pass::grass || liquid;
   const bool reflection = pass == Pass::reflection;
   if (grass && vertex.empty()) {
@@ -346,13 +347,21 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   }
   const Shader vs(gpu.handle, vertex);
   const Shader fs(gpu.handle, fragment);
-  const std::array shaders{
+  std::array shaders{
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, grass ? (shadow_only ? "grassShadow" : "grassVertex")
                                                  : (shadow_only ? "shadowMain" : "vertexMain")),
       fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, grass ? "grassPixel"
                                              : liquid
                                                  ? "waterMain"
                                                  : (reflection ? "reflectionMain" : "pixelMain"))};
+  constexpr VkBool32 no_field = VK_FALSE;
+  constexpr VkSpecializationMapEntry entry{0, 0, sizeof(no_field)};
+  const VkSpecializationInfo lake{1, &entry, sizeof(no_field), &no_field};
+  if (pass == Pass::lake) {
+    for (auto& stage : shaders) {
+      stage.pSpecializationInfo = &lake;
+    }
+  }
   constexpr VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
   constexpr std::array<VkVertexInputAttributeDescription, 11> attributes{{
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
