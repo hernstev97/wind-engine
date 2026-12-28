@@ -71,6 +71,7 @@ struct Varying {
     [[vk::location(7)]] nointerpolation float emission;
     [[vk::location(8)]] centroid float wetnessOrDepth;
     [[vk::location(9)]] float3 crest;
+    [[vk::location(10)]] float flowSpeed;
 };
 
 float3 turn(float3 p, float moving) {
@@ -151,7 +152,10 @@ void displace(int2 at, inout Varying result) {
             }
         }
         float blend = smoothstep(wind[2].x-.14,wind[2].x,column.x);
-        float level = weight>0 ? head/max(.001,weight) : min(column.x-.01,wind[2].x);
+        // Do not drop a full wet column to the sill where the last
+        // neighbour just leaves the support radius. Across a shallow shelf
+        // the kernel already supplies a continuous free surface.
+        float level = lerp(column.x+column.y,head/max(.001,weight),saturate(weight*3));
         column.y = lerp(column.y,level-column.x,blend);
     }
     float z = column.x+column.y;
@@ -224,6 +228,7 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
     result.material = v.material;
     result.wetnessOrDepth = v.wetnessOrDepth;
     result.crest = 0;
+    result.flowSpeed = 0;
     if (localField && v.id == 2 && terrainEnabled(1024)) {
         int2 at = int2(v.uv);
         if (terrainEnabled(8192)) {
@@ -267,6 +272,10 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
                 result.crest.x = max(result.crest.x, (7-j)/6. * aeration);
             }
         }
+        // Extend the terminal half cell to meet the irregular inlet
+        // apron. This does not move the simulation or the sampling point.
+        if (terrainEnabled(1048576) && at.x==0)
+            result.world.x -= wind[0].z*(4.5+3*field(result.world.yy*2.7).x);
         result.crest.y = result.uv.x;
         if(terrainEnabled(65536|262144)) {
             uint w,h;
@@ -275,6 +284,7 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
             result.material = shoreField[at+int2(0,10*w)];
             float4 lastChart = shoreField[at+int2(0,11*w)];
             result.uv = lastChart.xy;
+            result.flowSpeed = length(lastChart.zw);
         }
     } else if (v.id == 2) {
         result.uv.y = v.position.z;
@@ -311,7 +321,7 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
             float head = localHead(a,frac(q),int2(w-1));
             result.world = offset+float3(q*wind[0].z,min(lip.z,head)-.004);
         }
-        if (any(edge != 0) && lip.w == 0) {
+        if (!terrainEnabled(1048576) && any(edge != 0) && lip.w == 0) {
             uint w,hRows;
             shoreField.GetDimensions(w,hRows);
             float2 outward = sign(edge);
@@ -344,7 +354,11 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         }
         // The fall expands laterally as it entrains air. Fray the last
         // strips with the same launch phase on both sides of a shared vertex.
-        float flutter = .058*sin(s*9+phase*31)+.03*sin(s*21+phase*82);
+        float flutter = .04*sin(s*6+phase*21)+.018*sin(s*13+phase*38);
+        // An open margin entrains air and spreads away from the core.
+        // Never stretch the outermost strip all the way to a distant wall.
+        if (terrainEnabled(1048576))
+            result.world.xy += side*margin.x*(.13+.39*smoothstep(.04,.52,t));
         result.world.xy += side*margin.x*smoothstep(.04,.44,t)*flutter;
         result.crest.x = abs(margin.x);
         result.uv = float2(s,t);
@@ -534,7 +548,7 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         rock = input.id == 6 ? 1 : 0;
         if (abs(input.tangent.w)==1) {
             float3 uv = float3(input.uv,input.metal);
-            float level = max(0,12.25+.5*log2(max(1e-12,max(dot(ddx(uv.xy),ddx(uv.xy)),dot(ddy(uv.xy),ddy(uv.xy))))));
+            float level = max(0,12.65+.5*log2(max(1e-12,max(dot(ddx(uv.xy),ddx(uv.xy)),dot(ddy(uv.xy),ddy(uv.xy))))));
             float4 color = riverColor.SampleLevel(linearSampler,uv,level);
             float4 map = riverNormal.SampleLevel(linearSampler,uv,level);
             mat.base = color.rgb;
@@ -544,7 +558,22 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
             float3 t = normalize(input.tangent.xyz-n*dot(n,input.tangent.xyz));
             if (enabled(8)) mat.normal = mappedNormal(n,t,input.tangent.w,map.xyz);
         } else {
-            mat = groundMaterial(input.world,n,input.id==6 ? 7 : 6);
+            // The bed and the banks meet on shared triangles. Pick the rock
+            // projection by slope and height, independent of the chunk ID.
+            float elevation = input.world.z-wind[0].w;
+            float grade = smoothstep(.68,.93,n.z);
+            float gravel = grade*(1-smoothstep(-.23,-.025,elevation));
+            if (gravel<1) mat = groundMaterial(input.world,n,7);
+            if (gravel>0) {
+                Material bed = groundMaterial(input.world,n,6);
+                if (gravel==1) mat = bed;
+                else {
+                    mat.base = lerp(mat.base,bed.base,gravel);
+                    mat.normal = normalize(lerp(mat.normal,bed.normal,gravel));
+                    mat.ao = lerp(mat.ao,bed.ao,gravel);
+                    mat.rough = lerp(mat.rough,bed.rough,gravel);
+                }
+            }
         }
     } else if (input.id == 6) {
         mat.base = landscape(input.world, mat.normal, mat.base, 0, 0, mat.rough, rock, true);
@@ -608,16 +637,17 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
             float spray = 0;
             [unroll] for (int j=0;j<4;++j) {
                 int2 at = int2(round(q)) + int2(j<2 ? 0 : 7, j<2 ? 7 : 0)*(j%2!=0 ? 1 : -1);
-                if (all(at>=0) && all(at<int(w))) {
-                    float2 cell = shoreField.SampleLevel(linearSampler,(float2(at)+.5+q-round(q))/float2(w,h),0).xy;
+                if (all(at>=0) && all(at<int(w)) && input.world.z-wind[0].w < wind[2].x+.9) {
+                    float2 uv = (float2(at)+.5+(q-round(q)))/float2(w,h);
+                    float2 cell = shoreField.SampleLevel(linearSampler,uv,0).xy;
                     float rise = input.world.z-wind[0].w-cell.x-cell.y;
                     if (cell.x>wind[2].x) continue;
                     spray = max(spray, smoothstep(.01,.08,cell.y)*(1-smoothstep(.04,.32,rise)));
                 }
             }
             film = max(film,.94*spray);
-            mat.base *= lerp(.74,.37,film);
-            mat.normal = normalize(lerp(mat.normal,n,.58*film));
+            mat.base *= lerp(.87,.41,film);
+            mat.normal = normalize(lerp(mat.normal,n,.24+.4*film));
         }
         wet = max(wet, film);
         mat.base *= 1-.64*film;

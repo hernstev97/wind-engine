@@ -98,6 +98,24 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     return saturate(sum / max(.001, unoccluded));
 }
 
+[[vk::binding(18,0)]] Texture2D<float4> indirectBuffer;
+
+// A visibility sample can also contribute to the eight neighbours of
+// the receiver. Keep this one-pixel halo around every indirect surface.
+bool needsVisibility(int2 at) {
+    if (!terrainEnabled(1048576) || enabled(64) || any(indirectBuffer[at].rgb != 0)) return true;
+    float3 energy = 0;
+    [unroll] for (int j=-1; j<=1; ++j) {
+        [unroll] for (int i=-1; i<=1; ++i) {
+            if (i!=0 || j!=0) {
+                int2 tap = clamp(at+int2(i,j),0,int2(imageSize())-1);
+                energy = max(energy,abs(indirectBuffer[tap].rgb));
+            }
+        }
+    }
+    return any(energy!=0);
+}
+
 [shader("compute")]
 [numthreads(16,8,1)]
 void gtaoMain(uint2 at : SV_DispatchThreadID) {
@@ -106,7 +124,7 @@ void gtaoMain(uint2 at : SV_DispatchThreadID) {
     // resolved normal bytes, including for partly covered neighbours.
     float3 encoded = geometryBuffer[at].xyz;
     float value = 1;
-    if (enabled(2) && depthBuffer[at] < 1 && directBuffer[at].a > .999) {
+    if (enabled(2) && depthBuffer[at] < 1 && directBuffer[at].a > .999 && needsVisibility(int2(at))) {
         float3 normal = normalize(encoded*2 - 1);
         value = groundTruthAO(int2(at),distanceAt(int2(at)),normal);
     }
