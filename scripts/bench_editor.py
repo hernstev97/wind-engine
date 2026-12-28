@@ -182,7 +182,13 @@ def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
     for name, times in passes.items():
         check(len(times) == 1800 and min(times) >= 0 and all(map(math.isfinite, times)) and
               p95(times) == metrics["passes_p95_ms"][name], f"Invalid {name} timings")
-    check(np.allclose(np.sum(list(passes.values()), axis=0), metrics["gpu_ms"], rtol=0, atol=1e-8),
+    # GI sits between GTAO and composite. It is included in the direct frame
+    # timestamp but has its own budget, independent of the legacy post pair.
+    gi = np.asarray(metrics["gi_ms"])
+    check(gi.shape == (1800,) and np.isfinite(gi).all() and
+          (np.all(gi > 0) if report["gi"] else np.all(gi == 0)) and
+          p95(gi) == metrics["gi_p95_ms"] <= 1.2, "Invalid or over-budget GI timing")
+    check(np.allclose(np.sum(list(passes.values()), axis=0) + gi, metrics["gpu_ms"], rtol=0, atol=1e-8),
           "GPU timestamps do not account for the entire frame")
     for name, first, second in (("water", "reflection", "water"), ("main_view", "water", "scene"),
                                 ("post", "gtao", "composite")):
