@@ -172,8 +172,9 @@ void Image::copy_to(const Buffer& output, VkDeviceSize offset) const {
   vkCmdCopyImageToBuffer(gpu.cmd(), handle, layout, output.handle, 1, &copy);
 }
 
-void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
-                VkImageLayout old_layout, VkImageLayout new_layout) {
+namespace {
+VkImageMemoryBarrier2 image_barrier(VkImage image, VkImageAspectFlags aspect,
+                                    VkImageLayout old_layout, VkImageLayout new_layout) {
   const auto src = access_for(old_layout);
   const auto dst = access_for(new_layout);
   auto barrier = info<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
@@ -191,6 +192,26 @@ void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.image = image;
   barrier.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+  return barrier;
+}
+} // namespace
+
+void ImageTransitions::add(Image& image, VkImageLayout next, bool discard) {
+  barriers_.at(count_++) = image_barrier(image.handle, image.aspect,
+                                         discard ? VK_IMAGE_LAYOUT_UNDEFINED : image.layout, next);
+  image.layout = next;
+}
+
+void ImageTransitions::issue(VkCommandBuffer cmd) const {
+  auto dependency = info<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+  dependency.imageMemoryBarrierCount = count_;
+  dependency.pImageMemoryBarriers = barriers_.data();
+  vkCmdPipelineBarrier2(cmd, &dependency);
+}
+
+void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                VkImageLayout old_layout, VkImageLayout new_layout) {
+  const auto barrier = image_barrier(image, aspect, old_layout, new_layout);
   auto dependency = info<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
   dependency.imageMemoryBarrierCount = 1;
   dependency.pImageMemoryBarriers = &barrier;

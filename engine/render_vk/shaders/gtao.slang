@@ -44,8 +44,13 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     float radius = enabled(1) ? .48 : .95;
     float pixels = .5 * imageSize().y * camera.scaleY * radius / depth;
     if (pixels < 1.5) return 1;
-    float angle = pi * frac(52.982 * frac(dot(float2(at),float2(.06711056,.00583715))));
-    float jitter = frac(dot(float2(at),float2(.75487767,.56984029)));
+    // Nearby particle crests can project a horizon hundreds of pixels
+    // away. Share the rotation and radial phase within a small tile so
+    // the depth reads stay local. Keep every receiver, tap, tangent test
+    // and alternating outer stratum independent at native resolution.
+    int2 seed = terrainEnabled(2048) && imageSize().y >= 1080 ? at / int2(4,2) : at;
+    float angle = pi * frac(52.982 * frac(dot(float2(seed),float2(.06711056,.00583715))));
+    float jitter = frac(dot(float2(seed),float2(.75487767,.56984029)));
     float sum = 0, unoccluded = 0;
     // At native 1080p keep both close samples on both sides of each
     // slice. Stagger the four outer radial strata between opposite

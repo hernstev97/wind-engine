@@ -3,6 +3,7 @@
 #include "budget.hpp"
 #include "window_target.hpp"
 
+#include <array>
 #include <cstdint>
 #include <mutex>
 #include <span>
@@ -116,6 +117,17 @@ struct Image final {
   VkImageView view{};
   VkImageAspectFlags aspect{};
   VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
+};
+
+// Each image may occur once in a batch. Issue before its next use.
+class ImageTransitions {
+public:
+  void add(Image& image, VkImageLayout next, bool discard = false);
+  void issue(VkCommandBuffer cmd) const;
+
+private:
+  std::array<VkImageMemoryBarrier2, 16> barriers_;
+  std::uint32_t count_{};
 };
 
 void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,

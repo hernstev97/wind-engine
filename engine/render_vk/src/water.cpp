@@ -250,9 +250,10 @@ void ScenePass::snapshot(VkRect2D area) {
   auto& water_ = frames_[gpu.index].water;
   // A resolve-only rendering instance can cover just the lake and filter halo.
   // STORE retains the multisampled scene for the final per-sample depth test.
+  ImageTransitions targets_ready;
   const auto load = [&](Image& ms, Image& target, VkResolveModeFlagBits mode) {
-    ms.transition(ms.layout);
-    target.transition(ms.layout);
+    targets_ready.add(ms, ms.layout);
+    targets_ready.add(target, ms.layout);
     auto attachment_info = resolved(target, ms, mode);
     attachment_info.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     attachment_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -265,6 +266,7 @@ void ScenePass::snapshot(VkRect2D area) {
     targets[2] = load(msaa_colors_[1], water_->ids, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
   }
   const auto z = load(msaa_depth_, water_->depth, VK_RESOLVE_MODE_MIN_BIT);
+  targets_ready.issue(gpu.cmd());
   auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
   rendering.renderArea = capture_water_ ? VkRect2D{{}, extent} : area;
   rendering.layerCount = 1;
@@ -345,14 +347,15 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
 
   // The extra store, snapshot, barriers and water draw are inside 4..9.
   vkCmdEndRendering(gpu.cmd());
+  ImageTransitions ready;
   if (msaa) {
     if (!inline_resolve) {
       snapshot(water_->footprint(view, false));
     }
     for (auto& color : msaa_colors_) {
-      color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+      ready.add(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     }
-    msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    ready.add(msaa_depth_, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   } else {
     copy_opaque(colors[0], water_->direct);
     copy_opaque(colors[5], water_->indirect);
@@ -361,12 +364,13 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
       copy_opaque(colors[1], water_->ids);
     }
     for (auto& color : colors) {
-      color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+      ready.add(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     }
   }
-  water_->direct.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-  water_->indirect.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-  water_->depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  ready.add(water_->direct, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  ready.add(water_->indirect, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  ready.add(water_->depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  ready.issue(gpu.cmd());
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 8);
   begin(false);
   if (mesh_->field) {

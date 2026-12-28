@@ -467,8 +467,10 @@ void ScenePass::render_reflection(View view) {
   auto& water_ = frames_[gpu.index].water;
   auto& mirror_ = frames_[gpu.index].mirror;
   // Keep the reflection independent of the preceding frame's sampled scene depth.
-  mirror_->color.begin_attachment(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-  mirror_->depth.begin_attachment(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+  ImageTransitions targets;
+  targets.add(mirror_->color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true);
+  targets.add(mirror_->depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, true);
+  targets.issue(gpu.cmd());
   const auto color = attachment(mirror_->color);
   auto z = attachment(mirror_->depth);
   z.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -524,31 +526,39 @@ void ScenePass::post_process(bool gtao) {
   // in step even when the last tile extends past the image.
   const auto groups_x = (extent.width + 15) / 16;
   const auto groups_y = (extent.height + 7) / 8;
-  frames_[gpu.index].depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  ImageTransitions ao;
+  ao.add(frames_[gpu.index].depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   for (auto index : {0U, 2U, 3U, 4U, 5U}) {
-    colors[index].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao.add(colors[index], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   if (history_.valid) {
-    colors[1].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao.add(colors[1], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     // A slot fence alone cannot retire the other flight's history read.
     // Order both RAW and WAR on the graphics queue, including after a cut.
-    frames_[1U - gpu.index].history.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    frames_[gpu.index].history.transition(VK_IMAGE_LAYOUT_GENERAL);
+    ao.add(frames_[1U - gpu.index].history, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao.add(frames_[gpu.index].history, VK_IMAGE_LAYOUT_GENERAL);
   }
   if (gtao) {
-    visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
+    ao.add(visibility, VK_IMAGE_LAYOUT_GENERAL);
+  }
+  ao.issue(gpu.cmd());
+  if (gtao) {
     dispatch(ao_, groups_x, groups_y);
   }
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 6);
-  visibility.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-  final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
-  lighting.transition(VK_IMAGE_LAYOUT_GENERAL);
-  radiance.transition(VK_IMAGE_LAYOUT_GENERAL);
+  ImageTransitions compose;
+  compose.add(visibility, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  compose.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
+  compose.add(lighting, VK_IMAGE_LAYOUT_GENERAL);
+  compose.add(radiance, VK_IMAGE_LAYOUT_GENERAL);
+  compose.issue(gpu.cmd());
   dispatch(composite_, groups_x, groups_y);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 10);
   if (history_.valid) {
-    radiance.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
+    ImageTransitions taa;
+    taa.add(radiance, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    taa.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
+    taa.issue(gpu.cmd());
     vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(reprojection_), &reprojection_);
     dispatch(temporal_, groups_x, groups_y);
   }
