@@ -60,8 +60,7 @@ Status Meadow::reset(MeadowConfig config) noexcept {
   if (config.columns == 0 || config.rows == 0 || config.rows > max_cells / config.columns) {
     return {Error::capacity, "Invalid meadow grid dimensions"};
   }
-  if (!detail::bounded(config.origin_m) || !within(config.cell_m, 0.001, 10.0) ||
-      !within(config.height_m, 0.01, 5.0) || !within(config.drag_area_m2, 1.0e-8, 1.0) ||
+  if (!config.valid_mapping() || !within(config.drag_area_m2, 1.0e-8, 1.0) ||
       !within(config.stiffness_n_per_m, 1.0e-6, 1.0e6) ||
       !within(config.half_depth_pa, 1.0, 1.0e9) ||
       !within(config.recovery_half_life_s, 1.0, 600.0) ||
@@ -84,6 +83,11 @@ Status Meadow::reset(MeadowConfig config) noexcept {
   } catch (const std::bad_alloc&) {
     return {Error::initialization, "Meadow storage unavailable"};
   }
+  if (config.accumulate_tracks) {
+    if (auto result = next.history_.reset(config); !result) {
+      return result;
+    }
+  }
   *this = std::move(next);
   return {};
 }
@@ -92,7 +96,8 @@ MeadowView Meadow::read() const noexcept {
   if (depth_.empty()) {
     return {};
   }
-  return {grid_, tick_, bend_x_, bend_y_, speed_x_, speed_y_, depth_, lay_x_, lay_y_};
+  const auto& depth = grid_.accumulate_tracks ? history_.depth_ : depth_;
+  return {grid_, tick_, bend_x_, bend_y_, speed_x_, speed_y_, depth, lay_x_, lay_y_};
 }
 
 Status Meadow::step(const WindField& wind, std::span<const Track> tracks) noexcept {
@@ -128,6 +133,11 @@ Status Meadow::step(const WindField& wind, std::span<const Track> tracks) noexce
   }
   for (std::size_t i = 0; i < tracks.size(); ++i) {
     press(tracks[i], pressures[i]);
+  }
+  if (grid_.accumulate_tracks) {
+    // Only the raw pressure peak drives re-entry. Keep recovery and the
+    // direction of the last real load independent of the cumulative depth.
+    history_.advance(depth_);
   }
   bend(wind);
   ++tick_;
@@ -179,6 +189,7 @@ void Meadow::press(const Track& track, double pressure_pa) noexcept {
 void Meadow::bend(const WindField& wind) noexcept {
   constexpr double air_density_kg_m3 = 1.225;
   const auto spring = blade_spring();
+  const auto& depression = grid_.accumulate_tracks ? history_.depth_ : depth_;
   const double gain = 0.5 * air_density_kg_m3 * grid_.drag_area_m2 / grid_.stiffness_n_per_m;
   const double first_x = center(grid_.origin_m.x, 0, grid_.cell_m);
   for (std::size_t y = 0; y < grid_.rows; ++y) {
@@ -189,7 +200,7 @@ void Meadow::bend(const WindField& wind) noexcept {
       const auto flow = wind_row_[x];
       const double speed = std::sqrt(flow.x * flow.x + flow.y * flow.y);
       // Horizontal drag / stiffness, limited to 85% of the remaining standing height.
-      const double limit = 0.85 * std::max(0.0, grid_.height_m - depth_[i]);
+      const double limit = 0.85 * std::max(0.0, grid_.height_m - depression[i]);
       const double scale = gain * speed * speed > limit ? limit / speed : gain * speed;
       spring.advance(bend_x_[i], speed_x_[i], static_cast<float>(flow.x * scale));
       spring.advance(bend_y_[i], speed_y_[i], static_cast<float>(flow.y * scale));

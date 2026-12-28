@@ -55,6 +55,12 @@ foreach(suite roll controls)
            "${PROJECT_SOURCE_DIR}/examples/grass/scene.json" ${suite})
 endforeach()
 
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  add_test(NAME placement.grass_anchors COMMAND grass_field_tests
+           "${PROJECT_SOURCE_DIR}/examples/grass/scene.json" anchors)
+  set_tests_properties(placement.grass_anchors PROPERTIES RUN_SERIAL TRUE)
+endif()
+
 placement_test(meadow_allocations meadow_allocations.cpp)
 if(NOT WIND_SANITIZER STREQUAL "address,undefined")
   foreach(symbol malloc calloc realloc aligned_alloc posix_memalign _Znwm _Znam _ZnwmSt11align_val_t _ZnamSt11align_val_t)

@@ -2,8 +2,10 @@
 #include "test.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <wind/placement/grass_field.hpp>
 #include <wind/placement/layout.hpp>
 #include <wind/sim/ball.hpp>
@@ -15,7 +17,7 @@ using namespace placement::test;
 void scatter(const world::Snapshot& scene, const placement::GrassField& grass) {
   const auto rows = grass.meadow().instances();
   require(rows.size() >= 100000, "Insufficient meadow density");
-  const auto& water = scene.lakes.at(0);
+  require(!scene.lakes.empty(), "Missing water mask");
   const auto& deck = scene.placements.at(1);
   const auto axis = deck.end.x - deck.position.x;
   const auto rise = deck.end.y - deck.position.y;
@@ -29,9 +31,11 @@ void scatter(const world::Snapshot& scene, const placement::GrassField& grass) {
     require(along < 0 || along > length ||
                 std::abs(y * axis - x * rise) / length > placement::deck_half_width_m,
             "Grass on planks");
-    require(p.z > water.center.z + .05F ||
-                std::hypot(p.x - water.center.x, p.y - water.center.y) > water.radius,
-            "Grass below water");
+    for (const auto& water : scene.lakes) {
+      require(p.z > water.center.z + .05F ||
+                  std::hypot(p.x - water.center.x, p.y - water.center.y) > water.radius,
+              "Grass below water");
+    }
     require(blade.normal.z >= .75F, "Grass on steep face");
     require(!path.excludes_vegetation(static_cast<int>(std::round(p.x * 1000)),
                                       static_cast<int>(std::round(p.y * 1000)), 290),
@@ -60,6 +64,7 @@ void traverse(const world::Snapshot& scene) {
   checked(grass.build(scene, {}, true));
   scatter(scene, grass);
   const auto before = calls.load();
+  require(before > 0, "Allocation hooks not active");
   std::size_t contacts = 0;
   double first = 0, second = 0, control = 0;
   float cell_first = 0, cell_second = 0;
@@ -74,8 +79,11 @@ void traverse(const world::Snapshot& scene) {
       require(std::abs(p.y + 10.5F) < .25F, "Ground contact left the lane");
     }
     checked(grass.step({p.x, p.y}, impulse));
-    if (tick == 240 || tick == 500) {
+    // Also cover a sustained run with a fresh upload on every tick.
+    if ((tick >= 110 && tick < 170) || tick == 240 || tick == 500) {
       checked(grass.pack());
+    }
+    if (tick == 240 || tick == 500) {
       const auto pose = ball.sample();
       checked(pose.status);
       const auto field = grass.read();
@@ -106,6 +114,41 @@ void traverse(const world::Snapshot& scene) {
   require(first > 65 && second > first + 20 && control == 0 && cell_first > .08F &&
               cell_second > cell_first + .02F,
           "Missing persistent return track");
+}
+
+void anchors(const world::Snapshot& scene) {
+  placement::GrassField grass;
+  checked(grass.build(scene, {}, false));
+  scatter(scene, grass);
+  // Check every root on the unpartitioned generator-2 snapshot. Split
+  // read-only rays between workers, independently of the scatter bins.
+  const auto rows = grass.meadow().instances();
+  std::array<std::future<float>, 8> jobs;
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    const auto first = i * rows.size() / jobs.size();
+    const auto last = (i + 1) * rows.size() / jobs.size();
+    jobs[i] = std::async(std::launch::async, [&scene, batch = rows.subspan(first, last - first)] {
+      float error = 0;
+      for (const auto& blade : batch) {
+        const auto p = blade.anchor_m;
+        const auto hit = scene.surface_below({p.x, p.y, 64}, 128);
+        if (!hit || hit->normal != blade.normal) {
+          require(false, "Wrong terrain triangle");
+          return -1.F;
+        }
+        error = std::max(error, std::abs(hit->position.z - p.z));
+      }
+      return error;
+    });
+  }
+  float worst = 0;
+  for (auto& job : jobs) {
+    const auto error = job.get();
+    require(error >= 0, "Missing terrain support");
+    worst = std::max(worst, error);
+  }
+  std::cout << "max_anchor_error_mm=" << 1000 * worst << '\n';
+  require(worst == 0, "Floating root");
 }
 
 void controls(world::Snapshot scene) {
@@ -157,6 +200,8 @@ int main(int argc, char** argv) {
   checked(world.load_file(argv[1]));
   if (std::string_view(argv[2]) == "roll") {
     traverse(*world.snapshot());
+  } else if (std::string_view(argv[2]) == "anchors") {
+    anchors(*world.snapshot());
   } else {
     controls(*world.snapshot());
   }

@@ -10,8 +10,12 @@ namespace wind::placement {
 // then interpolates the final view into the upload rows only once.
 class GrassField {
 public:
-  static constexpr nature::MeadowConfig grid{
-      .columns = 256, .rows = 256, .origin_m = {-32, -32}, .cell_m = .25, .half_depth_pa = 1200};
+  static constexpr nature::MeadowConfig grid{.columns = 256,
+                                             .rows = 256,
+                                             .origin_m = {-32, -32},
+                                             .cell_m = .25,
+                                             .half_depth_pa = 1200,
+                                             .accumulate_tracks = true};
   [[nodiscard]] nature::Status build(const world::Snapshot& scene,
                                      std::span<const PathSpline> paths, bool wind) noexcept;
   [[nodiscard]] nature::Status step(nature::Vec2 point_m, double impulse_ns) noexcept;
@@ -20,15 +24,13 @@ public:
     return packer_;
   }
   [[nodiscard]] nature::MeadowView read() const noexcept {
-    return view_;
+    return field_.read();
   }
 
 private:
   MeadowInstancePacker packer_;
   nature::WindField wind_;
   nature::Meadow field_;
-  GrassTrackHistory history_;
-  nature::MeadowView view_{};
   std::optional<nature::Vec2> previous_;
   bool windy_{};
 };

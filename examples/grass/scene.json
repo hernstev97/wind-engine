@@ -11,6 +11,8 @@
     {"schema":1,"id":"west","op":"terrain.stroke","center_mm":[-12750,-13500],"trail_mm":[[-12750,-8800]],"radius_mm":9500,"delta_mm":3800,"falloff":"smooth"},
     {"schema":1,"id":"east","op":"terrain.stroke","center_mm":[12750,-13500],"trail_mm":[[12750,-8800]],"radius_mm":9500,"delta_mm":3800,"falloff":"smooth"},
     {"schema":1,"id":"pond","op":"lake","center_mm":[0,0],"radius_mm":4300,"depth_mm":2400,"water_level_mm":-960,"wet_band_mm":440,"falloff":"smooth"},
+    {"schema":1,"id":"shallows","op":"lake","center_mm":[750,-4200],"radius_mm":4240,"depth_mm":3600,"water_level_mm":-960,"wet_band_mm":440,"falloff":"smooth"},
+    {"schema":1,"id":"inlet","op":"lake","center_mm":[-750,5040],"radius_mm":5410,"depth_mm":3800,"water_level_mm":-960,"wet_band_mm":440,"falloff":"smooth"},
     {"schema":1,"id":"ball","op":"place","prefab":"jolt-ball","position_mm":[-8000,-10500,2486]},
     {"schema":1,"id":"ford","op":"path","points_mm":[[-17100,4200],[-11400,1150],[-9500,0],[-4550,0],[4600,0],[6900,-1130],[10300,-1300],[14500,1250],[18800,1300]],"width_mm":2480},
     {"schema":1,"id":"planks","op":"place","prefab":"timber-bridge","position_mm":[-4165,7,-17],"end_mm":[4168,208,-16]}

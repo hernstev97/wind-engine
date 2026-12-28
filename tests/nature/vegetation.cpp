@@ -58,6 +58,29 @@ void gust_and_turn() {
           "rejected gust changed time");
 }
 
+// Independent RK4 reference for acceleration from spring, damping and drag.
+struct SpringReference {
+  double x{}, v{};
+  [[nodiscard]] SpringReference plus(SpringReference slope, double interval) const {
+    return {x + interval * slope.x, v + interval * slope.v};
+  }
+  void step(double target) {
+    constexpr double omega = 2.0 * std::numbers::pi * 3.2;
+    constexpr double dt = 1.0 / (60.0 * 128.0);
+    const auto slope = [target](SpringReference s) {
+      return SpringReference{s.v, omega * omega * (target - s.x) - 2 * 0.81 * omega * s.v};
+    };
+    for (int i = 0; i < 128; ++i) {
+      const auto a = slope(*this);
+      const auto b = slope(plus(a, dt / 2));
+      const auto c = slope(plus(b, dt / 2));
+      const auto d = slope(plus(c, dt));
+      x += dt * (a.x + 2 * b.x + 2 * c.x + d.x) / 6;
+      v += dt * (a.v + 2 * b.v + 2 * c.v + d.v) / 6;
+    }
+  }
+};
+
 void elastic_response() {
   Meadow blades;
   MeadowConfig config{1, 1};
@@ -67,33 +90,13 @@ void elastic_response() {
   checked(blades.reset(config));
   WindField field;
   constexpr double equilibrium = 0.5 * 1.225 * 4.0 * 0.002 / 0.1;
-  constexpr double omega = 2.0 * std::numbers::pi * 3.2;
-  constexpr double dt = 1.0 / (60.0 * 128.0);
-  // Independent RK4 reference for acceleration from spring, damping and drag.
-  struct State {
-    double x{}, v{};
-    [[nodiscard]] State plus(State slope, double interval) const {
-      return {x + interval * slope.x, v + interval * slope.v};
-    }
-  };
-  State ref;
+  SpringReference ref;
   double worst = 0;
   for (int tick = 0; tick < 180; ++tick) {
     const double speed = tick < 60 ? 2.0 : tick < 90 ? -1.0 : 0.0;
     checked(field.reset({{speed, 0}, config.height_m, 0.01}));
     checked(blades.step(field));
-    const auto slope = [speed](State s) {
-      const double target = 0.01225 * speed * std::abs(speed);
-      return State{s.v, omega * omega * (target - s.x) - 2 * 0.81 * omega * s.v};
-    };
-    for (int i = 0; i < 128; ++i) {
-      const auto a = slope(ref);
-      const auto b = slope(ref.plus(a, dt / 2));
-      const auto c = slope(ref.plus(b, dt / 2));
-      const auto d = slope(ref.plus(c, dt));
-      ref.x += dt * (a.x + 2 * b.x + 2 * c.x + d.x) / 6;
-      ref.v += dt * (a.v + 2 * b.v + 2 * c.v + d.v) / 6;
-    }
+    ref.step(0.01225 * speed * std::abs(speed));
     const auto view = blades.read();
     near(view.bend_x_m[0], ref.x, 5.0e-8);
     near(view.speed_x_m_s[0], ref.v, 1.0e-6);
@@ -194,6 +197,46 @@ void tracks_and_decay() {
           "invalid reset or capacity lost the field");
 }
 
+void repeated_contacts() {
+  Meadow blades;
+  const WindField calm;
+  MeadowConfig grid{
+      .columns = 1, .rows = 1, .origin_m = {-.05, -.05}, .cell_m = .1, .accumulate_tracks = true};
+  checked(blades.reset(grid));
+  const std::array foot{Track{{}, {}, .1, 35}};
+  checked(blades.step(calm, foot));
+  const double first = blades.read().depth_m.front();
+  require(first > .1 && first < .2, "Missing initial pressure");
+  for (int tick = 0; tick < 60; ++tick) {
+    checked(blades.step(calm, foot));
+  }
+  near(blades.read().depth_m.front(), first, 1e-6);
+  checked(blades.step(calm));
+  checked(blades.step(calm, foot));
+  const double baseline = first * std::exp2(-2 * step_s / grid.recovery_half_life_s);
+  oracle("return depression m", blades.read().depth_m.front(),
+         baseline + (1 - baseline / grid.height_m) * first, 1e-6);
+  WindField wind;
+  checked(wind.reset({{12, 0}, grid.height_m}));
+  SpringReference ref;
+  for (int tick = 0; tick < 90; ++tick) {
+    wind.step();
+    checked(blades.step(wind, foot));
+    // The standing section changes while the earlier load slowly recovers.
+    ref.step(.85 * (grid.height_m - blades.read().depth_m.front()));
+    near(blades.read().bend_x_m.front(), ref.x, 5e-8);
+  }
+  oracle("wind over return track m", blades.read().bend_x_m.front(), ref.x, 1e-6);
+  checked(blades.reset(grid));
+  require(blades.read().depth_m.front() == 0, "Reset retained track history");
+  grid.accumulate_tracks = false;
+  checked(blades.reset(grid));
+  checked(blades.step(calm, foot));
+  checked(blades.step(calm));
+  checked(blades.step(calm, foot));
+  near(blades.read().depth_m.front(), first, 1e-6);
+}
+
 void travelling_wave() {
   WindField field;
   Meadow blades;
@@ -256,6 +299,7 @@ void meadow() {
   elastic_response();
   footprint_force();
   tracks_and_decay();
+  repeated_contacts();
   travelling_wave();
 }
 
