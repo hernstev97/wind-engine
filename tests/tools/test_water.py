@@ -11,7 +11,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/"scripts"))
 from check_water_evidence import intervals
-from water_pixels import BENT, LEVEL, REJECTED, footprint, plane, rays, submerged
+from water_pixels import BENT, LEVEL, REJECTED, extinction, footprint, plane, rays, submerged
 
 
 def sample(bit, dx, dy):
@@ -97,6 +97,20 @@ class WaterOptics(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unaccounted GPU work"):
                 intervals(bench)
             group.reverse()
+
+    def test_extinction_rejects_flat_tint_or_swapped_spectrum(self):
+        y, x = np.indices((96, 96))
+        lengths = .35 + y*.01
+        mask = np.ones_like(x, dtype=bool)
+        bed = (.21 + .05*(x%2))[:, :, None] * np.array([1., .8, .7])
+        haze = (.02 + .0002*x)[:, :, None]
+        sigma = np.array([.93, .442, .316])
+        wet = bed*np.exp(-lengths[:, :, None]*sigma) + haze
+        recovered = extinction(wet, bed, lengths, mask)
+        np.testing.assert_allclose([r["median"] for r in recovered], sigma, atol=1e-8)
+        for bad in (bed, bed*.5+haze, bed*np.exp(-lengths[:, :, None]*sigma[::-1])+haze):
+            with self.assertRaisesRegex(RuntimeError, "Incorrect optical extinction"):
+                extinction(bad, bed, lengths, mask)
 
 
 if __name__ == "__main__":

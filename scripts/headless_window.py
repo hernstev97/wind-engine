@@ -232,7 +232,11 @@ def run(command, report, *, native=False):
     desktop = Desktop()
     data = {"schema": 1, "backend": "native" if native else "gamescope --backend headless"}
     with cancellation() as interrupted, tempfile.TemporaryDirectory(prefix="wind-display-", dir="/tmp") as directory:
-        env = dict(without_display(os.environ), XDG_RUNTIME_DIR=directory, SDL_VIDEO_DRIVER="dummy")
+        # A compositor must neither load personal scripts nor log the host's config path.
+        config = Path(directory)/"config"
+        config.mkdir(mode=0o700)
+        env = dict(without_display(os.environ), XDG_RUNTIME_DIR=directory,
+                   XDG_CONFIG_HOME=str(config), SDL_VIDEO_DRIVER="dummy")
         if not native:
             # Keep the compositor off the device under test. Restore the original
             # Vulkan driver selection for SDL and rendercheck in child().

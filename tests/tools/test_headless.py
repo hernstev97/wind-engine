@@ -152,15 +152,22 @@ class Headless(unittest.TestCase):
     def test_native_child_has_no_display_and_propagates_exit(self):
         report = self.root/"audit.json"
         child = """import os, sys
+from pathlib import Path
 assert not {'WAYLAND_SOCKET', 'WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY'} & os.environ.keys()
 assert os.environ['SDL_VIDEO_DRIVER'] == 'dummy'
 assert os.stat(os.environ['XDG_RUNTIME_DIR']).st_mode & 0o777 == 0o700
+config = Path(os.environ["XDG_CONFIG_HOME"])
+assert config.parent == Path(os.environ["XDG_RUNTIME_DIR"])
+assert config.stat().st_mode & 0o777 == 0o700 and not any(config.iterdir())
+print(config)
 sys.exit(7)
 """
+        env = dict(without_display(os.environ), XDG_CONFIG_HOME=str(self.root))
         result = sp.run([sys.executable, "-B", ROOT/"scripts/headless_window.py", "--native",
-                         "--report", report, "--", sys.executable, "-c", child], env=without_display(os.environ),
+                         "--report", report, "--", sys.executable, "-c", child], env=env,
                         capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertFalse(Path(result.stdout.splitlines()[0]).exists())
         audit = json.loads(report.read_text())
         self.assertEqual(audit["launcher_exit"], 7)
         self.assertEqual(audit["sources"], [])

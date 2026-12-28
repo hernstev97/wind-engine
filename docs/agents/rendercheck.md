@@ -236,6 +236,13 @@ caustic lines modulate the shadowed direct term. A thin contact highlight
 fades by 65 mm of depth. The geometric shore and the local depth both limit
 the optical effect near contact.
 
+The verifier also estimates extinction from paired linear captures.
+In full shadow it compares local bed contrast over three adjacent
+pixels at similar depth. Taking a second difference suppresses slowly
+varying reflection and scattering. The median inferred RGB coefficients
+must agree within 0.035 per meter using the steep view's straight ray
+as an approximation to the short refracted path.
+
 The lake samples the same eight-second `nature::WindField` schedule as grass
 on a 17 × 17 lattice at 4 m spacing. Simulation time drives the fine slopes
 and sun glints. Schlick reflection uses F0 = 0.02037. A half-resolution
