@@ -44,6 +44,7 @@ add_test(NAME placement.layout COMMAND layout_tests "${PROJECT_SOURCE_DIR}/examp
 placement_test(bridge_physics bridge_physics.cpp)
 target_link_libraries(bridge_physics PRIVATE sim_core)
 add_test(NAME placement.contact_impulse COMMAND bridge_physics impulse)
+add_test(NAME placement.submerged COMMAND bridge_physics water "${PROJECT_SOURCE_DIR}/examples/water/scene.json")
 add_test(NAME placement.bridge_run COMMAND bridge_physics "${PROJECT_SOURCE_DIR}/examples/bridge/scene.json")
 add_test(NAME placement.bridge_replay COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/replay.py"
          "$<TARGET_FILE:bridge_physics>")

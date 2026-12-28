@@ -59,6 +59,7 @@ struct Box {
   world::Vec3 center_m{}, half_m{};
   float yaw_rad{};
   bool releasable{};
+  float density_kg_m3{550.0F}; // Dry timber unless an assembly specifies another material.
 };
 
 struct Launch {

@@ -11,12 +11,20 @@
 
 namespace wind::capture {
 
+// Overrides belong to the preview, never to the renderer or the saved draft.
+// Zero selects the original launch mass (32 kg on the bridge route).
+struct PreviewMaterials {
+  float ball_mass_kg{};
+  float timber_kg_m3{sim::Box{}.density_kg_m3};
+};
+
 // A stopped draft only needs the authored transform. Build the actual collider
 // set once, when starting a preview or seeking a playing capture.
 class Playback final {
 public:
   [[nodiscard]] world::Status load(const world::Snapshot& snapshot, std::uint64_t elapsed,
-                                   const render::TerrainEffects& effects);
+                                   const render::TerrainEffects& effects,
+                                   PreviewMaterials materials);
   [[nodiscard]] const placement::MeadowInstancePacker* meadow() const {
     return grass ? &grass->meadow() : nullptr;
   }

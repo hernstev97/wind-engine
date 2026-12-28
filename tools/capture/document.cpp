@@ -97,7 +97,7 @@ Status Session::load_scene() {
   }
   Playback next;
   const auto seek = config.freeze ? 0 : scene->playing_ticks;
-  if (auto status = next.load(*scene, seek, config.terrain); !status) {
+  if (auto status = next.load(*scene, seek, config.terrain, config.materials); !status) {
     return status;
   }
   if (editor && !file_state.empty() && scene->revision <= world->snapshot()->revision) {
@@ -188,7 +188,7 @@ Status Session::apply(std::string_view command, bool temporary) {
   }
   if (temporary) {
     Playback next;
-    if (auto result = next.load(*snapshot, 0, config.terrain); !result) {
+    if (auto result = next.load(*snapshot, 0, config.terrain, config.materials); !result) {
       return result;
     }
     brush_preview = std::move(next);
@@ -202,7 +202,7 @@ Status Session::apply(std::string_view command, bool temporary) {
   }
   Playback next;
   const auto seek = config.freeze || op == "play" ? 0 : snapshot->playing_ticks;
-  if (auto result = next.load(*snapshot, seek, config.terrain); !result) {
+  if (auto result = next.load(*snapshot, seek, config.terrain, config.materials); !result) {
     return result;
   }
   if (op == "play") {
@@ -264,7 +264,8 @@ Status Session::input(const Input& event) {
     auto options = config.terrain;
     options.grass = !options.grass;
     Playback next;
-    if (auto status = next.load(*world->snapshot(), motion_tick, options); !status) {
+    if (auto status = next.load(*world->snapshot(), motion_tick, options, config.materials);
+        !status) {
       return status;
     }
     preview = std::move(next);

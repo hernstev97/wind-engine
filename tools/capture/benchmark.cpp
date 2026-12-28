@@ -59,7 +59,7 @@ void active(bool condition) {
 } // namespace
 
 Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Frame frame,
-               bool validation, AllocationCounter counter) {
+               bool validation, AllocationCounter counter, PreviewMaterials materials) {
   active(frame.snapshot.playing);
   const auto initial_calls = counter ? counter() : 0U;
   std::size_t setup_calls = 0, allocated = 0, sampled = 0;
@@ -70,7 +70,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   const std::size_t previews_needed = validation ? 1 : 1 + lap * runs / route;
   std::array<Playback, runs + 1> previews;
   for (auto& preview : std::span(previews).first(previews_needed)) {
-    checked(preview.load(frame.snapshot, 0, frame.terrain));
+    checked(preview.load(frame.snapshot, 0, frame.terrain, materials));
     active(preview.has_ball());
   }
   const auto id = previews[0].id;

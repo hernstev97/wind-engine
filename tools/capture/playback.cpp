@@ -14,7 +14,7 @@ world::Status problem(nature::Status error) {
 } // namespace
 
 world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elapsed,
-                             const render::TerrainEffects& effects) {
+                             const render::TerrainEffects& effects, PreviewMaterials materials) {
   auto next = std::make_shared<placement::Layout>();
   if (auto result = next->build(snapshot); !result) {
     return result;
@@ -39,7 +39,9 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
   if (!snapshot.playing && elapsed == 0) {
     return {};
   }
-  if (auto result = run_.start(snapshot, pose.body.position); !result) {
+  if (auto result = run_.start(snapshot, pose.body.position, {materials.ball_mass_kg},
+                               materials.timber_kg_m3);
+      !result) {
     return problem(result);
   }
   return advance(static_cast<std::uint32_t>(elapsed));

@@ -153,6 +153,54 @@ void hydrostatic() {
   }
 }
 
+void submerged(const char* path) {
+  world::World world;
+  checked(world.load_file(path));
+  const auto scene = world.snapshot();
+  placement::Layout layout;
+  checked(layout.build(*scene));
+  const auto ball = std::ranges::find(scene->placements, "jolt-ball", &world::Placement::prefab);
+  const auto deck =
+      std::ranges::find(scene->placements, "timber-bridge", &world::Placement::prefab);
+  require(ball != scene->placements.end() && deck != scene->placements.end(), "Missing crossing");
+  const auto center = placement::ball_center(*scene, *ball);
+  const auto level = scene->lakes.at(0).center.z;
+  const auto timber = placement::timber_spec(deck->position, deck->end);
+  const auto span = std::hypot(deck->position.x - deck->end.x, deck->position.y - deck->end.y);
+  BallRun run;
+  require(!run.start(*scene, center, {}, -1), "Accepted negative density");
+  for (const float mass : {32.F, 620.F}) {
+    for (const float density : {550.F, 1100.F}) {
+      checked(run.start(*scene, center, {mass}, density));
+      std::array<sim::PlankPose, 6> initial;
+      std::ranges::copy(run.planks(), initial.begin());
+      const auto before = calls.load();
+      checked(run.advance(244));
+      const auto pose = run.sample();
+      const auto& beam = run.planks()[weak];
+      require(pose && beam.fracture_tick > 0 && beam.fracture_impulse_ns >= 5,
+              "Expected an impact and a released plank");
+      stable(run.planks(), initial);
+      require(calls.load() == before, "Allocation during sinking or impact");
+      const auto q = beam.rotation;
+      // Support radius of the oriented box along world Z, including both ends.
+      const double extent = (span - 2 * timber.approach_m) * std::abs(q.x * q.z - q.y * q.w) +
+                            timber.plank_width_m * std::abs(q.y * q.z + q.x * q.w) +
+                            timber.thickness_m * std::abs(.5 - q.x * q.x - q.y * q.y);
+      const auto ball_depth = level - pose.value.body.position.z - BallRun::radius_m;
+      const auto board_depth = level - beam.body.position.z - extent;
+      std::cout << "mass_kg=" << mass << " timber_kg_m3=" << density
+                << " fracture=" << beam.fracture_tick << " ball_top_depth_m=" << ball_depth
+                << " plank_top_depth_m=" << board_depth << '\n';
+      require((ball_depth > 0) == (mass > 524), "Ball buoyancy disagrees with displacement");
+      require((board_depth > 0) == (density > 1000), "Plank buoyancy disagrees with density");
+      if (mass > 524 && density > 1000) {
+        require(ball_depth > .4 && board_depth > .2, "Objects only skim the surface");
+      }
+    }
+  }
+}
+
 void deflection_by_rock(const char* path) {
   world::World world;
   checked(world.load_file(path));
@@ -291,6 +339,10 @@ int main(int argc, char** argv) {
       [](const volatile void*, std::size_t) { ++calls; }, [](const volatile void*) {});
   require(installed > 0, "missing ASan allocation hook");
 #endif
+  if (argc == 3 && std::string_view(argv[1]) == "water") {
+    submerged(argv[2]);
+    return 0;
+  }
   require(argc == 2, "Expected a test mode or scene file");
   const std::string_view mode = argv[1];
   if (mode == "impulse") {
