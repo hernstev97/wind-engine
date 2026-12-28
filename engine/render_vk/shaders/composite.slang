@@ -40,9 +40,14 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         // Multiply the remaining visibility by high-frequency material cavities.
         float visibility = surface.a * lerp(ao, 1, .5*(1-n.z));
         float3 diffuse = diffuseVisibility(visibility, albedo);
-        float nv = saturate(dot(n,normalize(-rayAt(int2(at)))));
-        float glossy = saturate(pow(nv + visibility, exp2(-16*base.a-1)) - 1 + visibility);
-        hdr += indirect.rgb * lerp(diffuse, float3(glossy), indirect.a);
+        // The metal channel is exactly zero on the water and scanned
+        // stone. Only mixed or metallic surfaces need the glossy term.
+        if (indirect.a != 0) {
+            float nv = saturate(dot(n,normalize(-rayAt(int2(at)))));
+            float glossy = saturate(pow(nv + visibility, exp2(-16*base.a-1)) - 1 + visibility);
+            diffuse = lerp(diffuse, float3(glossy), indirect.a);
+        }
+        hdr += indirect.rgb * diffuse;
         if (enabled(64)) {
             float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a
                          + skyIrradiance(n) * diffuse);
