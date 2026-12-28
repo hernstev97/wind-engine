@@ -1,0 +1,7 @@
+{
+  "schema":1,
+  "segments":[
+    {"ticks":85,"yaw_deg":91.382,"forward":1,"left":0,"sprint":false,"jump":false},
+    {"ticks":515,"yaw_deg":91.382,"forward":1,"left":0,"sprint":true,"jump":false}
+  ]
+}

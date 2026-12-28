@@ -55,7 +55,7 @@ struct Metrics {
   std::uint64_t vram_used_bytes{}, vram_budget_bytes{}, allocation_bytes{}, peak_bytes{};
   std::uint64_t rejected_bytes{};
   std::uint32_t validation_errors{}, validation_warnings{}, sync_errors{}, budget_checks{};
-  std::uint32_t visible_draws{}, presented_frames{}, samples{};
+  std::uint32_t visible_draws{}, presented_frames{}, samples{}, shadow_edge{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   double grass_cull_ms{}, grass_draw_ms{};
   double opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
@@ -69,6 +69,7 @@ struct Metrics {
 struct Effects {
   bool gtao{true}, atmosphere{true}, normals{true}, agx{true}, specular{true};
   float sun_elevation_deg{25};
+  bool robot_lights{true}, robot_maps{true}, draw_robot{true};
 };
 
 struct TerrainEffects {
@@ -95,6 +96,11 @@ struct Footprint {
   BrushTool tool{};
 };
 
+struct RobotFrame {
+  std::shared_ptr<const RobotAsset> asset;
+  std::span<const RigidTransform> joints;
+};
+
 struct Frame {
   const world::Snapshot& snapshot;
   Camera camera;
@@ -108,6 +114,7 @@ struct Frame {
   const placement::Layout* layout{};
   std::span<const RigidTransform> planks{};
   const placement::MeadowInstancePacker* meadow{};
+  RobotFrame robot{};
 };
 
 struct TerrainSample {
@@ -144,6 +151,7 @@ inline constexpr std::uint32_t water_id = 2U;
 inline constexpr std::uint32_t path_id = 3U;
 inline constexpr std::uint32_t crossing_id = 4U;
 inline constexpr std::uint32_t grass_id = 5U;
+inline constexpr std::uint32_t robot_id = 7U;
 [[nodiscard]] std::uint32_t plank_id(const world::Placement& item, std::size_t plank);
 inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;

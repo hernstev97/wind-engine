@@ -12,7 +12,7 @@ namespace wind::capture {
 // Device-independent input samples in client pixels. A sample is never a
 // world command: only the editor can turn the gesture into an Action.
 struct Event {
-  enum class Kind : std::uint8_t { idle, move, down, up, wheel, key, focus };
+  enum class Kind : std::uint8_t { idle, move, down, up, wheel, key, key_down, key_up, focus };
   Kind kind{};
   int x{}, y{}, button{1}, delta{};
   std::string key{};

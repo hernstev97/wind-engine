@@ -1,0 +1,22 @@
+{
+  "schema":1,"planes":true,
+  "events":[
+    {"event":"click","widget":"Play","expect":{"playing":true}},
+    {"event":"wait","frames":15,"capture":"standing"},
+    {"event":"key_down","key":"d","expect":{"action":"drive"}},
+    {"event":"wait","frames":28,"capture":"walking"},
+    {"event":"wait","frames":10,"capture":"counter"},
+    {"event":"key_down","key":"shift"},
+    {"event":"wait","frames":13,"capture":"sprinting"},
+    {"event":"wait","frames":6,"capture":"swing"},
+    {"event":"key","key":"f9","expect":{"action":"repro","action_code":"OK"}},
+    {"event":"key_up","key":"shift"},
+    {"event":"key_up","key":"d"},
+    {"event":"wait","frames":19,"capture":"rest"},
+    {"event":"key","key":"space","expect":{"action":"jump","playing":true}},
+    {"event":"wait","frames":6,"capture":"jump"},
+    {"event":"wait","frames":8,"capture":"landing"},
+    {"event":"wait","frames":18,"capture":"settled"},
+    {"event":"click","widget":"Stopp","expect":{"playing":false}}
+  ]
+}

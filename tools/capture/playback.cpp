@@ -1,6 +1,7 @@
 #include "playback.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace wind::capture {
@@ -21,7 +22,7 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
   }
   layout = std::move(next);
   const auto item = std::ranges::find(snapshot.placements, "jolt-ball", &world::Placement::prefab);
-  if ((effects.grass || item != snapshot.placements.end()) && elapsed > 36'000) {
+  if ((materials.robot || effects.grass || item != snapshot.placements.end()) && elapsed > 36'000) {
     return {4, "SIMULATION_BUDGET", "Preview seek exceeds ten minutes", {}, {}};
   }
   if (effects.grass) {
@@ -30,6 +31,22 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
       return problem(result);
     }
     track_ = effects.tracks;
+  }
+  if (materials.robot) {
+    robot_ = std::move(materials.robot);
+    route_ = std::move(materials.route);
+    id = render::robot_id;
+    const auto spawn = item == snapshot.placements.end() ? world::Vec3{0, 0, 24} : item->position;
+    if (auto status = character_.start(snapshot, spawn, robot_->rig, materials.movement, 0,
+                                       materials.timber_kg_m3);
+        !status) {
+      return problem(status);
+    }
+    spawn_ = character_.pose().body.position;
+    if (snapshot.playing) {
+      inputs_.reserve(36000);
+    }
+    return walk(static_cast<std::uint32_t>(elapsed));
   }
   if (item == snapshot.placements.end()) {
     return grass ? advance(static_cast<std::uint32_t>(elapsed)) : world::Status{};
@@ -47,7 +64,63 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
   return advance(static_cast<std::uint32_t>(elapsed));
 }
 
+world::Status Playback::walk(std::uint32_t ticks) {
+  for (std::uint32_t i = 0; i < ticks; ++i) {
+    const auto tick = character_.pose().body.tick;
+    const auto input = route_ && tick < route_->size() ? (*route_)[tick] : drive;
+    if (auto status = character_.step(input); !status) {
+      return problem(status);
+    }
+    if (inputs_.size() < inputs_.capacity()) {
+      inputs_.push_back(input);
+    }
+    drive.jump = false;
+    ground = {};
+    std::array<nature::Track, 2> contacts{};
+    std::size_t count = 0;
+    for (const auto& foot : character_.pose().feet) {
+      if (!foot.terrain || foot.load.impulse_ns <= 0) {
+        continue;
+      }
+      const auto p = foot.load.point_m;
+      ground.point_m = p;
+      ground.impulse_ns += foot.load.impulse_ns;
+      // The boot pushes through a 30 cm canopy. Its pressure kernel
+      // includes neighbouring tillers on the 25 cm grid. Never join feet.
+      const float angle = character_.pose().yaw_rad;
+      constexpr double radius_m = .235;
+      contacts[count++] = {{p.x - .035 * std::sin(angle), p.y + .035 * std::cos(angle)},
+                           {p.x, p.y},
+                           radius_m,
+                           0,
+                           foot.load.impulse_ns};
+    }
+    if (grass) {
+      if (auto status = grass->step(std::span(contacts).first(track_ ? count : 0)); !status) {
+        return problem(status);
+      }
+    }
+  }
+  if (grass && ticks > 0) {
+    if (auto status = grass->pack(); !status) {
+      return problem(status);
+    }
+  }
+  const auto& actor = character_.pose();
+  pose = {actor.body, actor.joints[sim::RobotRig::root].rotation, actor.grounded};
+  for (std::size_t i = 0; i < joints_.size(); ++i) {
+    const auto& joint = actor.joints[i];
+    const auto q = joint.rotation;
+    joints_[i] = {joint.position_m, 0, {q.x, q.y, q.z, q.w}};
+  }
+  sync_deck();
+  return {};
+}
+
 world::Status Playback::advance(std::uint32_t ticks) {
+  if (robot_) {
+    return walk(ticks);
+  }
   if (has_ball() && pose.body.tick < 300 && pose.body.tick + ticks > 300) {
     const auto until = 300U - static_cast<std::uint32_t>(pose.body.tick);
     if (auto status = advance(until); !status) {
@@ -85,6 +158,14 @@ world::Status Playback::advance(std::uint32_t ticks) {
     return problem(sampled.status);
   }
   pose = sampled.value;
+  sync_deck();
+  if (pose.body.tick == 300) {
+    at_300 = pose;
+  }
+  return {};
+}
+
+void Playback::sync_deck() {
   bend_mm = 0;
   fractures = 0;
   std::size_t slot = 0;
@@ -97,13 +178,12 @@ world::Status Playback::advance(std::uint32_t ticks) {
                            freed ? -1.0F : static_cast<float>(beam.deflection_m),
                            {q.x, q.y, q.z, q.w}};
   }
-  if (pose.body.tick == 300) {
-    at_300 = pose;
-  }
-  return {};
 }
 
 render::RigidTransform Playback::transform() const {
+  if (robot_) {
+    return {pose.body.position, 1.16F};
+  }
   if (!has_ball()) {
     return {};
   }

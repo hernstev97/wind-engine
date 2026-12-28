@@ -1,6 +1,6 @@
 #include "asset.hpp"
 
-#include "failure.hpp"
+#include "asset_io.hpp"
 #include "scan.hpp"
 
 #include <algorithm>
@@ -19,45 +19,8 @@
 #include <variant>
 
 namespace wind::capture {
+using namespace asset_io;
 namespace {
-namespace fg = fastgltf;
-namespace fs = std::filesystem;
-using Json = nlohmann::json;
-
-void require(bool ok, std::string_view reason, std::string_view code = "INVALID_GLTF") {
-  if (!ok) {
-    throw Failure{{2, std::string(code), std::string(reason), {}, "live-model"}};
-  }
-}
-
-std::string read(const fs::path& path, std::size_t maximum) {
-  require(fs::is_regular_file(fs::symlink_status(path)), path.filename().string(), "ASSET_FILE");
-  const auto size = fs::file_size(path);
-  require(size > 0 && size <= maximum, path.filename().string(), "ASSET_SIZE");
-  std::string bytes(size, '\0');
-  std::ifstream input(path, std::ios::binary);
-  require(input.read(bytes.data(), static_cast<std::streamsize>(size)) &&
-              input.peek() == std::char_traits<char>::eof() && !input.bad(),
-          path.filename().string(), "ASSET_FILE");
-  return bytes;
-}
-
-Json metadata(const std::string& bytes) {
-  std::vector<std::set<std::string>> fields;
-  require(bytes.find('\0') == std::string::npos, "Embedded NUL");
-  return Json::parse(bytes, [&](int depth, Json::parse_event_t event, const Json& value) {
-    require(depth <= 32, "Too many nested objects");
-    if (event == Json::parse_event_t::object_start) {
-      fields.emplace_back();
-    } else if (event == Json::parse_event_t::object_end) {
-      fields.pop_back();
-    } else if (event == Json::parse_event_t::key) {
-      require(fields.back().insert(value.get<std::string>()).second, "Duplicate field");
-    }
-    return true;
-  });
-}
-
 void material(const fg::Asset& model, render::LiveAsset& out) {
   require(model.materials.size() == 1 && model.textures.size() == 1 && model.images.size() == 1 &&
               model.textures.front().imageIndex && *model.textures.front().imageIndex == 0,
@@ -77,23 +40,6 @@ void material(const fg::Asset& model, render::LiveAsset& out) {
   for (const auto value : {out.metallic, out.roughness, out.color.x, out.color.y, out.color.z}) {
     require(value >= 0 && value <= 1, "Invalid material factor");
   }
-}
-
-world::Vec3 z_up(const fg::math::fvec3& point) {
-  return {point[0], -point[2], point[1]};
-}
-void validate_range(const fg::Asset& asset, const fg::Accessor& field) {
-  require(field.bufferViewIndex && !field.sparse && field.count > 0 && field.count <= 300'000,
-          "unsupported accessor");
-  const auto& view = asset.bufferViews.at(*field.bufferViewIndex);
-  const auto limit = asset.buffers[0].byteLength;
-  const auto bytes = fg::getElementByteSize(field.type, field.componentType);
-  const auto stride = view.byteStride.value_or(bytes);
-  require(view.bufferIndex == 0 && view.byteOffset <= limit &&
-              view.byteLength <= limit - view.byteOffset && field.byteOffset <= view.byteLength &&
-              bytes > 0 && bytes <= view.byteLength - field.byteOffset && stride >= bytes &&
-              field.count - 1 <= (view.byteLength - field.byteOffset - bytes) / stride,
-          "accessor exceeds verified buffer");
 }
 
 void decode(const std::string& gltf, const std::string& raw, render::LiveAsset& out) {

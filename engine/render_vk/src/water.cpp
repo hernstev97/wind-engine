@@ -225,8 +225,8 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS);
   };
   begin(true);
-  vkCmdDrawIndirect(gpu.cmd, mesh_->commands.handle, 0, mesh_->caster_draws,
-                    sizeof(VkDrawIndirectCommand));
+  vkCmdDrawIndexedIndirect(gpu.cmd, mesh_->commands.handle, 0, mesh_->caster_draws,
+                           sizeof(VkDrawIndexedIndirectCommand));
   if (mesh_->grass) {
     vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 11);
     mesh_->grass->draw(grass_draw_);
@@ -264,9 +264,9 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   water_->depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 8);
   begin(false);
-  vkCmdDrawIndirect(gpu.cmd, mesh_->commands.handle,
-                    sizeof(VkDrawIndirectCommand) * mesh_->caster_draws,
-                    mesh_->draw_count - mesh_->caster_draws, sizeof(VkDrawIndirectCommand));
+  vkCmdDrawIndexedIndirect(
+      gpu.cmd, mesh_->commands.handle, sizeof(VkDrawIndexedIndirectCommand) * mesh_->caster_draws,
+      mesh_->draw_count - mesh_->caster_draws, sizeof(VkDrawIndexedIndirectCommand));
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 9);
   vkCmdEndRendering(gpu.cmd);
 }

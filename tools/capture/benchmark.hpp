@@ -7,5 +7,5 @@
 namespace wind::capture {
 [[nodiscard]] Json benchmark(render::Renderer& renderer, render::Metrics& metrics,
                              render::Frame frame, bool validation, AllocationCounter counter,
-                             PreviewMaterials materials, bool return_trip);
+                             const PreviewMaterials& materials, bool return_trip);
 } // namespace wind::capture

@@ -70,6 +70,24 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     };
     if (key == "--out") {
       config.output = value();
+    } else if (key == "--character") {
+      const auto name = value();
+      if (name != "robot" && name != "ball") {
+        invalid("Expected --character robot or ball");
+      }
+      config.robot = name == "robot";
+    } else if (key == "--movement-spec") {
+      config.movement = value();
+    } else if (key == "--robot-route" && !editor) {
+      config.route = value();
+    } else if (key == "--fixed-camera" && editor) {
+      config.fixed_camera = true;
+    } else if (key == "--hide-robot" && !editor) {
+      config.effects.draw_robot = false;
+    } else if (key == "--no-robot-lights") {
+      config.effects.robot_lights = false;
+    } else if (key == "--no-robot-maps") {
+      config.effects.robot_maps = false;
     } else if (key == "--views") {
       config.views = value();
     } else if (key == "--inputs") {
@@ -222,6 +240,21 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       }
     }
   }
+  if (config.robot && !explicit_scene) {
+    config.scene = "examples/robot/scene.json";
+  }
+  if ((!config.effects.draw_robot && (config.bench || config.verify_motion)) ||
+      (!config.robot && (!config.effects.robot_maps || !config.effects.robot_lights ||
+                         !config.effects.draw_robot))) {
+    invalid("Robot controls require a matching visible workload");
+  }
+  if (!config.robot && (!config.route.empty() || !config.movement.empty())) {
+    invalid("Movement inputs require --character robot");
+  }
+  if (config.robot &&
+      (config.materials.ball_mass_kg > 0 || (config.bench && config.route.empty()))) {
+    invalid("Robot benchmarks need --robot-route and use the character mass");
+  }
   if (!config.shader.empty() && !config.watch) {
     invalid("Shader reload requires --watch");
   }
@@ -342,7 +375,8 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   const render::Frame frame{*snapshot,           cameras[view],  motion_tick,
                             config.shadows,      config.effects, config.terrain,
                             active.transform(),  model,          tool,
-                            active.layout.get(), active.deck(),  active.meadow()};
+                            active.layout.get(), active.deck(),  active.meadow(),
+                            active.robot_frame()};
   brush_visible = tool.tool != render::BrushTool::off;
   if (mode == Capture::display) {
     require(renderer.draw(frame));
@@ -365,7 +399,7 @@ void Session::offscreen(render::Renderer& renderer) {
   }
   if (config.verify_motion) {
     const auto snapshot = world->snapshot();
-    const std::uint64_t interval = preview.has_ball() ? 30 : 3;
+    const std::uint64_t interval = preview.has_actor() ? 30 : 3;
     const auto advanced = motion_tick + (snapshot->playing && !config.freeze ? interval : 0);
     Playback moved;
     require(moved.load(*snapshot, advanced, config.terrain, config.materials));
@@ -381,13 +415,14 @@ void Session::offscreen(render::Renderer& renderer) {
                            {},
                            moved.layout.get(),
                            moved.deck(),
-                           moved.meadow()},
+                           moved.meadow(),
+                           moved.robot_frame()},
                           &next));
     const auto ticks = advanced - motion_tick;
     const auto a = preview.pose.body.position;
     const auto b = moved.pose.body.position;
     const auto displacement =
-        preview.has_ball() ? std::hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+        preview.has_actor() ? std::hypot(b.x - a.x, b.y - a.y, b.z - a.z)
         : render::has_scan(*snapshot)
             ? std::abs(render::sphere_travel(advanced) - render::sphere_travel(motion_tick))
             : 2.0F * render::blade_radius *
@@ -406,7 +441,8 @@ Json Session::report(const Status& status) const {
   Json bridges = Json::array();
   if (snapshot) {
     for (const auto& item : snapshot->placements) {
-      objects[item.id] = render::object_id(item);
+      objects[item.id] =
+          preview.robot() && item.prefab == "jolt-ball" ? preview.id : render::object_id(item);
       if (item.prefab == "timber-bridge") {
         Json deck{
             {"id", item.id}, {"weak_index", placement::weak_plank}, {"planks", Json::array()}};
@@ -493,12 +529,14 @@ Json Session::report(const Status& status) const {
       {"camera_pose", pose(cameras[selected])},
       {"hashes", Json::object()},
       {"object_ids", objects},
-      {"ball_id", preview.id},
-      {"ball_tick", preview.pose.body.tick},
+      {"character", preview.robot() ? "robot" : "ball"},
+      {"robot", robot_report()},
+      {"ball_id", preview.has_ball() ? preview.id : 0U},
+      {"ball_tick", preview.robot() ? 0 : preview.pose.body.tick},
       {"ball_position_m",
-       {preview.pose.body.position.x, preview.pose.body.position.y, preview.pose.body.position.z}},
-      {"ball_rotation_xyzw", preview.transform().rotation},
-      {"ball_contact", preview.pose.contact},
+       preview.robot() ? Json(nullptr) : coordinates(preview.pose.body.position)},
+      {"ball_rotation_xyzw", preview.robot() ? Json(nullptr) : Json(preview.transform().rotation)},
+      {"ball_contact", preview.has_ball() && preview.pose.contact},
       {"device", metrics.device},
       {"frame_ms", shots.empty() ? metrics.frame_ms : shots.front().frame_ms},
       {"gpu_ms", shots.empty() ? metrics.gpu_ms : shots.front().gpu_ms},
@@ -514,6 +552,7 @@ Json Session::report(const Status& status) const {
                             : (metrics.memory_budget_ext ? "VK_EXT_memory_budget"
                                                          : "heap_size_75_percent_estimate")},
       {"samples", metrics.samples},
+      {"shadow_edge", metrics.shadow_edge},
       {"validation_errors", metrics.validation_errors},
       {"validation_warnings", metrics.validation_warnings},
       {"sync_errors", metrics.sync_errors},
@@ -568,7 +607,7 @@ Json Session::report(const Status& status) const {
       {"benchmark", performance},
       {"changed_moving_pixels", motion.changed_pixels},
       {"motion_sample_ticks", motion.interval_ticks},
-      {"tip_displacement_m", snapshot && (preview.has_ball() || render::has_scan(*snapshot))
+      {"tip_displacement_m", snapshot && (preview.has_actor() || render::has_scan(*snapshot))
                                  ? 0.0F
                                  : motion.tip_displacement_m}};
 }
@@ -600,6 +639,9 @@ Json Session::execute(std::span<char*> args) {
       require(initial.status);
       model = std::move(initial.model);
     }
+    if (config.robot) {
+      require(configure_robot());
+    }
     require(load_scene());
     if (editor) {
       config.presets = config.scene.string() + ".views.json";
@@ -607,6 +649,7 @@ Json Session::execute(std::span<char*> args) {
         config.views = config.presets;
       }
     }
+    config.custom_views = !config.views.empty();
     if (config.views.empty()) {
       const auto terrain = std::ranges::any_of(world->snapshot()->chunks, [](const auto& mesh) {
         return !mesh->water.empty() ||
@@ -615,7 +658,7 @@ Json Session::execute(std::span<char*> args) {
       if (std::ranges::any_of(world->snapshot()->placements,
                               [](const auto& p) { return p.prefab == "timber-bridge"; })) {
         config.views = "examples/bridge/views.json";
-      } else if (preview.has_ball()) {
+      } else if (preview.has_actor()) {
         config.views = "examples/editor/views.json";
       } else if (terrain) {
         config.views = "examples/terrain/views.json";
@@ -626,6 +669,9 @@ Json Session::execute(std::span<char*> args) {
     }
     cameras = load_cameras(config.views);
     presets = cameras;
+    if (preview.robot() && !config.custom_views) {
+      focus_robot();
+    }
     const WindowLifetime window{editor};
     if (editor) {
       if (!config.ipc.empty() && !channel.listen(config.ipc)) {

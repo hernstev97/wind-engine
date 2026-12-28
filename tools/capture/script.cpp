@@ -10,11 +10,12 @@ namespace {
 
 std::string_view action_name(Action action) {
   constexpr std::array names{
-      "none",           "close",       "cancel_close", "save_close", "discard_close", "play_stop",
-      "undo",           "redo",        "next_view",    "set_view",   "save_view",     "camera",
-      "toggle_shadows", "toggle_gtao", "toggle_grass", "toggle_gpu", "preview",       "commit",
-      "cancel",         "save",        "repro"};
-  static_assert(names.size() == static_cast<unsigned>(Action::repro) + 1);
+      "none",       "close",       "cancel_close",   "save_close",  "discard_close",
+      "play_stop",  "undo",        "redo",           "next_view",   "set_view",
+      "save_view",  "camera",      "toggle_shadows", "toggle_gtao", "toggle_grass",
+      "toggle_gpu", "preview",     "commit",         "cancel",      "save",
+      "repro",      "select_ball", "select_robot",   "drive",       "jump"};
+  static_assert(names.size() == static_cast<unsigned>(Action::jump) + 1);
   return names.at(static_cast<unsigned>(action));
 }
 
@@ -107,7 +108,7 @@ void Script::observe(const Input& event, const Status& result, const Layout& lay
   const auto& step = *active_;
   const auto& input = step.input;
   const auto& name = input.at("event");
-  if (name == "key") {
+  if (name == "key" || name == "key_down" || name == "key_up") {
     widget_ = "keyboard";
   } else if (step.changes) {
     widget_ = "ipc";
@@ -179,6 +180,10 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
            {"ipc_changes", session.ipc_changes},
            {"diagnostic", session.diagnostic},
            {"camera_pose", pose(session.cameras[session.selected])}};
+  row["character"] = session.preview.robot() ? "robot" : "ball";
+  if (session.preview.robot()) {
+    row["robot"] = session.robot_report();
+  }
   if (session.config.terrain.grass) {
     const auto& active = session.brush ? session.brush_preview : session.preview;
     const auto p = active.pose.body.position;
@@ -192,7 +197,7 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
                        {"cell_m", view.grid.cell_m},
                        {"tick", view.tick}};
     }
-    row["ball_position_m"] = {p.x, p.y, p.z};
+    row[active.robot() ? "robot_position_m" : "ball_position_m"] = {p.x, p.y, p.z};
     row["contact_m"] = {hit.x, hit.y, hit.z};
     row["impulse_ns"] = active.ground.impulse_ns;
   }
@@ -233,7 +238,15 @@ void Script::record(const Session& session, const world::Snapshot& visible,
   const auto& active = session.brush ? session.brush_preview : session.preview;
   const auto depth = active.grass ? active.grass->read().depth_m : std::span<const float>{};
   video_.frame(pixels);
-  layouts_ << (frame_ ? ",\n" : "") << layout_frame(layout, frame_, cursor.clipped).dump();
+  auto frame = layout_frame(layout, frame_, cursor.clipped);
+  if (session.preview.robot()) {
+    const auto& camera = session.cameras[session.selected];
+    frame["robot_camera"] = {{"camera_pose", pose(camera)},
+                             {"tick", session.motion_tick},
+                             {"clearance_m", sim::RobotRun::clearance_m},
+                             {"free_fraction", session.preview.sight_fraction(camera.eye)}};
+  }
+  layouts_ << (frame_ ? ",\n" : "") << frame.dump();
   clipped_ += cursor.clipped;
   if (cursor.clipped) {
     fail("LAYOUT_CLIPPED", "Clipped editor label or control at frame " + std::to_string(frame_));
@@ -252,6 +265,9 @@ void Script::record(const Session& session, const world::Snapshot& visible,
       const auto dir = folder_ / step.capture;
       fs::create_directory(dir);
       row["hashes"] = write_editor_frame(dir, config_.gpu.image_height, pixels, scene, depth);
+      if (session.preview.robot() && planes_ && session.motion_tick > 0) {
+        row["robot_inputs"] = session.robot_inputs();
+      }
       const auto data = row.dump() + "\n";
       require(world::save_atomic(dir / "report.json", data));
     }

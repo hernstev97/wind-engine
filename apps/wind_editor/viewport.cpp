@@ -139,7 +139,8 @@ void Controls::viewport() {
     if (delta.x != 0 || delta.y != 0 || io.MouseWheel != 0) {
       send(Action::camera);
       pending_.camera =
-          navigate(state_, view, delta, io.MouseWheel, middle || (right && io.KeyShift));
+          navigate(state_, view, delta, io.MouseWheel,
+                   middle || (right && io.KeyShift && !(state_.robot && state_.playing)));
     }
     return;
   }

@@ -1,0 +1,8 @@
+{
+  "schema":1,"planes":true,
+  "events":[
+    {"event":"wait","frames":2,"capture":"front","expect":{"character":"robot","playing":false}},
+    {"event":"key","key":"c","capture":"side","expect":{"action":"next_view"}},
+    {"event":"key","key":"c","capture":"three-quarter","expect":{"action":"next_view"}}
+  ]
+}

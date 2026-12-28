@@ -154,6 +154,8 @@ Status Session::save_view(std::size_t index) {
     return result;
   }
   presets = cameras = next;
+  config.custom_views = true;
+  prior_view.reset();
   selected = index;
   notice = "Kamera gespeichert";
   return {};
@@ -178,6 +180,7 @@ Status Session::apply(std::string_view command, bool temporary) {
     cameras = draft_cameras;
     selected = draft_view;
     motion_tick = draft_tick;
+    held.fill(false);
     ++transitions;
     reserve_id();
     return status;
@@ -235,6 +238,20 @@ Status Session::input(const Input& event) {
     return apply(Json{{"schema", 1}, {"op", op}, {"id", next_id}}.dump());
   };
   switch (event.action) {
+  case Action::select_ball:
+  case Action::select_robot:
+    return select_character(event.action == Action::select_robot);
+  case Action::drive:
+    if (event.key == DriveKey::reset) {
+      held.fill(false);
+      preview.drive = {};
+    } else {
+      held.at(static_cast<std::size_t>(event.key)) = event.pressed;
+    }
+    break;
+  case Action::jump:
+    preview.drive.jump = true;
+    break;
   case Action::play_stop:
     return control(world->snapshot()->playing ? "stop" : "play");
   case Action::undo:
@@ -245,6 +262,9 @@ Status Session::input(const Input& event) {
   case Action::set_view:
     selected = event.action == Action::next_view ? (selected + 1) % cameras.size() : event.view;
     cameras.at(selected) = presets.at(selected);
+    if (preview.robot() && world->snapshot()->playing) {
+      follow(preview.origin());
+    }
     break;
   case Action::save_view:
     return save_view(event.view);
@@ -409,6 +429,7 @@ void Session::sync_ui() {
                      preview.bend_mm,
                      config.terrain.grass,
                      meadow ? meadow->instances().size() : 0U,
-                     depth.empty() ? 0.0F : 1000.0F * std::ranges::max(depth)});
+                     depth.empty() ? 0.0F : 1000.0F * std::ranges::max(depth),
+                     preview.robot()});
 }
 } // namespace wind::capture
