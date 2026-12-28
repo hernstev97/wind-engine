@@ -8,10 +8,11 @@ from setup_deps import require
 
 
 def matches_scene(frame, target):
-    # Exclude only the two overlay rectangles. A mid-screen match can hide
+    # Exclude only the toolbar, revision badge and play-mode mouse hint. A mid-screen match can hide
     # a torn exposure change at either edge of the mapped X11 client.
     regions = (np.s_[:12], np.s_[12:60, 600:], np.s_[60:475],
-               np.s_[475:530, 325:], np.s_[530:], np.s_[:, :12])
+               np.s_[475:530, 325:434], np.s_[475:530, 586:], np.s_[475:492, 434:586],
+               np.s_[526:530, 434:586], np.s_[530:], np.s_[:, :12])
     return frame.shape == target.shape == (540, 960, 3) and all(
         np.array_equal(frame[region], target[region]) for region in regions)
 

@@ -274,6 +274,9 @@ Status Session::input(const Input& event) {
   case Action::toggle_shadows:
     config.shadows = !config.shadows;
     break;
+  case Action::toggle_gi:
+    config.effects.gi = !config.effects.gi;
+    break;
   case Action::toggle_gtao:
     config.effects.gtao = !config.effects.gtao;
     break;
@@ -416,6 +419,7 @@ void Session::sync_ui() {
                      world->snapshot()->playing,
                      config.shadows,
                      config.effects.gtao,
+                     config.effects.gi,
                      paused,
                      draft != nullptr,
                      !config.ipc.empty(),

@@ -175,7 +175,7 @@ def check_sun(folder, degrees, rock):
 
 def controls(proof, reference):
     results = {}
-    for key in (*EFFECTS, "sun_15", "sun_10"):
+    for key in (*EFFECTS, "sun_21", "sun_18", "sun_15", "sun_10"):
         solar = key.startswith("sun_")
         degrees = int(key[4:]) if solar else 25
         option = ("--sun-deg", str(degrees)) if solar else ("--no-"+key.replace("_", "-"),)

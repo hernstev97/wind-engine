@@ -6,12 +6,16 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import sys
 
 from setup_deps import ROOT, require, sha256
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--samples", type=int, default=512)
+variant = parser.add_mutually_exclusive_group()
+variant.add_argument("--gi", action="store_true")
+variant.add_argument("--rapids", type=Path, help="rapids views/main with the exported terrain mesh")
 args = parser.parse_args()
 os.chdir(ROOT)
 out = args.out.resolve()
@@ -19,6 +23,13 @@ require(out.is_relative_to(ROOT / "runs") and 1 <= args.samples <= 4096, "use ru
 out.mkdir(parents=True, exist_ok=False)
 inputs = [Path(path) for path in ("examples/pbr/scene.json", "examples/pbr/views.json",
           "assets/pbr/manifest.json", "scripts/reference_cycles.py", "scripts/render_reference.py")]
+if args.gi:
+    inputs[:2] = [Path("examples/gi/scene.json"), Path("examples/gi/views.json")]
+if args.rapids:
+    require(args.rapids.resolve().is_relative_to(ROOT / "runs"), "use runs/ for rapids input")
+    subprocess.run([sys.executable, "scripts/setup_pbr.py", "--group", "nature", "--verify-only"], check=True)
+    inputs.extend([Path("scripts/reference_rapids.py"), args.rapids/"report.json",
+                   args.rapids/"terrain.f32", args.rapids/"shore.f32", args.rapids/"details.f32", Path("assets/pbr/nature.lock.json")])
 for asset in json.loads(inputs[2].read_text())["assets"]:
     require(asset["license"] == "CC0-1.0", "unlicensed asset")
     for item in asset["files"]:
@@ -35,6 +46,10 @@ cmd = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tm
        "--disable-autoexec", "--engine", "CYCLES", "--python-exit-code", "1", "--python",
        "scripts/reference_cycles.py", "--", "--cycles-device", "CPU", "--output-dir", out,
        "--samples", str(args.samples)]
+if args.gi:
+    cmd.append("--gi")
+if args.rapids:
+    cmd.extend(["--rapids", args.rapids.resolve()])
 start = time.perf_counter_ns()
 with (out / "cycles.log").open("xb") as log:
     proc = subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
@@ -44,7 +59,7 @@ require(hashes == {str(path): sha256(path) for path in inputs}, "inputs changed 
 (out / "run.json").write_text(json.dumps({
     "command": list(map(str, cmd)), "exit": proc.returncode, "wall_ms": elapsed,
     "outputs_sha256": {name: sha256(out / name) for name in
-                       ("cycles.json", "cycles.png", "linear.exr", "cycles-rear.png",
-                        "linear-rear.exr", "inputs.json", "cycles.log")}
+                       (("cycles.json", "cycles.png", "linear.exr", "inputs.json", "cycles.log") +
+                        (() if args.rapids else ("cycles-rear.png", "linear-rear.exr")))}
 }, indent=2) + "\n")
 print(out / "cycles.png")

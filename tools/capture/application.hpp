@@ -28,6 +28,7 @@ enum class Action : std::uint8_t {
   camera,
   toggle_shadows,
   toggle_gtao,
+  toggle_gi,
   toggle_grass,
   toggle_gpu,
   preview,
@@ -59,7 +60,8 @@ struct State {
   std::string_view error, notice, next_id;
   std::size_t view{};
   std::uint64_t ball_tick{};
-  bool playing{}, shadows{}, gtao{}, paused{}, preview{}, connected{}, dirty{}, ball{}, compact{};
+  bool playing{}, shadows{}, gtao{}, gi{}, paused{}, preview{}, connected{}, dirty{}, ball{},
+      compact{};
   bool closing{};
   const placement::Layout* layout{};
   std::size_t fractures{};

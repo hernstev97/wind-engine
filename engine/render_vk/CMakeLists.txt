@@ -1,6 +1,6 @@
 set(common shaders/srgb.slang shaders/view.slang shaders/sky_hillaire.slang)
 set(scene ${common} shaders/shadow_pcf.slang shaders/pbr_metallic_roughness.slang shaders/landscape.slang shaders/water.slang shaders/surface_output.slang)
-set(post ${common} shaders/gtao.slang shaders/tonemap_agx.slang)
+set(post ${common} shaders/gi.slang shaders/shadow_pcf.slang shaders/gtao.slang shaders/tonemap_agx.slang)
 set(grass ${common} shaders/shadow_pcf.slang shaders/surface_output.slang shaders/grass_instance.slang shaders/grass_shape.slang)
 wind_shader(shaders/grass_cull.slang compute grassCull shaders/grass_instance.slang shaders/grass_shape.slang)
 wind_shader(shaders/grass_cull.slang compute grassCompact shaders/grass_instance.slang shaders/grass_shape.slang)
@@ -15,6 +15,8 @@ wind_shader(shaders/scene.slang fragment pixelMain ${scene})
 foreach(entry cullMain skyMain projectMain)
   wind_shader(shaders/scene.slang compute "${entry}" ${scene})
 endforeach()
+wind_shader(shaders/composite.slang compute giResolve ${post})
+wind_shader(shaders/composite.slang compute giMain ${post})
 wind_shader(shaders/composite.slang compute gtaoMain ${post})
 wind_shader(shaders/composite.slang compute composeMain ${post})
 wind_shader(shaders/taa.slang compute taaMain shaders/srgb.slang shaders/tonemap_agx.slang)
@@ -25,7 +27,7 @@ get_property(shaders DIRECTORY PROPERTY WIND_SHADER_HEADERS)
 add_custom_target(wind_shaders DEPENDS ${shaders})
 
 add_library(render_vk STATIC
-  src/budget.cpp src/device.cpp src/materials.cpp src/geometry.cpp src/construction.cpp src/pipelines.cpp
+  src/budget.cpp src/device.cpp src/materials.cpp src/geometry.cpp src/probes.cpp src/construction.cpp src/pipelines.cpp
   src/presenter.cpp src/renderer.cpp src/grass.cpp src/resources.cpp src/scene_pass.cpp src/water.cpp src/sph.cpp src/sph_domain.cpp)
 wind_target(render_vk)
 add_dependencies(render_vk wind_shaders)

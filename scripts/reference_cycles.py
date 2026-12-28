@@ -13,8 +13,11 @@ ROOT = Path.cwd()
 SOURCE = ROOT / ".cache/pbr/source"
 OUTPUT = Path(sys.argv[sys.argv.index("--output-dir") + 1]).resolve()
 SAMPLES = int(sys.argv[sys.argv.index("--samples") + 1])
-SUN = np.array([-.8 * math.cos(math.radians(25)), -.6 * math.cos(math.radians(25)),
-                math.sin(math.radians(25))])
+RAPIDS = Path(sys.argv[sys.argv.index("--rapids") + 1]) if "--rapids" in sys.argv else None
+FIXTURE = Path("examples/gi" if "--gi" in sys.argv else "examples/pbr")
+ELEVATION = 51 if RAPIDS else 25
+angle = math.radians(ELEVATION)
+SUN = np.array([-.8 * math.cos(angle), -.6 * math.cos(angle), math.sin(angle)])
 SOLAR = np.array([11.0, 10.6, 10.2])
 EYE_HEIGHT_KM = .2
 EARTH = 6360.
@@ -55,7 +58,7 @@ def atmosphere():
     path = distance(EYE_HEIGHT_KM, mu)
     # Tabulate the solar leg, then interpolate independently along each view ray.
     alt = np.linspace(0, 100, 401)[:, None]
-    angles = np.linspace(.20, .65, 181)
+    angles = np.linspace(.20, .90 if RAPIDS else .65, 281 if RAPIDS else 181)
     tab = solar_depth(alt, angles)
     for i in range(96):
         ds = path * ((i+1)**2 - i**2) / 96**2
@@ -63,7 +66,7 @@ def atmosphere():
         h = np.sqrt(radius**2 + t * (2 * radius * mu + t)) - EARTH
         local_mu = (radius * SUN[2] + t * cos_angle) / (EARTH + h)
         a = np.clip(h * 4, 0, 399.9999)
-        b = np.clip((local_mu - .20) * 400, 0, 179.9999)
+        b = np.clip((local_mu - .20) * 400, 0, len(angles)-1.0001)
         ia, ib = a.astype(int), b.astype(int)
         frac = (b - ib)[..., None]
         lower = tab[ia, ib] * (1 - frac) + tab[ia, ib+1] * frac
@@ -187,20 +190,25 @@ scene.render.resolution_x = 960
 scene.render.resolution_y = 540
 scene.render.resolution_percentage = 100
 scene.render.image_settings.color_mode = "RGB"
-views = json.loads(Path("examples/pbr/views.json").read_text())["views"]
+views = json.loads((FIXTURE / "views.json").read_text())["views"]
 bpy.ops.object.camera_add()
 camera = bpy.context.object
 camera.data.sensor_fit = "VERTICAL"
 camera.data.sensor_height = 24
 scene.camera = camera
-for command in json.loads(Path("examples/pbr/scene.json").read_text())["commands"]:
-    if command["op"] == "place":
-        place(command)
-earth()
+if RAPIDS:
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from reference_rapids import river
+    views = river(RAPIDS, principled)
+else:
+    for command in json.loads((FIXTURE / "scene.json").read_text())["commands"]:
+        if command["op"] == "place":
+            place(command)
+    earth()
 energy = atmosphere()
 # The reverse pose sees the unlit side of the same thin card. Only the
 # camera changes between the two independent path traces.
-for index, suffix in ((0, ""), (2, "-rear")):
+for index, suffix in ([(0, "")] if RAPIDS else [(0, ""), (2, "-rear")]):
     view = views[index]
     camera.location = Vector(view["eye_mm"]) * .001
     look = Vector(view["target_mm"]) * .001 - camera.location
@@ -217,7 +225,7 @@ for index, suffix in ((0, ""), (2, "-rear")):
     "blender": bpy.app.version_string, "engine": scene.render.engine, "device": scene.cycles.device,
     "samples": scene.cycles.samples, "bounces": scene.cycles.max_bounces, "seed": scene.cycles.seed,
     "view_transform": scene.view_settings.view_transform, "look": scene.view_settings.look,
-    "camera": views[0], "rear_camera": views[2], "sun_elevation_deg": 25,
+    "camera": views[0], "rear_camera": views[2] if not RAPIDS else None, "sun_elevation_deg": ELEVATION,
     "to_sun": SUN.tolist(), "normal_irradiance": energy,
     "gpu_device_nodes": [], "objects": {o.name: {"location": list(o.location), "size": list(o.dimensions)}
                                         for o in scene.objects if o.type == "MESH"}

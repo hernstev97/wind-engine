@@ -405,7 +405,7 @@ void Controls::tools() {
                     : panel_ == Panel::path     ? 257
                     : panel_ == Panel::place    ? 257
                     : panel_ == Panel::camera   ? 176
-                    : panel_ == Panel::lighting ? 148
+                    : panel_ == Panel::lighting ? 178
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
   ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
@@ -448,11 +448,15 @@ void Controls::tools() {
     draw_text(muted, "BELEUCHTUNG");
     bool shadows = state_.shadows;
     bool ao = state_.gtao;
+    bool gi = state_.gi;
     if (checkbox("Schatten", shadows)) {
       send(Action::toggle_shadows);
     }
     if (checkbox("GTAO", ao)) {
       send(Action::toggle_gtao);
+    }
+    if (checkbox("Indirektes Licht", gi)) {
+      send(Action::toggle_gi);
     }
     ImGui::BeginDisabled(state_.playing || state_.preview);
     bool grass = state_.grass;

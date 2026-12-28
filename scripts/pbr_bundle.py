@@ -17,7 +17,7 @@ PRESETS = ("cpu-only", "debug-asan", "debug-tsan", "release")
 PASSES = ("albedo.png", "roughness.png", "normal.png", "shadow.png", "gtao.png", "lighting.png",
           "depth.png", "id.png", "hdr.rgba16f.bin")
 TOGGLES = ("gtao-off", "shadows-off", "agx-off", "normal-maps-off", "specular-off", "sky-off",
-           "sun-15", "sun-10")
+           "sun-21", "sun-18", "sun-15", "sun-10")
 
 
 def read(path):
