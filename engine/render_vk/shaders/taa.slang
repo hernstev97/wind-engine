@@ -62,7 +62,7 @@ float3 limitedSlope(float3 left, float3 center, float3 right) {
 uint surfaceClass(uint id) {
     if ((id & 0x60000000u) != 0) return id;
     uint surface = id & 255;
-    return surface == 0x82 || surface == 9 || surface == 10 ? 2 : surface;
+    return surface == 0x82 || surface == 9 ? 2 : surface;
 }
 
 // Average subpixel coverage in a bounded radiance space. A sun glint
@@ -85,17 +85,21 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     // Refraction and the displaced free surface also have no rigid
     // reprojection. Exclude placement and grass IDs with the same low byte.
     bool water = (id & 0x600000ffu) == 0x82;
-    bool reactive = water || id == 8 || id == 9 || id == 10 ||
+    bool spray = id == 10;
+    bool liquid = water || id == 9;
+    bool reactive = liquid || id == 8 || spray ||
         (enabled(2048) && (id == 7 || (id & 0xc0000000u) == 0xc0000000u));
     bool grass = (id & 0x60000000u) == 0x20000000u;
     float3 color = current[at].rgb;
     float3 detail = 0;
-    bool liquid = water || id == 9 || id == 10;
-    float tagOut = reactive ? (liquid ? -2048 : -4096) : (grass ? -z : z);
+    // Spray is a translucent moving layer. Reject its footprint on both
+    // arrival and departure, even when the underlying surface is water.
+    const float sprayTag = -1024, liquidTag = -2048;
+    float tagOut = reactive ? (spray ? sprayTag : liquid ? liquidTag : -4096) : (grass ? -z : z);
     uint kind = surfaceClass(id);
     bool resolved = enabled(4096) && !enabled(8192);
     if (enabled(1024) && enabled(4096) && enabled(8192) &&
-        (liquid || kind == 1 || kind == 6 || id == 0)) {
+        (spray || liquid || kind == 1 || kind == 6 || id == 0)) {
         // At a fixed camera the unjittered footprint is exactly one texel.
         // A silhouette can alternate between water and rock every frame.
         // Keep both contributors, but never moving object history.
@@ -110,20 +114,31 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         float4 old = history[at];
         bool edge = surfaceClass(objectId[l]) != kind || surfaceClass(objectId[r]) != kind ||
                     surfaceClass(objectId[b]) != kind || surfaceClass(objectId[t]) != kind;
-        bool valid = old.a == -2048 || old.a > 0;
-        bool crossing = liquid != (old.a == -2048);
-        if ((edge || crossing) && valid) {
-            color = coverageMix(color,old.rgb,.92);
-        } else if (liquid && old.a == -2048) {
-            // Moving foam keeps its instantaneous slope. Only very large
-            // radiance discontinuities need additional temporal support.
-            float a = dot(fresh,float3(.25,.5,.25)), h = dot(old.rgb,float3(.25,.5,.25));
-            float jump = abs(a-h)/(.05+a+h);
-            color = coverageMix(fresh,old.rgb,.89*smoothstep(.20,.54,jump));
-        } else if (!liquid && old.a > 0) {
-            color = coverageMix(fresh,old.rgb,.86);
-            detail = .16*(color-min(.25*(left+right+bottom+top),2*color));
-        } else color = fresh;
+        float3 lo = toYCoCg(color), hi = lo;
+        [unroll] for (int j=-1; j<=1; ++j) {
+            [unroll] for (int i=-1; i<=1; ++i) {
+                float3 sample = toYCoCg(current[clamp(p+int2(i,j),0,last)].rgb);
+                lo = min(lo,sample);
+                hi = max(hi,sample);
+            }
+        }
+        float3 clipped = max(0,fromYCoCg(clamp(toYCoCg(old.rgb),lo,hi)));
+        bool boundary = edge || liquid != (old.a == liquidTag);
+        bool valid = old.a == liquidTag || old.a > 0;
+        if (valid && !spray) {
+            // Integrate subpixel silhouettes, but keep the rapidly changing
+            // radiance inside the water close to the latest observation.
+            color = coverageMix(boundary ? color : fresh,clipped,
+                                boundary ? .9 : (liquid ? .22 : .8));
+        } else if (!spray) color = fresh;
+        if (valid || old.a == sprayTag) {
+            // A two-sample box cancels alternating jitter even when an
+            // entire neighbourhood changes together. Apply it only to the
+            // display, never to the feedback buffer. Clip departed spray
+            // against the newly exposed solid before averaging radiance.
+            bool exposed = old.a == sprayTag && !spray && !liquid;
+            detail = .5*((exposed ? clipped : old.rgb)-color);
+        }
     } else if (enabled(1024) && reactive && !resolved) {
         // No history survives rejection. Only the four axial neighbours
         // enter the same subpixel correction as on a disocclusion.
