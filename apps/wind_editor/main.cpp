@@ -82,6 +82,7 @@ public:
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
+    controls_.bind_mouse(window_.get());
     controls_.theme(rows);
     if (headless) {
       const auto dimensions = extent();
@@ -233,6 +234,7 @@ public:
   }
 
   void close() noexcept override {
+    controls_.release_mouse();
     if (sdl_backend_) {
       ImGui_ImplSDL3_Shutdown();
       sdl_backend_ = false;

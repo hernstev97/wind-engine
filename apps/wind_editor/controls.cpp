@@ -98,6 +98,9 @@ void Controls::set_state(const capture::State& state) noexcept {
   }
   const bool changed = state_.scene != state.scene;
   state_ = state;
+  if (!state.playing || state.paused || state.closing) {
+    mouse_.release();
+  }
   if (placed_ &&
       (state_.playing || state_.scene->revision != placed_at_ || !state_.error.empty())) {
     placed_ = false;
@@ -115,7 +118,7 @@ void Controls::set_state(const capture::State& state) noexcept {
 }
 
 void Controls::send(Action action) {
-  pending_ = Input{action};
+  pending_ = Input{mouse_.dispatch(action)};
 }
 
 void Controls::cancel() {
@@ -544,6 +547,14 @@ void Controls::status() {
   }
   check_panel();
   ImGui::End();
+  if (state_.playing && !state_.paused) {
+    ImGui::SetNextWindowPos({435 * scale_, y}, ImGuiCond_Always, {0, 1});
+    ImGui::SetNextWindowSize({151 * scale_, 34 * scale_});
+    begin("Maus", flags);
+    draw_text(mint, "%s", mouse_.captured() ? "Esc löst Maus" : "Klick fängt Maus");
+    check_panel();
+    ImGui::End();
+  }
   if (full && !state_.playing) {
     ImGui::SetNextWindowPos({435 * scale_, y}, ImGuiCond_Always, {0, 1});
     ImGui::SetNextWindowSize({151 * scale_, 39 * scale_});
@@ -593,7 +604,7 @@ void Controls::status() {
     } else if (!state_.notice.empty()) {
       draw_text(mint, "%.*s", static_cast<int>(state_.notice.size()), state_.notice.data());
     } else if (state_.playing) {
-      draw_text(muted, "Leertaste zum Stoppen   |   Rechts drehen");
+      draw_text(muted, "Leertaste zum Stoppen");
     } else if (state_.grass) {
       draw_text(muted, "%zu Halme   |   Play starten", state_.roots);
     } else if (has_bridge() && state_.ball) {

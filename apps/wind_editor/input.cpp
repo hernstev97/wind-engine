@@ -1,4 +1,5 @@
 #include "controls.hpp"
+#include "view.hpp"
 
 #include <SDL3/SDL.h>
 #include <imgui_impl_sdl3.h>
@@ -63,34 +64,84 @@ SDL_Event inject(const Event& sample) {
 }
 } // namespace
 
+void Controls::bind_mouse(SDL_Window* window) {
+  mouse_ = PlayMouse(window, [](SDL_Window* target, bool enabled) {
+    if (target && !SDL_SetWindowRelativeMouseMode(target, enabled)) {
+      SDL_Log("Relative mouse mode: %s", SDL_GetError());
+      return false;
+    }
+    auto& io = ImGui::GetIO();
+    const auto flags = static_cast<unsigned>(io.ConfigFlags);
+    constexpr auto mask = static_cast<unsigned>(ImGuiConfigFlags_NoMouse);
+    io.ConfigFlags = static_cast<ImGuiConfigFlags>(enabled ? flags | mask : flags & ~mask);
+    io.ClearInputMouse();
+    return true;
+  });
+}
+
 Input Controls::poll(const capture::Event* sample) {
   layout_.gesture = {};
   if (pending_.action != Action::none) {
     return std::exchange(pending_, {});
   }
+  const auto look = [&] {
+    return mouse_.look(state_, View(state_.camera, ImGui::GetIO().DisplaySize).focus);
+  };
   if (sample) {
+    if (mouse_.captured()) {
+      if (sample->kind == Event::Kind::move) {
+        mouse_.move_to(static_cast<float>(sample->x), static_cast<float>(sample->y));
+        return look();
+      }
+      if (sample->kind == Event::Kind::down || sample->kind == Event::Kind::up ||
+          sample->kind == Event::Kind::wheel) {
+        return {};
+      }
+    }
     return handle(inject(*sample));
   }
   SDL_Event event{};
   while (SDL_PollEvent(&event)) {
+    if (mouse_.captured()) {
+      if (event.type == SDL_EVENT_MOUSE_MOTION) {
+        mouse_.motion(event.motion.xrel, event.motion.yrel);
+        continue;
+      }
+      if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_WHEEL) {
+        continue;
+      }
+      // Let the SDL backend clear its button mask for the original press.
+      if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        ImGui_ImplSDL3_ProcessEvent(&event);
+        continue;
+      }
+    }
     // Restore the position on the edge itself, even after focus loss.
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
       ImGui::GetIO().AddMousePosEvent(event.button.x, event.button.y);
     }
     ImGui_ImplSDL3_ProcessEvent(&event);
+    // Resolve the press against this frame's ImGui windows before later keys or motion.
+    if (state_.playing && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        event.button.button == SDL_BUTTON_LEFT) {
+      break;
+    }
     auto input = handle(event);
     if (input.action != Action::none) {
       return input;
     }
   }
-  return {};
+  return mouse_.captured() ? look() : Input{};
 }
 
 Input Controls::handle(const SDL_Event& event) {
   if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
     base_.reset();
     trail_.clear();
-    return {Action::close};
+    return {mouse_.dispatch(Action::close)};
+  }
+  if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+    mouse_.focus(event.type == SDL_EVENT_WINDOW_FOCUS_GAINED);
   }
   if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && (base_ || first_)) {
     cancel();
@@ -132,6 +183,10 @@ Input Controls::handle(const SDL_Event& event) {
   if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat) {
     return {};
   }
+  if (event.key.key == SDLK_ESCAPE && mouse_.captured()) {
+    layout_.gesture = "mouse_release";
+    return {mouse_.escape()};
+  }
   const auto mod = event.key.mod;
   if (state_.closing) {
     if (event.key.key == SDLK_ESCAPE) {
@@ -167,14 +222,14 @@ Input Controls::handle(const SDL_Event& event) {
   }
   switch (event.key.key) {
   case SDLK_ESCAPE:
-    return {Action::close};
+    return {mouse_.escape()};
   case SDLK_SPACE:
     if (!state_.paused) {
-      return {Action::play_stop};
+      return {mouse_.dispatch(Action::play_stop)};
     }
     break;
   case SDLK_P:
-    return {Action::toggle_gpu};
+    return {mouse_.dispatch(Action::toggle_gpu)};
   case SDLK_G:
     if (!state_.paused) {
       return {Action::toggle_gtao};

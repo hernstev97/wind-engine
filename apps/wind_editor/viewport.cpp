@@ -14,32 +14,17 @@ using Json = nlohmann::json;
 
 render::Camera navigate(const capture::State& state, const View& view, ImVec2 delta, float wheel,
                         bool pan) {
+  if (!pan) {
+    return orbit(state, view.focus, delta.x, delta.y, wheel);
+  }
   auto camera = state.camera;
   const auto ray = camera.eye - camera.target;
-  const auto distance = length(ray);
   const auto limit = [](float p) { return std::clamp(p, -99.0F, 99.0F); };
-  if (pan) {
-    const auto target =
-        camera.target + (view.up * delta.y - view.right * delta.x) * (distance / view.focus);
-    camera.target = {limit(target.x), limit(target.y), limit(target.z)};
-    camera.eye = camera.target + ray;
-  } else {
-    const auto azimuth = std::atan2(ray.y, ray.x) - delta.x * 3 / view.focus;
-    const auto elevation = std::clamp(
-        std::atan2(ray.z, std::hypot(ray.x, ray.y)) + delta.y * 3 / view.focus, -1.47F, 1.47F);
-    const auto next = std::clamp(distance * std::exp(-0.15F * wheel), 0.5F, 86.0F);
-    const auto radius = next * std::cos(elevation);
-    camera.eye = camera.target + Vec3{radius * std::cos(azimuth), radius * std::sin(azimuth),
-                                      next * std::sin(elevation)};
-  }
-  const auto p = camera.eye;
-  if (std::abs(p.x) > 99 || std::abs(p.y) > 99 || std::abs(p.z) > 99) {
-    return state.camera;
-  }
-  if (const auto ground = state.scene->surface_below({p.x, p.y, 100}, 200)) {
-    camera.eye.z = std::max(p.z, ground->position.z + 0.201F);
-  }
-  return camera.eye.z <= 99 ? camera : state.camera;
+  const auto target =
+      camera.target + (view.up * delta.y - view.right * delta.x) * (length(ray) / view.focus);
+  camera.target = {limit(target.x), limit(target.y), limit(target.z)};
+  camera.eye = camera.target + ray;
+  return constrained(state, camera);
 }
 
 } // namespace
@@ -110,6 +95,16 @@ void Controls::viewport() {
   }
   const View view(state_.camera, io.DisplaySize);
   const auto mouse = io.MousePos;
+  if (mouse_.captured()) {
+    return;
+  }
+  if (state_.playing && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    mouse_.click(state_, io.WantCaptureMouse, mouse.x, mouse.y, io.DisplaySize.x, io.DisplaySize.y);
+    if (mouse_.captured()) {
+      layout_.gesture = "mouse_capture";
+    }
+    return;
+  }
   if (io.WantCaptureMouse && !base_) {
     // Keep the knots visible while using the width slider or the history buttons.
     if (!state_.playing && panel_ == Panel::path) {
