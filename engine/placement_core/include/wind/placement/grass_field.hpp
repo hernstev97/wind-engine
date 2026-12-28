@@ -1,0 +1,36 @@
+#pragma once
+
+#include <optional>
+#include <wind/nature/wind_field.hpp>
+#include <wind/placement/meadow_packer.hpp>
+
+namespace wind::placement {
+
+// One field per playback. A caller seeking several ticks steps every contact,
+// then interpolates the final view into the upload rows only once.
+class GrassField {
+public:
+  static constexpr nature::MeadowConfig grid{
+      .columns = 256, .rows = 256, .origin_m = {-32, -32}, .cell_m = .25, .half_depth_pa = 1200};
+  [[nodiscard]] nature::Status build(const world::Snapshot& scene,
+                                     std::span<const PathSpline> paths, bool wind) noexcept;
+  [[nodiscard]] nature::Status step(nature::Vec2 point_m, double impulse_ns) noexcept;
+  [[nodiscard]] nature::Status pack() noexcept;
+  [[nodiscard]] const MeadowInstancePacker& meadow() const noexcept {
+    return packer_;
+  }
+  [[nodiscard]] nature::MeadowView read() const noexcept {
+    return view_;
+  }
+
+private:
+  MeadowInstancePacker packer_;
+  nature::WindField wind_;
+  nature::Meadow field_;
+  GrassTrackHistory history_;
+  nature::MeadowView view_{};
+  std::optional<nature::Vec2> previous_;
+  bool windy_{};
+};
+
+} // namespace wind::placement

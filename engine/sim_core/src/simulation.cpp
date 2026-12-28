@@ -555,7 +555,8 @@ struct Simulation::Impl final : Simulation {
   }
 
   [[nodiscard]] Status step(const BodyHandle& sphere, std::span<SupportContact> supports,
-                            std::span<const WaterPlane> water) noexcept override try {
+                            std::span<const WaterPlane> water,
+                            ContactImpulse* terrain) noexcept override try {
     const auto actor = resolve(sphere);
     if (invalid) {
       return failed;
@@ -564,6 +565,23 @@ struct Simulation::Impl final : Simulation {
       return stale;
     }
     detail::Supports collector(physics, actor);
+    if (terrain) {
+      *terrain = {};
+      for (const auto& body : bodies) {
+        if (body && body->chunk_id) {
+          collector.track(body->id, *terrain, true);
+        }
+      }
+      if (supports.empty() && water.empty()) {
+        // Keep the original fine-contact integration and solver history.
+        collector.begin();
+        const auto status = step();
+        if (status) {
+          collector.finish(1.0F / ticks_per_second);
+        }
+        return status;
+      }
+    }
     for (auto& support : supports) {
       const auto id = resolve(support.body);
       if (id.IsInvalid()) {
