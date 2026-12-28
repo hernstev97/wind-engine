@@ -27,14 +27,14 @@ def preflight(proof, name, *args, expected=0):
     return report
 
 
-def fixed(proof, name, script, *args, height=540, expected=0, code="OK"):
+def fixed(proof, name, script, *args, height=540, expected=0, code="OK", timeout=15):
     folder = proof.out/name
     if isinstance(script, dict):
         source = proof.out/(name+".json")
         save(source, script)
         script = source
     result = proof.run("wind_editor", *args, "--headless", "--validate", "--height", height,
-                       "--script", script, "--out", folder, expected=expected, code=code)
+                       "--script", script, "--out", folder, expected=expected, code=code, timeout=timeout)
     if expected != 2:
         safe_gpu(result)
         check(result == json.loads((folder/"report.json").read_text()) and
