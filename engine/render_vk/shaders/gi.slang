@@ -104,10 +104,14 @@ void giMain(uint2 at : SV_DispatchThreadID) {
     // the filtered linear sum and rejects stale surfaces at disocclusions.
     float3 t = normalize(cross(abs(n.z)<.95 ? float3(0,0,1) : float3(1,0,0),n));
     float3 b = cross(n,t);
-    float phase = frac(52.982*frac(dot(float2(at),float2(.06711056,.00583715))));
+    // A linear screen-space phase forms visible long beats after
+    // reconstruction. Scramble both coordinates before rotating the disk.
+    uint state = (at.x+at.y*65537u)*747796405u+2891336453u;
+    uint word = ((state >> ((state >> 28u)+4u)) ^ state)*277803737u;
+    float phase = float((word >> 22u)^word) * (1.0/4294967296.0);
     float3 light = 0;
     float open = 0, upper = 0;
-    int count = stride==6 ? 8 : 10;
+    int count = stride==6 ? 8 : 32;
     [loop] for (int i=0; i<count; ++i) {
         float u = (i+.5)/count;
         float s,c;
@@ -129,21 +133,37 @@ float4 diffuseBounce(int2 at, float3 n) {
     float z = distanceAt(at);
     float4 sum = 0;
     float total = 0;
-    [unroll] for (int j=-1;j<=1;++j) {
-        [unroll] for (int i=-1;i<=1;++i) {
+    float4 edge = 0;
+    float edgeWeight = 0;
+    // A five-tap diameter covers the same projected area at the
+    // denser trace rate. Filter irradiance before applying material detail.
+    int radius = stride==3 ? 2 : 1;
+    [loop] for (int j=-radius;j<=radius;++j) {
+        [loop] for (int i=-radius;i<=radius;++i) {
             int2 pos = clamp(at/stride+int2(i,j),0,last);
             int2 q = min(pos*stride+stride/2,int2(imageSize())-1);
             float4 sample = bounceIn[pos];
             float normal = saturate(dot(n,geometryBuffer[q].xyz*2-1));
             float2 offset = float2(q-at);
-            float weight = exp2(-.765*dot(offset,offset)/(stride*stride)-90*abs(distanceAt(q)-z)/z);
+            float dz = abs(distanceAt(q)-z)/z;
+            float width = stride==3 ? .23 : .765;
+            float weight = exp2(-width*dot(offset,offset)/(stride*stride)-90*dz);
+            // At a multisample silhouette the resolved normal is an average
+            // of two faces. Keep a second estimate using only samples of
+            // the same object on the same side of the depth discontinuity.
+            if (stride==3 && sample.a>=0 && dz<.055 && giIds[q]==giIds[at]) {
+                edge += weight*sample;
+                edgeWeight += weight;
+            }
             weight *= normal*normal;
             if (sample.a<0 || normal<.65) weight = 0;
             sum += weight*sample;
             total += weight;
         }
     }
-    return total>.001 ? sum/total : float4(0,0,0,-1);
+    if (total>.001) return sum/total;
+    if (edgeWeight>0) return edge/edgeWeight;
+    return float4(0,0,0,-1);
 }
 
 [[vk::binding(50,0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> filteredGI;

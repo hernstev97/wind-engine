@@ -63,6 +63,33 @@ def shadows(off, on, cycles, index):
                 red_minus_blue=warmth.tolist(), sha256=[sha(p) for p in paths])
 
 
+def underside(off, on, cycles):
+    """Detect isolated GI dropouts and regular sampling patterns at the fixed arch camera."""
+    def grey(path):
+        return np.asarray(Image.open(path).convert("RGB"), dtype=float).mean(axis=2)
+
+    def spikes(path):
+        # One pixel of context around the 180 x 106 inspection crop.
+        patch = grey(path)[207:315, 317:499]
+        windows = np.lib.stride_tricks.sliding_window_view(patch, (3, 3))
+        return int((patch[1:-1, 1:-1] - np.median(windows, axis=(2, 3)) > 15).sum())
+
+    def peak(folder):
+        patch = grey(folder / "view-0/lighting.png")[220:260, 320:480]
+        h, w = patch.shape
+        # Taper the crop to avoid measuring the discontinuity at its boundary.
+        window = np.outer(np.hanning(h), np.hanning(w))
+        spectrum = np.abs(np.fft.fft2(window * (patch - patch.mean())))
+        frequency = np.hypot(np.fft.fftfreq(h)[:, None], np.fft.fftfreq(w)[None, :])
+        return float(spectrum[(frequency > .07) & (frequency < .10)].max())
+
+    actual, reference_count = spikes(on / "view-0/rgb.png"), spikes(cycles / "cycles.png")
+    baseline, filtered = peak(off), peak(on)
+    check(actual <= reference_count + 5, "Isolated bright pixels along the arch")
+    check(filtered <= 1.5 * baseline, "Periodic lighting pattern under the arch")
+    return dict(spikes_on_cycles=[actual, reference_count], lighting_peak_off_on=[baseline, filtered])
+
+
 def partition(folder, view):
     run = read(folder)
     check(run["validation"] and not any(run[k] for k in ("sync", "errors", "warnings")), "Validation")
@@ -97,6 +124,7 @@ def main():
     args = parser.parse_args()
     result = dict(ledge=shadows(args.off, args.on, args.ledge_ref, 0),
                   river=shadows(args.pair/"no-gi", args.pair/"main", args.river_ref, 1),
+                  underside=underside(args.off, args.on, args.ledge_ref),
                   partition=partition(args.wall, 0), offscreen=partition(args.wall, 1))
     save(args.out, result)
     print(json.dumps(result, indent=2))
