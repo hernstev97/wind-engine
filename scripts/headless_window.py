@@ -61,8 +61,32 @@ def require_nested(env):
     return env
 
 
+def wind_process(pid, launcher):
+    """Classify a client without keeping captions, foreign executable names or PIDs."""
+    if type(pid) is not int or not 0 < pid <= 0x7fffffff:
+        return None
+    proc = Path("/proc") / str(pid)
+    with suppress(OSError):
+        name = (proc / "exe").readlink().name.removesuffix(" (deleted)")
+        if name == "wind_editor":
+            return "wind_editor"
+        if name.startswith("rendercheck"):
+            return "rendercheck"
+    if launcher is not None:
+        # run() starts a new session. Include helpers, even direct children
+        # that have detached into their own process group.
+        with suppress(OSError):
+            if pid == launcher or os.getpgid(pid) == launcher:
+                return "test"
+            if f"PPid:\t{launcher}" in (proc / "status").read_text(errors="replace").splitlines():
+                return "test"
+    return None
+
+
 class Desktop:
     """Observe the host only. Keep other applications' IDs and captions out of the report."""
+
+    launcher = None
 
     def __init__(self):
         self.x = self.model = None
@@ -74,6 +98,7 @@ class Desktop:
             self.x = display.Display()
             self.root = self.x.screen().root
             self.clients = self.x.intern_atom("_NET_CLIENT_LIST")
+            self.client_pid = self.x.intern_atom("_NET_WM_PID")
             self.root.change_attributes(event_mask=X.SubstructureNotifyMask)
             self.sources.append("X11")
         if os.environ.get("WAYLAND_DISPLAY"):
@@ -109,36 +134,41 @@ class Desktop:
             self.nonempty.add("KWin/Wayland")
         for row in range(start, stop):
             index = self.model.index(row, 0)
-            title = str(index.data())
-            if not title.startswith("Wind Engine"):
+            window = bool(index.data(self.roles["IsWindow"]))
+            startup = bool(index.data(self.roles["IsStartup"]))
+            if not (window or startup):
                 continue
             pid = index.data(self.roles["AppPid"])
             ids = index.data(self.roles["WinIdList"])
             key = ("KWin/Wayland", tuple(map(str, ids)) if ids else pid)
             found.add(key)
-            # Keep the conservative title gate even for startup notifications.
-            # A diagnostic must distinguish a window from a launch or rename
-            # without collecting the other application's identity or caption.
-            process = "unknown"
-            if isinstance(pid, int) and pid > 0:
-                with suppress(OSError):
-                    exe = (Path("/proc") / str(pid) / "exe").resolve(strict=True)
-                    process = "wind_editor" if exe.name == "wind_editor" else "other"
-            self.details[key] = {"exact_title": title == "Wind Engine", "process": process,
-                                 "window": bool(index.data(self.roles["IsWindow"])),
-                                 "startup": bool(index.data(self.roles["IsStartup"]))}
+            self.details[key] = {"exact_title": index.data() == "Wind Engine",
+                                 "window": window, "startup": startup,
+                                 "process": wind_process(pid, self.launcher) or "other"}
+        return found
+
+    def wayland_windows(self, start, stop):
+        # The task model includes launches and unrelated clients. Neither
+        # counts as a Wind window, regardless of caption or subsequent renames.
+        found = set()
+        for key in self.wayland_clients(start, stop):
+            info = self.details[key]
+            if info["window"] and info["process"] != "other":
+                found.add(key)
+            else:
+                del self.details[key]
         return found
 
     def inserted(self, parent, first, last):
-        self.seen.update(self.wayland_clients(first, last+1) - self.before)
+        self.seen.update(self.wayland_windows(first, last+1) - self.before)
 
     def updated(self, first, last, roles):
-        self.seen.update(self.wayland_clients(first.row(), last.row()+1) - self.before)
+        self.seen.update(self.wayland_windows(first.row(), last.row()+1) - self.before)
 
     def windows(self):
         found = set()
         if self.x:
-            from Xlib import X, error
+            from Xlib import X, Xatom, error
             names = self.root.get_full_property(self.clients, X.AnyPropertyType)
             clients = set(map(int, names.value)) if names else {w.id for w in self.root.query_tree().children}
             if clients:
@@ -150,13 +180,15 @@ class Desktop:
             for xid in clients:
                 try:
                     win = self.x.create_resource_object("window", xid)
-                    if (win.get_wm_name() or "").startswith("Wind Engine"):
+                    prop = win.get_full_property(self.client_pid, Xatom.CARDINAL)
+                    if (prop and prop.format == 32 and len(prop.value) == 1
+                            and wind_process(int(prop.value[0]), self.launcher)):
                         found.add(("X11", xid))
                 except error.BadWindow:
                     continue
         if self.model is not None:
             self.app.processEvents()
-            found.update(self.wayland_clients(0, self.model.rowCount()))
+            found.update(self.wayland_windows(0, self.model.rowCount()))
         return found
 
     def sample(self):
@@ -254,6 +286,7 @@ def run(command, report, *, native=False):
                        "-W", "1280", "-H", "720", "--", sys.executable, "-B", Path(__file__).resolve(),
                        "--child", *command]
         process = sp.Popen(command, env=env, start_new_session=True)
+        desktop.launcher = process.pid
         try:
             while not interrupted:
                 desktop.sample()

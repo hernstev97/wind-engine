@@ -33,6 +33,46 @@ For a native run the historical `e2e_change_to_window_ms` field ends at the
 first changed post-ImGui offscreen pixels. Measure the independently decoded
 PNG separately. For a swapchain run it ends at the changed private X11 client.
 
+## One-command visual inspection
+
+After the release build, run from the repository root with NumPy and Pillow.
+Use a fresh destination or omit `--out` for a timestamped run.
+
+```sh
+python3 scripts/wind_eyes.py examples/robot/scene.json --grass --character robot --out runs/eyes
+python3 -B scripts/test_wind_eyes.py
+python3 -B scripts/test_headless_window.py
+```
+
+The first command runs eight sequential offscreen `rendercheck` captures
+under the engine GPU lock. Add `--validate` for synchronization validation.
+Only one triple of raw buffers is kept at a time. On a desktop, inspect
+`desktop.json` for the actual observers, samples and zero new windows.
+KWin task rows and X11 clients are attributed by PID, executable
+(`wind_editor`, `rendercheck*`) or test process group/direct parent. Captions
+and startup entries cannot trigger an abort. A client without a usable PID
+cannot be attributed. A run without a host display provides no desktop proof.
+
+- `adversarial_orbit.png` and `adversarial.json` use fixed world coordinates
+  for the robot landscape, including a horizontal view 5 mm above lake level.
+  Other worlds may miss these targets. Black means all RGB8 channels ≤ 12.
+  Alerts flag ≥ 50% black pixels or ≥ 10% black sky when sky covers ≥ 1%.
+  The underwater probe counts sky through water using the pre-water ID mask.
+  No sky yields JSON null. Findings are diagnostic and do not change exit 0.
+- `loupe_sheet.png` enlarges original 144 × 96 crops at 4× with nearest
+  neighbours. Lower ID boundaries, depth gaps and the shadow pass locate
+  candidate edges. Missing edges are marked. The JSON gives source boxes
+  with exclusive right and bottom bounds. These are visual contact hints.
+- `xray_sheet.png` uses slide frame 1 for all six channels. Depth is linear
+  in metres up to the farthest visible sample. Add `--reference image.png`
+  for a separate, aspect-preserving strip.
+- `shimmer_map.png` and `shimmer.json` use 16 frames at tick 0 with a 1 mm
+  lateral step. For each pixel and RGB channel, a sign reversal contributes
+  the smaller of the two consecutive absolute differences. Average the
+  channel maximum over 14 triples. Blue is stable and red starts at 8.
+  The repeated fraction counts pixels with ≥ 3 reversals of ≥ 4 levels.
+  Fine moving textures can also score highly. Inspect flagged regions in context.
+
 ## CPU iteration
 
 Use the [module map](module-map.md#add-a-cpu-module) to register new modules
