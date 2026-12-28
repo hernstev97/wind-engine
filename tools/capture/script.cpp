@@ -9,12 +9,13 @@ namespace wind::capture {
 namespace {
 
 std::string_view action_name(Action action) {
-  constexpr std::array names{
-      "none",       "close",       "cancel_close",   "save_close",  "discard_close",
-      "play_stop",  "undo",        "redo",           "next_view",   "set_view",
-      "save_view",  "camera",      "toggle_shadows", "toggle_gtao", "toggle_grass",
-      "toggle_gpu", "preview",     "commit",         "cancel",      "save",
-      "repro",      "select_ball", "select_robot",   "drive",       "jump"};
+  constexpr std::array names{"none",           "close",       "cancel_close", "save_close",
+                             "discard_close",  "play_stop",   "undo",         "redo",
+                             "next_view",      "set_view",    "save_view",    "camera",
+                             "toggle_shadows", "toggle_gtao", "toggle_gi",    "toggle_grass",
+                             "toggle_gpu",     "preview",     "commit",       "cancel",
+                             "save",           "repro",       "select_ball",  "select_robot",
+                             "drive",          "jump"};
   static_assert(names.size() == static_cast<unsigned>(Action::jump) + 1);
   return names.at(static_cast<unsigned>(action));
 }

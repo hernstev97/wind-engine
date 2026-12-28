@@ -227,6 +227,8 @@ struct Trial {
   render::Renderer renderer;
   fs::path root;
   Json report;
+  bool gi{true};
+  float sun{51};
   std::vector<std::uint32_t> baseline;
   Clock::time_point edit_start{};
   Trial(const fs::path& folder, bool validation, unsigned height) : root(folder) {
@@ -252,7 +254,8 @@ struct Trial {
     frame.effects.taa = taa;
     frame.terrain.water_probe = audit;
     frame.terrain.wind = false;
-    frame.effects.sun_elevation_deg = 51;
+    frame.effects.sun_elevation_deg = sun;
+    frame.effects.gi = gi;
     check(renderer.draw(frame, image));
   }
   void still(const Reach& reach, render::Rapids effects, unsigned tick, const std::string& name,
@@ -292,6 +295,8 @@ struct Trial {
     }
     (void)write_capture(dir, span,
                         Json{{"river_rocks", instances},
+                             {"gi", gi},
+                             {"sun_elevation_deg", sun},
                              {"revision", reach.scene.revision},
                              {"world_hash", reach.scene.world_hash},
                              {"motion_tick", tick}},
@@ -304,12 +309,25 @@ struct Trial {
     save(dir / "shore.f32", data.shore);
     save(dir / "flow.f32", data.flow);
     save(dir / "details.f32", data.whitewater);
+    if (triple && name == "main") {
+      // Export actual triangle corners for the independent Cycles reference.
+      std::ofstream terrain(dir / "terrain.f32", std::ios::binary);
+      for (const auto& chunk : reach.scene.chunks) {
+        for (const auto& tri : chunk->triangles) {
+          for (auto k : tri.indices) {
+            const auto v = chunk->positions[k];
+            const auto n = chunk->normals[k];
+            bytes(terrain, std::array{v.x, v.y, v.z, n.x, n.y, n.z});
+          }
+        }
+      }
+    }
     if (triple) {
       save(dir / "particles.f32", data.columns);
       save(dir / "flights.f32", data.flights);
     }
   }
-  void movie(bool taa, bool demo) {
+  void movie(bool taa, bool demo, bool daylight) {
     Reach stream(true, true);
     render::Readback image;
     std::ofstream video(root / "frames.rgba", std::ios::binary);
@@ -320,6 +338,12 @@ struct Trial {
       const int i = static_cast<int>(t) - 60;
       float pan = float(std::clamp(std::max(120 - i, i - 359), 0, 120)) / 120.F;
       auto camera = rocks;
+      if (daylight) {
+        const float u = float(std::max(i, 0)) / 479.F;
+        pan = .5F - .5F * std::cos(6.2831853F * u);
+        sun = 31 + 28 * u;
+        camera.eye.y += .45F * pan;
+      }
       camera.target.x += .85F * pan;
       if (demo) {
         if (i >= 240) {
@@ -347,6 +371,10 @@ struct Trial {
         }
         bytes(mask, moving);
       }
+      if (daylight) {
+        report["sun_degrees"].push_back(sun);
+        report["gi_pixels"].push_back(image.gi_pixels);
+      }
       report["trajectory"].push_back(
           {i, pan, std::ranges::count(image.ids, 9U), std::ranges::count(image.ids, 10U)});
     }
@@ -356,7 +384,8 @@ struct Trial {
     render::Rapids effects{true, true, 1, 1.65F};
     auto camera = hero;
     std::vector<std::array<double, 8>> rows(1800);
-    std::vector<double> ao(rows.size()), compose(rows.size()), display(rows.size());
+    std::vector<double> ao(rows.size()), compose(rows.size()), display(rows.size()),
+        bounce(rows.size());
     for (unsigned t = 0; t < 300; ++t) {
       draw(stream, effects, t, camera, nullptr, true);
     }
@@ -365,6 +394,7 @@ struct Trial {
     std::size_t done = 0;
     std::uint64_t headroom = ~std::uint64_t{};
     auto collect = [&] {
+      bounce.at(done) = m.gi_ms;
       ao.at(done) = m.pass_ms[5];
       compose.at(done) = m.pass_ms[6] - m.resolve_display_ms;
       display.at(done) = m.resolve_display_ms;
@@ -399,6 +429,7 @@ struct Trial {
     report["fps"] = 1800 / elapsed;
     report["headroom"] = headroom;
     report["timings_ms"] = rows;
+    report["gi_ms"] = bounce;
     report["post_breakdown_ms"] = {{"gtao", ao}, {"compose", compose}, {"taa_display", display}};
     render::Readback image;
     draw(stream, effects, 2100, camera, &image, true);
@@ -409,7 +440,7 @@ struct Trial {
       throw std::runtime_error("Invalid measured frame loop");
     }
   }
-  void proof(bool quick) {
+  void proof(bool quick, bool pair) {
     const render::Rapids all{true, true, 1, 1.65F};
     Reach stream(true, true);
     for (unsigned t = 0; t <= 150; ++t) {
@@ -417,6 +448,13 @@ struct Trial {
         still(stream, all, t, "prior", hero, true);
       } else if (t == 150) {
         still(stream, all, t, "main", hero, true);
+        if (pair) {
+          // Reuse the solver at exactly the same tick. Independent SPH
+          // launches need not agree at every wet, moving silhouette.
+          gi = false;
+          still(stream, all, t, "no-gi", hero, true);
+          gi = true;
+        }
       } else {
         draw(stream, all, t, hero);
       }
@@ -475,22 +513,31 @@ struct Trial {
 };
 } // namespace
 int rapids(std::span<char*> args, std::size_t (*heap)()) try {
-  if (args.size() != 4 || std::string_view(args[1]) != "--headless") {
+  const bool disable_gi = args.size() == 5 && std::string_view(args[4]) == "--no-gi";
+  if ((!disable_gi && args.size() != 4) || std::string_view(args[1]) != "--headless") {
     return 2;
   }
   const std::string_view mode = args[2];
-  const bool validate =
-      mode == "pilot" || mode == "proof" || mode == "views" || mode == "demo-sync";
+  if (disable_gi && mode == "gi-pair") {
+    return 2;
+  }
+  const bool validate = mode == "pilot" || mode == "gi-pair" || mode == "proof" ||
+                        mode == "views" || mode == "demo-sync";
   const bool demo = mode == "preview" || mode == "demo" || mode == "demo-sync";
-  const bool film = mode == "movie" || mode == "--no-taa" || demo;
+  const bool film = mode == "movie" || mode == "--no-taa" || demo || mode == "daylight";
   if (!validate && !film && !(mode == "benchmark" && heap)) {
     return 2;
   }
-  Trial run(args[3], validate, film && mode != "preview" ? 720U : mode == "views" ? 540U : 1080U);
+  Trial run(args[3], validate,
+            film && mode != "preview" && mode != "daylight" ? 720U
+            : (mode == "views" || mode == "gi-pair")        ? 540U
+                                                            : 1080U);
+  run.gi = !disable_gi;
+  run.report["gi"] = run.gi;
   if (film) {
-    run.movie(mode != "--no-taa", demo);
+    run.movie(mode != "--no-taa", demo, mode == "daylight");
   } else if (validate) {
-    run.proof(mode == "views" || mode == "pilot");
+    run.proof(mode == "views" || mode == "pilot" || mode == "gi-pair", mode == "gi-pair");
   } else {
     run.benchmark(heap);
   }

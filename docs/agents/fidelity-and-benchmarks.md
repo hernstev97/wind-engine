@@ -37,6 +37,17 @@ surfaces. Keep low-poly heightfield blocks and proxy shapes out of beauty views.
 | Unallocated reserve | 1.0 ms |
 | **Total (direct GPU timestamp)** | **8.0 ms** |
 
+WIND-27 additionally gates **GI P95 ≤ 1.2 ms** at 1920×1080 with TAA.
+This diagnostic ceiling shares the existing 8.0 ms frame. It grants no
+extra frame time or changes to the limits above. Measure the GPU interval
+from the end of GTAO through tracing, bilateral reconstruction and the
+transition to sampled GI. Record all 1,800 values as `gi_ms` per launch.
+The final blend and TAA/display remain charged to post. Use direct frame
+timestamps for the total. Do not sum independently ranked percentiles.
+Keep all three consecutive launches, including failed subpasses. Compare
+the grass scene with and without the placement in `examples/gi/boulder.json`
+and run the WIND-25 benchmark separately. See [GI controls](rendercheck.md#diffuse-global-illumination-wind-27).
+
 The local particle patch (WIND-24) replaces the static lake. Its alternative
 water P95 limits on the RTX 4070 Ti are **1.2 ms at 64k, 2.0 ms at 128k,
 3.5 ms at 250k**. Charge all substeps, reconstruction, field transfer, opaque

@@ -303,7 +303,8 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     for (std::size_t i = 0; i < targets.size(); ++i) {
       const auto mode = i == 1 ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_AVERAGE_BIT;
       targets[i] = target(colors[i], msaa_colors_[i], mode);
-      if (!capture && ((i == 1 && !history_.valid) || (i == 4 && !gtao))) {
+      if (!capture &&
+          ((i == 1 && !history_.valid && !(view.features & 32768U)) || (i == 4 && !gtao))) {
         targets[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         targets[i].resolveMode = VK_RESOLVE_MODE_NONE;
         targets[i].resolveImageView = VK_NULL_HANDLE;

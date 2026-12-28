@@ -66,14 +66,15 @@ class PBRProof(Proof):
         self.binaries["wind_import"] = sha(self.bin / "wind_import")
 
     def capture(self, scene, folder, *args):
-        report, ms = self.invoke("rendercheck", "capture", scene, "--views", VIEWS, "--out", folder, *args)
+        report, ms = self.invoke("rendercheck", "capture", scene, "--no-gi", "--views", VIEWS, "--out", folder, *args)
         check(report == json.loads((folder / "report.json").read_text()), "Disk and stdout disagree")
+        check(not report["gi"] and all(v["gi_pixels"] == 0 for v in report["views"]), "Unexpected GI")
         return report, ms
 
     @contextmanager
     def watch(self, source, label, *extra, validate=True):
         wait_for_lock()
-        command = [self.bin / "wind_editor", source, "--views", VIEWS, "--tick", "0", "--watch",
+        command = [self.bin / "wind_editor", source, "--no-gi", "--views", VIEWS, "--tick", "0", "--watch",
                    "--out", self.out / label, *extra]
         if validate:
             command.append("--validate")
@@ -351,7 +352,7 @@ class PBRProof(Proof):
     def verify(self, reference_dir, clip, benchmark):
         if clip:
             wait_for_lock()
-            record(self.bin, self.out / "motion", self.env, SCENE, "--views", VIEWS)
+            record(self.bin, self.out / "motion", self.env, SCENE, "--no-gi", "--views", VIEWS)
             live_metrics(json.loads((self.out / "motion/window.json").read_text()), validated=True)
         self.negative()
         destination = self.out / "rejected-material"

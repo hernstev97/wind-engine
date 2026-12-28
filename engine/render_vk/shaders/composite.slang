@@ -1,6 +1,7 @@
 #include "view.slang"
 #include "sky_hillaire.slang"
 #include "gtao.slang"
+#include "gi.slang"
 #include "tonemap_agx.slang"
 
 [[vk::binding(19,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> finalColor;
@@ -29,8 +30,8 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     float4 indirect = indirectBuffer[at];
     float3 hdr = direct.rgb;
     if (any(indirect.rgb != 0) || enabled(64)) {
-        // The geometric normal is resolved for GTAO or diagnostic readback only.
-        float4 aux = (enabled(2) || enabled(64)) ? geometryBuffer[at] : float4(.5,.5,1,1);
+        // GTAO and GI share the resolved geometry normal.
+        float4 aux = enabled(2|64|32768) ? geometryBuffer[at] : float4(.5,.5,1,1);
         float ao = bilateralVisibility(int2(at), normalize(aux.xyz * 2 - 1));
         float4 surface = shadingNormals[at];
         float3 n = normalize(surface.xyz*2 - 1);
@@ -47,10 +48,36 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
             float glossy = saturate(pow(nv + visibility, exp2(-16*base.a-1)) - 1 + visibility);
             diffuse = lerp(diffuse, float3(glossy), indirect.a);
         }
-        hdr += indirect.rgb * diffuse;
+        float3 bounce = 0;
+        if (enabled(32768) && coverage>.999 && depthBuffer[at]<1 && indirect.a<1 &&
+            any(indirect.rgb!=0)) {
+            float4 incomingLight = giLight[at];
+            if (incomingLight.a>=0) {
+                // Replace the uniform lower hemisphere. GTAO and the traced
+                // sky fraction overlap, so use the more restrictive estimate.
+                // Neither visibility term multiplies a confirmed diffuse hit.
+                float3 rho = saturate(albedo)*(.96*(1-indirect.a));
+                float3 lower = enabled(4) ? sunlight[10].rgb*(.5*(1-n.z)) : 0;
+                indirect.rgb = max(0,indirect.rgb-rho*lower);
+                diffuse = min(diffuse,float3(incomingLight.a));
+                if (terrainEnabled(1048576) && (giIds[at]&0x600000ffu)==6) {
+                    // The river G-buffer includes directional wet darkening
+                    // and a second film factor. Recover the substrate for
+                    // diffuse incidence. At a water/air interface 1/IOR^2
+                    // escapes, the remainder scatters again in the stone.
+                    float film = float((giIds[at]>>8)&255u)/255;
+                    float3 dry = saturate(albedo/(lerp(.87,.41,film)*(1-.64*film)));
+                    float escape = 1/(1.333*1.333);
+                    float3 coated = dry*escape/(1-dry*(1-escape));
+                    rho = .96*lerp(albedo,coated,film);
+                }
+                bounce = rho*incomingLight.rgb;
+            }
+        }
+        hdr += indirect.rgb * diffuse + bounce;
         if (enabled(64)) {
             float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a
-                         + skyIrradiance(n) * diffuse);
+                         + skyIrradiance(n) * diffuse + pi*bounce);
             debugLighting[at] = float4(srgb(light/12),ao);
         }
     }

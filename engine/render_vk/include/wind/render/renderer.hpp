@@ -74,7 +74,7 @@ struct Metrics {
   std::uint32_t render_width{}, render_height{}, peak_in_flight{}, completed_frames{};
   std::uint32_t taa_frames{}, taa_resets{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
-  double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{};
+  double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{}, gi_ms{};
   std::array<double, 6> sph_ms{}; // hash, sort, density, integration, contact, reconstruction
   double field_upload_ms{}, opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
   bool ball_visible{};
@@ -87,7 +87,7 @@ struct Metrics {
 struct Effects {
   bool gtao{true}, atmosphere{true}, normals{true}, agx{true}, specular{true};
   float sun_elevation_deg{25};
-  bool robot_lights{true}, robot_maps{true}, draw_robot{true}, taa{true};
+  bool robot_lights{true}, robot_maps{true}, draw_robot{true}, taa{true}, gi{true};
 };
 
 struct TerrainEffects {
@@ -187,6 +187,7 @@ struct Readback {
   std::vector<std::uint32_t> grass_detail_reference, grass_detail_drawn;
   std::vector<std::array<float, 4>> grass_tips;
   std::vector<std::byte> grass_rows;
+  std::size_t gi_pixels{};
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry;
   std::vector<std::uint16_t> linear_rgba;
   std::vector<float> depth_m;

@@ -82,7 +82,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   render::Readback first, last;
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   Series grass_cull{}, grass_draw{}, grass{};
-  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, upload{};
+  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, bounce{}, upload{};
   Series ball_x{}, ball_y{}, ground_impulse{};
   std::array<std::uint32_t, lap * runs> drawn{};
   std::array<Series, render::Metrics::pass_count> passes{};
@@ -112,6 +112,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     snapshot[i] = metrics.snapshot_ms;
     surface[i] = metrics.surface_ms;
     resolve[i] = metrics.resolve_ms;
+    bounce[i] = metrics.gi_ms;
     resolve_display[i] = metrics.resolve_display_ms;
     main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
     post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
@@ -312,6 +313,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       result[robot ? "robot_x_m" : "ball_x_m"] = ball_x;
       result[robot ? "robot_y_m" : "ball_y_m"] = ball_y;
     }
+    result["gi_ms"] = bounce;
+    result["gi_p95_ms"] = percentile(bounce, 95);
     if (frame.effects.taa) {
       // Subinterval of composite (includes the display transform), never add twice.
       result["taa_display_ms"] = resolve_display;

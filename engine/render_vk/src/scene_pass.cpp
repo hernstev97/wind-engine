@@ -76,7 +76,7 @@ void upload_buffer(Buffer& buffer, const std::vector<T>& data, VkBufferUsageFlag
 template <class T>
 void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result) {
   static_assert(sizeof(T) == sizeof(std::uint32_t));
-  const auto bytes = buffer.size_bytes / 9;
+  const auto bytes = buffer.size_bytes / 12;
   result.resize(bytes / sizeof(T));
   std::memcpy(result.data(), static_cast<const std::byte*>(buffer.mapped) + index * bytes, bytes);
 }
@@ -90,9 +90,10 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {river_depth_, lake_pipeline_, water_pipeline_, mist_pipeline_, shade_, sun_,
-                        reflect_, cull_, sky_pipeline_, projection_, ao_, composite_, temporal_,
-                        grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
+  for (auto pipeline :
+       {river_depth_, lake_pipeline_, water_pipeline_, mist_pipeline_, shade_, sun_, reflect_,
+        cull_, sky_pipeline_, projection_, ao_, gi_, gi_resolve_, composite_, temporal_,
+        grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -198,11 +199,25 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
         slot.water->low = slot.mesh->water_low;
         slot.water->high = slot.mesh->water_high;
       }
+      if (slot.mesh->bounce) {
+        create_bounce(*slot.mesh);
+      }
       bind_mesh(slot, *slot.mesh);
     }
   }
   gpu.metrics.render_width = size.width;
   gpu.metrics.render_height = size.height;
+}
+
+void ScenePass::create_bounce(Mesh& mesh) {
+  mesh.irradiance = std::make_unique<Image>(gpu);
+  constexpr VkImageUsageFlags use = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  mesh.irradiance->create(hdr, use | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, extent);
+  mesh.bounce = std::make_unique<Image>(gpu);
+  const auto stride = extent.height >= 1080 ? 6U : 3U;
+  mesh.bounce->create(
+      hdr, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+      {(extent.width + stride - 1) / stride, (extent.height + stride - 1) / stride});
 }
 
 void ScenePass::prepare(const Frame& frame, bool capture) {
@@ -211,7 +226,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto& mirror_ = frames_[gpu.index].mirror;
   const bool grass = frame.meadow && !frame.meadow->instances().empty();
   if (capture && !staging.handle) {
-    staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+    staging.create(12 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   const auto* field = frame.terrain.water ? frame.overwash : nullptr;
   const auto* waves = frame.terrain.water ? frame.waves : nullptr;
@@ -270,7 +285,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto solver =
       sph && previous && previous->sph && previous->sph->matches(frame) ? previous->sph : nullptr;
   const bool crests = sph && waves;
-  if (mesh_ && mesh_->crests == crests && bool(mesh_->waves) == pond &&
+  if (mesh_ && bool(mesh_->bounce) == frame.effects.gi && mesh_->crests == crests &&
+      bool(mesh_->waves) == pond &&
       (!pond || (mesh_->waves->image.dimensions.width == lake.grid.columns &&
                  mesh_->waves->image.dimensions.height == lake.grid.rows &&
                  (!frame.terrain.reflections ||
@@ -302,6 +318,13 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
+  if (frame.effects.gi) {
+    create_bounce(*next);
+    upload_buffer(next->probes,
+                  surface_probes(scene, !scene.relief && has_scan(frame.snapshot),
+                                 !frame.river_rocks.empty()),
+                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  }
   next->crests = crests;
   if (field) {
     next->grid = grid;
@@ -553,18 +576,17 @@ void ScenePass::lighting_tables(const View& view) {
   scan_ground_ = scan;
 }
 
-void ScenePass::post_process(bool gtao) {
+void ScenePass::post_process(bool gtao, bool gi) {
   // All full-resolution kernels use 16 x 8 tiles. Keep the dispatches
   // in step even when the last tile extends past the image.
   const auto groups_x = (extent.width + 15) / 16;
   const auto groups_y = (extent.height + 7) / 8;
   ImageTransitions ao;
   ao.add(frames_[gpu.index].depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-  for (auto index : {0U, 2U, 3U, 4U, 5U}) {
+  for (auto index : {0U, 1U, 2U, 3U, 4U, 5U}) {
     ao.add(colors[index], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   if (history_.valid) {
-    ao.add(colors[1], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     // A slot fence alone cannot retire the other flight's history read.
     // Order both RAW and WAR on the graphics queue, including after a cut.
     ao.add(frames_[1U - gpu.index].history, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -578,6 +600,20 @@ void ScenePass::post_process(bool gtao) {
     dispatch(ao_, groups_x, groups_y);
   }
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 6);
+  if (gi) {
+    auto& bounce = *frames_[gpu.index].mesh->bounce;
+    bounce.transition(VK_IMAGE_LAYOUT_GENERAL);
+    dispatch(gi_, (bounce.dimensions.width + 7) / 8, (bounce.dimensions.height + 7) / 8);
+    auto& filtered = *frames_[gpu.index].mesh->irradiance;
+    ImageTransitions resolve;
+    resolve.add(bounce, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    resolve.add(filtered, VK_IMAGE_LAYOUT_GENERAL);
+    resolve.issue(gpu.cmd());
+    dispatch(gi_resolve_, groups_x, groups_y);
+    filtered.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(),
+                       Device::gi_end);
   ImageTransitions compose;
   compose.add(visibility, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   compose.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
@@ -623,9 +659,9 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
   const bool reuse =
       changed && history_.valid && dot(delta, delta) < 1.F &&
       dot(view.forward, previous.forward) > .94F && view.scale_y == previous.scale_y &&
-      view.toward_light == previous.toward_light && view.features == previous.features &&
-      view.terrain_flags == previous.terrain_flags && view.shadows == previous.shadows &&
-      frame.snapshot.revision == history_.revision &&
+      dot(view.toward_light, previous.toward_light) > .999998F &&
+      view.features == previous.features && view.terrain_flags == previous.terrain_flags &&
+      view.shadows == previous.shadows && frame.snapshot.revision == history_.revision &&
       frames_[1U - gpu.index].mesh->hash == frame.snapshot.world_hash &&
       frame.snapshot.playing == history_.playing && history_.grass == bool(frame.meadow) &&
       history_.robot == robot && frame.motion_tick >= history_.tick &&
@@ -754,6 +790,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     mesh_->poses.upload(std::as_bytes(std::span(mesh_->transforms)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
+  gpu.flights[gpu.index].time_gi = frame.effects.gi;
   gpu.flights[gpu.index].time_grass = mesh_->grass != nullptr;
   vkCmdResetQueryPool(gpu.cmd(), gpu.times(), 0, Device::query_count);
   // Use the same queue boundary as the final sample. TOP_OF_PIPE can
@@ -887,15 +924,19 @@ void ScenePass::record(const Frame& frame, bool capture) {
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
   viewport(gpu.cmd(), extent);
-  render_scene(view, capture, frame.effects.gtao);
+  render_scene(view, capture, frame.effects.gtao || frame.effects.gi);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 5);
-  post_process(frame.effects.gtao);
+  post_process(frame.effects.gtao, frame.effects.gi);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 7);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
     // RGBA16F needs an eight-byte aligned offset even at odd pixel counts.
     radiance.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     radiance.copy_to(staging, 0);
+    if (mesh_->irradiance) {
+      mesh_->irradiance->transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+      mesh_->irradiance->copy_to(staging, 10 * plane_bytes);
+    }
     final_color.copy_to(staging, 2 * plane_bytes);
     if (capture_water_) {
       water_->depth.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -956,6 +997,14 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   output->cols = extent.width;
   output->rows = extent.height;
   staging.invalidate();
+  output->gi_pixels = 0;
+  if (mesh_->irradiance) {
+    const auto* samples = static_cast<const std::uint16_t*>(staging.mapped) + 5 * plane_bytes;
+    for (std::size_t i = 0; i < plane_bytes; i += 4) {
+      output->gi_pixels +=
+          (samples[i] != 0 || samples[i + 1] != 0 || samples[i + 2] != 0) ? 1U : 0U;
+    }
+  }
   read_plane(staging, 2, output->rgba);
   read_plane(staging, 3, output->ids);
   if (mesh_->grass) {

@@ -638,10 +638,11 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};
-  const unsigned features = (scanned ? 1U : 0U) | (effects.gtao ? 2U : 0U) |
-                            (effects.atmosphere ? 4U : 0U) | (effects.normals ? 8U : 0U) |
-                            (effects.agx ? 16U : 0U) | (effects.specular ? 32U : 0U) |
-                            (effects.robot_lights ? 128U : 0U) | (effects.robot_maps ? 256U : 0U);
+  const unsigned features = (effects.gi ? 32768U : 0U) | (scanned ? 1U : 0U) |
+                            (effects.gtao ? 2U : 0U) | (effects.atmosphere ? 4U : 0U) |
+                            (effects.normals ? 8U : 0U) | (effects.agx ? 16U : 0U) |
+                            (effects.specular ? 32U : 0U) | (effects.robot_lights ? 128U : 0U) |
+                            (effects.robot_maps ? 256U : 0U);
   return {camera.eye,
           angle,
           right,

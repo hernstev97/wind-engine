@@ -303,6 +303,10 @@ def performance(path):
     samples = np.asarray(r["timings_ms"])
     require(samples.shape == (1800, 8) and np.isfinite(samples).all() and (samples > 0).all(),
             "Invalid samples")
+    gi = np.asarray(r["gi_ms"])
+    require(r["gi"] and gi.shape == (1800,) and np.isfinite(gi).all() and (gi > 0).all(),
+            "Inactive or incomplete GI pass")
+    gi_p95 = float(np.sort(gi)[1709])
     post = r["post_breakdown_ms"]
     parts = np.asarray([post[key] for key in ("gtao", "compose", "taa_display")])
     require(parts.shape == (3, 1800) and np.all(parts > 0) and
@@ -313,9 +317,9 @@ def performance(path):
          for name, a in zip(limits, samples.T)}
     result = {k: r[k] for k in ("fps", "headroom", "heap", "peak_bytes", "active_bands", "active_foam")}
     spikes = int((samples[:, 0] > 33.33).sum())
-    passed = (all(p[k] <= v for k, v in limits.items()) and spikes < 2 and r["fps"] >= 100 and
+    passed = (gi_p95 <= 1.2 and all(p[k] <= v for k, v in limits.items()) and spikes < 2 and r["fps"] >= 100 and
               r["heap"] == 0 and r["headroom"] >= 2**30 and r["peak_bytes"] <= 4*2**30)
-    return dict(**result, **p, spikes=spikes, passed=passed)
+    return dict(**result, **p, gi_ms=gi_p95, spikes=spikes, passed=passed)
 
 
 def main():

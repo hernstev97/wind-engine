@@ -139,6 +139,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
           static_cast<float>(amount);
     } else if (key == "--no-taa") {
       config.effects.taa = false;
+    } else if (key == "--no-gi") {
+      config.effects.gi = false;
     } else if (key == "--no-gtao") {
       config.effects.gtao = false;
     } else if (key == "--no-sky") {
@@ -612,6 +614,7 @@ Json Session::report(const Status& status) const {
       {"model_corners", model ? model->vertices.size() : 0U},
       {"shadows", config.shadows},
       {"gtao", config.effects.gtao},
+      {"gi", config.effects.gi},
       {"taa", config.effects.taa},
       {"taa_frames", metrics.taa_frames},
       {"taa_resets", metrics.taa_resets},

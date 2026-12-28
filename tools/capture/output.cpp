@@ -293,6 +293,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
           {"visible_pixels", visible},
           {"grass", grass_counts(image.grass)},
           {"gtao_pixels", occluded},
+          {"gi_pixels", image.gi_pixels},
           {"shadow_pixels", shadowed},
           {"sky_pixels", sky_pixels},
           {"mapped_normal_pixels", normal_pixels},

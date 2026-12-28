@@ -905,3 +905,67 @@ It does not remove mass or implement a general open-world source network.
   opaque and shadows in ms. Heap counts cover the executable and static
   archives. CPU gameplay simulation is measured separately in Meadow.
   The extra readback after timing must show active bands and foam.
+
+## Diffuse global illumination (WIND-27)
+
+GI defaults to on. Use **Licht → Indirektes Licht** in the editor or pass
+`--no-gi` to the editor or capture command. Toggle GTAO independently. The
+WIND-2 material controls run with GI off (base, edit, six effect switches
+and four sun angles, three views each). `gi_pixels` counts nonzero RGB samples
+of the reconstructed incident light, before multiplying by surface color.
+
+After setup of all PBR groups, run the following in a fresh output directory.
+Use the validation path from the Vulkan setup. The wrappers observe host
+clients and remove the test process's display connections.
+
+```bash
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+capture_gi() {
+  local name="$1"
+  shift
+  python3 scripts/headless_window.py --native --report "runs/$name.desktop.json" -- \
+    build/release/bin/rendercheck "$@"
+}
+for mode in off on; do
+  options=()
+  if [ "$mode" = off ]; then options+=(--no-gi); fi
+  capture_gi "$mode" capture examples/gi/scene.json --views examples/gi/views.json \
+    --tick 0 --validate --out "runs/$mode" "${options[@]}"
+done
+capture_gi pair rapids --headless gi-pair runs/pair
+capture_gi wall gi-wall --headless runs/wall
+capture_gi film rapids --headless daylight runs/film
+python3 scripts/render_reference.py --gi --samples 128 --out runs/ledge-ref
+python3 scripts/render_reference.py --rapids runs/pair/main --samples 128 --out runs/river-ref
+python3 scripts/check_gi.py --off runs/off --on runs/on --pair runs/pair --wall runs/wall \
+  --ledge-ref runs/ledge-ref --river-ref runs/river-ref --out runs/gi.json
+```
+
+The two 960×540 pairs are diagnostic stills without temporal jitter. Rapids
+freezes tick 150 and reuses the same solver for both captures. Cycles uses
+the captured transforms, LODs, triangles and water columns. It reconstructs
+a dielectric surface with a foam mixture. It omits billboards and the engine's
+wet-film darkening. Compare shadows on the rocks only. The oracle checks
+camera, sun, unchanged planes and the reference input hashes. It measures
+mean absolute error in AgX display RGB8 on **all** rock pixels with shadow
+visibility below 15/255. Require at least 10% reduction per scene and a mean
+red-minus-blue shift towards Cycles. The separate partition test compares
+linear half-float RGB on the entire receiver under a red/green panel swap.
+Both the wide camera and a view facing away from the panel must respond
+when open and show exactly zero change when closed.
+
+The trace reads this frame's linear HDR before composition. Screen hits
+use reconstructed positions and geometric normals. A static world grid of
+128×128×64 cells holds first-surface normals and approximate reflectance.
+The compute pass evaluates those surfaces under the current solar shadow map
+and sky. Cell sizes are 5 cm for the scan, 12.5 cm for Rapids, 50 cm for
+terrain. The finite volume is centered on the scene origin. Moving surfaces
+contribute on screen only. Outside the grid the environment estimate remains.
+The directional estimate replaces the uniform ground term. Sky visibility
+and GTAO overlap, so the smaller visibility controls ambient light once.
+Neither multiplies a surface hit. A depth/normal bilateral resolve writes
+incident RGB and upper-hemisphere visibility, with negative alpha for
+unavailable samples. A future tracing backend can provide this same image.
+The existing linear TAA path rejects disocclusions and resets on GI toggles.
+`daylight` records 480 frames of RGBA8 at 1920×1080 after 60 warmup frames,
+with a continuous camera sweep and 31–59° sun elevation.

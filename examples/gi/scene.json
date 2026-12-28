@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "commands": [
+    {"schema": 1, "id": "support", "op": "place", "prefab": "boulder_01", "position_mm": [-460, 110, -360]},
+    {"schema": 1, "id": "ledge", "op": "place", "prefab": "boulder_01", "position_mm": [30, 0, 340]},
+    {"schema": 1, "id": "bank", "op": "place", "prefab": "boulder_01", "position_mm": [600, 1340, -180]}
+  ]
+}

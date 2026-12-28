@@ -71,6 +71,8 @@ struct Geometry {
   std::optional<float> mirror_level;
 };
 
+[[nodiscard]] std::vector<unsigned> surface_probes(const Geometry& mesh, bool scanned, bool river);
+
 struct View {
   Vec3 eye;
   float angle;

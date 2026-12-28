@@ -302,6 +302,12 @@ class Proof:
                 initial = window.wait(lambda img: np.max(img[500:520, 20:220]) > 180)
                 previous = initial
                 badge, button = np.s_[480:532, 8:270], np.s_[16:53, 68:140]
+                # Compare the entire rendered hash, including its last glyph.
+                # The translucent background also contains moving scene pixels.
+                def hash_text(img):
+                    text = img[498:520, 20:300]
+                    return np.where(text.max(axis=2, keepdims=True) > 180, text, 0)
+
                 for op, keys in sequence:
                     window.shortcut(*keys)
                     frame = window.wait(lambda img:
@@ -309,9 +315,10 @@ class Proof:
                                         np.count_nonzero(img[button] != previous[button]) > 25)
                     Image.fromarray(frame).save(self.out / f"playback-{op}.png")
                     if op == "undo":
-                        check(np.array_equal(initial[badge], frame[badge]), "Undo badge mismatch")
+                        check(np.array_equal(hash_text(initial), hash_text(frame)), "Undo badge mismatch")
                         window.wait(lambda img: np.count_nonzero(img[AREA] != frame[AREA]) > 1000)
                     else:
+                        check(not np.array_equal(hash_text(initial), hash_text(frame)), "Unchanged stop hash")
                         # Observe a full interval with enough time for several animation ticks.
                         time.sleep(.15)
                         later = window.pixels()

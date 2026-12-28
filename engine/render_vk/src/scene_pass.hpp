@@ -60,8 +60,9 @@ private:
 
   struct Mesh {
     explicit Mesh(Device& device)
-        : vertices(device), bounds(device), commands(device), poses(device) {}
-    Buffer vertices, bounds, commands, poses;
+        : vertices(device), bounds(device), commands(device), poses(device), probes(device) {}
+    Buffer vertices, bounds, commands, poses, probes;
+    std::unique_ptr<Image> bounce, irradiance;
     std::vector<RigidTransform> rest, transforms;
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
@@ -156,13 +157,14 @@ private:
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
   VkPipeline river_depth_{}, lake_pipeline_{}, water_pipeline_{}, mist_pipeline_{}, shade_{},
-      sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, composite_{}, temporal_{},
-      grass_draw_{}, grass_shadow_{}, grass_cull_{}, grass_compact_{};
+      sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, gi_{}, gi_resolve_{},
+      composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{}, grass_compact_{};
 
   void load_materials();
   void upload_materials() const;
   void lighting_tables(const View& view);
-  void post_process(bool gtao);
+  void post_process(bool gtao, bool gi);
+  void create_bounce(Mesh& mesh);
   void dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const;
   [[nodiscard]] VkPipeline compute_pipeline(const char* name,
                                             std::span<const std::uint32_t> code) const;
