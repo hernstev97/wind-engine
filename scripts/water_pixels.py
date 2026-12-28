@@ -137,6 +137,30 @@ def submerged(board, ball):
     return depths
 
 
+def extinction(color, clear, path, interior):
+    """Estimate inverse metres from shadowed bed contrast before tone mapping."""
+    # Over three neighbouring pixels at nearly equal depth, the reflected
+    # and in-scattered terms vary slowly. The second difference cancels
+    # local linear offsets and isolates the attenuated high-frequency bed.
+    use = interior[:, 1:-1] & interior[:, :-2] & interior[:, 2:]
+    use &= np.abs(path[:, 2:]-path[:, :-2]) < .025
+
+    def contrast(image):
+        return 2*image[:, 1:-1] - image[:, :-2] - image[:, 2:]
+
+    a, b = contrast(color), contrast(clear)
+    estimates = []
+    for channel, expected in enumerate((.93, .442, .316)):
+        mask = use & (np.abs(b[:, :, channel]) > .0006)
+        check(mask.sum() > 5000, "Insufficient shadowed bed contrast")
+        observed = a[:, :, channel][mask]/b[:, :, channel][mask]
+        sigma = -np.log(np.maximum(.001, observed))/path[:, 1:-1][mask]
+        low, median, high = map(float, np.quantile(sigma, [.25, .5, .75]))
+        check(abs(median-expected) < .035 and high-low < .15, "Incorrect optical extinction")
+        estimates.append(dict(count=int(mask.sum()), median=median, q25=low, q75=high))
+    return estimates
+
+
 def transmission(view, dry, clear, straight, report):
     view.match(clear)
     view.match(straight)
@@ -160,6 +184,11 @@ def transmission(view, dry, clear, straight, report):
     results = {"top_depth_m": submerged(plank, report["ball_position_m"]),
                "nearer_than_sample_zero": closer}
     ground = view.opaque == 1
+    shadow = (decoded(view.folder/"shadow.png")[:, :, 0] == 0) & (decoded(dry/"shadow.png")[:, :, 0] == 0)
+    interior = view.water & ground & shadow & (view.column > .25) & (view.cosine > .65) & (view.F < .05)
+    # Approximate the path with the straight ray only in the steep, smooth-depth region.
+    path = view.column / np.maximum(.01, view.cosine)
+    results["extinction_per_m_rgb"] = extinction(color, direct, path, interior)
     for name, mask, minimum in (
             ("shallow", ground & (view.column >= .05) & (view.column <= .45), 50000),
             ("deep", ground & (view.column > 1.3), 50000),
