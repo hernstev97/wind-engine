@@ -151,7 +151,7 @@ float4 diffuseBounce(int2 at, float3 n) {
             // At a multisample silhouette the resolved normal is an average
             // of two faces. Keep a second estimate using only samples of
             // the same object on the same side of the depth discontinuity.
-            if (stride==3 && sample.a>=0 && dz<.055 && giIds[q]==giIds[at]) {
+            if (sample.a>=0 && dz<.055 && giIds[q]==giIds[at]) {
                 edge += weight*sample;
                 edgeWeight += weight;
             }

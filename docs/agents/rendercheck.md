@@ -975,7 +975,7 @@ incident RGB and upper-hemisphere visibility, with negative alpha for
 unavailable samples. A future tracing backend can provide this same image.
 At 1080p and above, the pass traces eight directions per 6×6 block and
 reconstructs from 3×3 samples before temporal integration. Smaller views
-use 32 directions per 3×3 block with a 5×5 filter. At that density,
+use 32 directions per 3×3 block with a 5×5 filter. At both densities,
 unresolved silhouettes can fall back to nearby samples of the same ID
 and depth when the mixed normal rejects all taps. The existing linear TAA
 path rejects disocclusions and resets on GI toggles.
