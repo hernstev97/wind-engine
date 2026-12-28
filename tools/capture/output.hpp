@@ -34,6 +34,9 @@ struct Motion {
 [[nodiscard]] std::string binary_hash();
 [[nodiscard]] Json grass_counts(const render::GrassMetrics& stats);
 [[nodiscard]] Json pose(const render::Camera& camera);
+void write_report(const std::filesystem::path& folder, const Json& report);
+[[nodiscard]] Json write_sample(const std::filesystem::path& folder, const Shot& shot,
+                                std::uint64_t tick);
 [[nodiscard]] Json write_capture(const std::filesystem::path& output, std::span<const Shot> views,
                                  Json report, std::chrono::steady_clock::time_point start);
 } // namespace wind::capture

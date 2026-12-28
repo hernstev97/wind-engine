@@ -20,6 +20,10 @@ build/release/bin/wind_editor "$work/scene.json" --height 720 --ipc "$work/edito
 
 The editor renders at the window’s pixel size up to 4K. Add `--quality fast`
 to reduce GPU work while editing, or `--quality native` for the default.
+When you pan across the meadow, the renderer combines successive frames
+to steady the blades and shadow edges. Add `--no-taa` to compare the same
+walk without temporal smoothing. A single capture starts with a clean image.
+
 For a 3840 × 2160 still without opening a window, run the following command
 and open `runs/robot-4k/view-0/rgb.png`.
 

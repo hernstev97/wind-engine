@@ -10,8 +10,10 @@ float depthScale() { return terrainEnabled(1) ? 1.0 / 112 : 1.0 / 32; }
 float3 lightPoint(float3 p) {
     float3 right = lightRight();
     float3 up = cross(right, -camera.towardLight);
-    return float3(dot(p, right) / camera.shadowRadius, -dot(p, up) / camera.shadowRadius,
-                  .5 - dot(p, camera.towardLight) * depthScale());
+    // Same signed integer centre for shadow, main and mirror passes.
+    float2 snap = float2(int(camera.shadows << 8) >> 24, int(camera.shadows) >> 24);
+    float2 xy = float2(dot(p,right),-dot(p,up)) / camera.shadowRadius - snap * (2.0/2048);
+    return float3(xy, .5 - dot(p, camera.towardLight) * depthScale());
 }
 
 float sunVisibility(float3 p, float3 geometric) {

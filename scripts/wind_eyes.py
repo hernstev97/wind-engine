@@ -189,6 +189,15 @@ def capture(args, work, poses, *, water_probe):
         command.append("--grass")
     if args.validate:
         command.append("--validate")
+    report = invoke(command, args.validate)
+    require(report["render_target"] == "scene" and report["tick"] == 0 and
+            len(report["views"]) == 3, "missing offscreen triple")
+    for requested, view in zip(poses, report["views"]):
+        check_pose(requested, view)
+    return report
+
+
+def invoke(command, validate):
     env = without_display(os.environ)
     env.setdefault("VK_LAYER_PATH", str(Path(".cache/deps/validation/share/vulkan/explicit_layer.d").resolve()))
     proc = subprocess.run(command, env=env, stdout=subprocess.PIPE, text=True, timeout=60)
@@ -197,15 +206,15 @@ def capture(args, work, poses, *, water_probe):
             print(proc.stdout, file=sys.stderr)
         raise subprocess.CalledProcessError(proc.returncode, command)
     report = json.loads(proc.stdout)
-    safe_gpu(report, args.validate)
-    require(report["render_target"] == "scene" and report["tick"] == 0 and
-            len(report["views"]) == 3, "missing offscreen triple")
-    for requested, view in zip(poses, report["views"]):
-        pose = view["camera_pose"]
-        require(pose["vertical_fov_deg"] == requested["vertical_fov_deg"] and all(
-            np.allclose(np.array(pose[key+"_m"])*1000, requested[key+"_mm"], rtol=0, atol=.01)
-            for key in ("eye", "target")), "camera mismatch")
+    safe_gpu(report, validate)
     return report
+
+
+def check_pose(requested, view):
+    pose = view["camera_pose"]
+    require(pose["vertical_fov_deg"] == requested["vertical_fov_deg"] and all(
+        np.allclose(np.array(pose[key+"_m"])*1000, requested[key+"_mm"], rtol=0, atol=.01)
+        for key in ("eye", "target")), "camera mismatch")
 
 
 def loupe(crops, out):
@@ -285,6 +294,128 @@ def diagnose(args, out):
                 red_fraction=stats["red_fraction"], crops=len(locations))
 
 
+def sequence(args, folder, poses, taa, tick):
+    views = folder.with_suffix(".json")
+    save(views, {"schema": 1, "views": [poses[0], poses[-1], poses[0]]})
+    command = [args.bin/"rendercheck", "capture", args.scene, "--views", views, "--tick", str(tick),
+               "--character", "robot", "--grass", "--sequence", "16", "--out", folder]
+    if tick:
+        command.extend(["--inputs", "examples/bridge/play.json", "--robot-route", "examples/robot/route.json"])
+    if not taa:
+        command.append("--no-taa")
+    if args.validate:
+        command.append("--validate")
+    report = invoke(command, args.validate)
+    require(report["taa"] == taa and report["taa_frames"] == (15 if taa else 0)
+            and report["taa_resets"] == int(taa) and report["shadows"] and report["gtao"]
+            and report["render_target"] == "scene" and len(report["views"]) == 16,
+            "missing temporal workload")
+    frames = []
+    for i, (view, requested) in enumerate(zip(report["views"], poses, strict=True)):
+        check_pose(requested, view)
+        require(view["motion_tick"] == (tick+i if tick else 0) and view["grass"]["drawn"] > 0,
+                "inactive sequence")
+        frames.append(np.asarray(png(folder/f"view-{i}/rgb.png", (960, 540))))
+    require(all(np.any(a != b) for a, b in zip(frames, frames[1:])), "stale sequence")
+    return frames, report
+
+
+def detail(rgb, robot):
+    # Mean absolute RGB8 gradient inside the silhouette, excluding the background.
+    values = rgb.astype(np.int16)
+    vertical = abs(np.diff(values, axis=0))[robot[:-1] & robot[1:]]
+    horizontal = abs(np.diff(values, axis=1))[robot[:, :-1] & robot[:, 1:]]
+    require(len(vertical) and len(horizontal), "empty robot interior")
+    return float(.5*(vertical.mean()+horizontal.mean()))
+
+
+def trail(before, after, masks):
+    # Compare newly exposed background with the current no-TAA reference.
+    # Ignore the two-pixel MSAA fringe and count strong residuals which
+    # resemble the actor four ticks ago more than the exposed surface.
+    tested = ghosts = 0
+    for i in range(4, len(masks)):
+        clear = ~np.logical_or.reduce([np.roll(masks[i], (y, x), axis=(0, 1))
+                                       for y in range(-2, 3) for x in range(-2, 3)])
+        region = masks[i-4] & clear
+        old, fresh, resolved = (rgb[region].astype(np.int16) for rgb in
+                                (before[i-4], before[i], after[i]))
+        strong = abs(old-fresh).mean(axis=1) > 40
+        tested += int(strong.sum())
+        ghosts += int((strong & (abs(old-resolved).mean(axis=1) < abs(fresh-resolved).mean(axis=1))).sum())
+    require(tested >= 10000, "insufficient robot disocclusion")
+    return dict(pixels=tested, suspect=ghosts, fraction=ghosts/tested)
+
+
+def passes_gate(before, after, ghost):
+    return (before["red"] >= 1000 and after["red"] <= .25*before["red"]
+            and before["grass_red"] >= 500 and after["grass_red"] <= .25*before["grass_red"]
+            and before["shadow_red"] >= 20 and after["shadow_red"] <= .5*before["shadow_red"]
+            and after["shadow_mean"] <= .7*before["shadow_mean"]
+            and after["detail"] >= .85*before["detail"] > 0 and ghost["fraction"] <= .02)
+
+
+def shimmer_gate(args, out):
+    require(args.grass and args.character == "robot" and not args.reference,
+            "use --shimmer-gate with --grass --character robot and no reference")
+    poses = cameras()[8:]
+    walk = [dict(eye_mm=[-300, -3550, 1350], target_mm=[-300, 100, 550], vertical_fov_deg=32)]*16
+    identity = (sha256(args.scene), sha256(args.bin/"rendercheck"))
+    rows, walking = [], []
+    for taa, name in enumerate(("before", "after")):
+        folder = out/name
+        folder.mkdir()
+        frames, report = sequence(args, folder/"slide", poses, bool(taa), 0)
+        movie, route = sequence(args, folder/"walk", walk, bool(taa), 379)
+        walking.append(movie)
+        key = (report["world_hash"], route["world_hash"], report["hashes"]["binary"])
+        require(route["hashes"]["binary"] == key[-1], "mixed binaries")
+        first = folder/"slide/view-0"
+        if not taa:
+            control = key
+            ids = plane(first/"id.u32.bin", (540, 960), "<u4")
+            shadow = np.asarray(png(first/"shadow.png"))[:, :, 0].astype(np.int16)
+            ground = ids == 1
+            edge = np.zeros_like(ground)
+            edge[1:] = ground[1:] & ground[:-1] & (abs(np.diff(shadow, axis=0)) >= 12)
+            require(edge.sum() > 500 and (ids == 5).sum() > 10000 and (ids == 7).sum() > 10000,
+                    "missing grass, robot or shadow edges")
+            masks = [plane(folder/f"walk/view-{i}/id.u32.bin", ids.shape, "<u4") == 7 for i in range(16)]
+            robot = plane(folder/"slide/view-15/id.u32.bin", ids.shape, "<u4") == 7
+            still = frames[0]
+        else:
+            for i, mask in enumerate(masks):
+                active = plane(folder/f"walk/view-{i}/id.u32.bin", ids.shape, "<u4") == 7
+                require(np.count_nonzero(mask & active) > .9*np.count_nonzero(mask | active),
+                        "robot trajectory mismatch")
+        require(key == control and np.array_equal(ids, plane(first/"id.u32.bin", ids.shape, "<u4"))
+                and abs(still.astype(np.int16)-frames[0]).max() <= 1, "mismatched reset frame")
+        score, stats = shimmer(frames)
+        red = score >= 8
+        stats.update(red=int(red.sum()), grass_red=int(red[ids == 5].sum()), shadow_red=int(red[edge].sum()),
+                     shadow_mean=float(score[edge].mean()), shadow_pixels=int(edge.sum()),
+                     grass_pixels=int((ids == 5).sum()), detail=detail(frames[-1], robot))
+        rows.append(stats)
+        heatmap(score, stats).save(folder/"shimmer_map.png")
+        save(folder/"shimmer.json", stats)
+        # Identical boxes for both sides. Show accumulated frames, never the seed.
+        crops = []
+        for label_text, image, x, y in (("Grass", frames[-1], 120, 326),
+                                        ("Bridge / shadow", movie[-1], 611, 294),
+                                        ("Chest", frames[-1], 432, 210),
+                                        ("Moving silhouette", movie[-1], 444, 215)):
+            crop = Image.fromarray(image).crop((x, y, x+144, y+96))
+            crops.append((label_text, crop.resize((576, 384), Image.Resampling.NEAREST), f"({x}, {y})"))
+        sheet("Loupe   /   400%", "Frame 16   /   144 x 96 source pixels   /   Nearest neighbour",
+              crops, 2, (576, 384)).save(folder/"loupe_sheet.png")
+    ghost = trail(*walking, masks)
+    require(identity == (sha256(args.scene), sha256(args.bin/"rendercheck")), "inputs changed during gate")
+    result = dict(world_hash=control[0], before=rows[0], after=rows[1], ghost=ghost, passed=passes_gate(*rows, ghost),
+                  scene_sha256=identity[0], binary_sha256=identity[1])
+    save(out/"shimmer_gate.json", result)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("scene", type=Path)
@@ -293,6 +424,7 @@ def main():
     parser.add_argument("--character", choices=("robot", "ball"), default="robot")
     parser.add_argument("--grass", action="store_true")
     parser.add_argument("--validate", action="store_true")
+    parser.add_argument("--shimmer-gate", action="store_true", help="paired temporal grass, shadow and robot test")
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
     if args.out is None:
@@ -306,9 +438,12 @@ def main():
         audit_native_tests(args.out)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=args.out.parent) as temp:
-            result.update(diagnose(args, Path(temp)))
+            result.update((shimmer_gate if args.shimmer_gate else diagnose)(args, Path(temp)))
             Path(temp).rename(args.out)
-        result.update(status="ok", code="OK", exit_code=0)
+        if result.get("passed", True):
+            result.update(status="ok", code="OK", exit_code=0)
+        else:
+            result.update(code="SHIMMER_REGRESSION", exit_code=3)
     except subprocess.CalledProcessError as error:
         result.update(code="CAPTURE_FAILED", exit_code=error.returncode if error.returncode in (2, 3, 4, 5) else 3)
     except (OSError, ImportError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired) as error:

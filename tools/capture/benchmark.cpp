@@ -82,7 +82,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   render::Readback first, last;
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   Series grass_cull{}, grass_draw{}, grass{};
-  Series opaque{}, snapshot{}, surface{}, resolve{};
+  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{};
   Series ball_x{}, ball_y{}, ground_impulse{};
   std::array<std::uint32_t, lap * runs> drawn{};
   std::array<Series, render::Metrics::pass_count> passes{};
@@ -111,6 +111,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     snapshot[i] = metrics.snapshot_ms;
     surface[i] = metrics.surface_ms;
     resolve[i] = metrics.resolve_ms;
+    resolve_display[i] = metrics.resolve_display_ms;
     main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
     post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
     grass_cull[i] = metrics.grass_cull_ms;
@@ -308,6 +309,11 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     if (meadow) {
       result[robot ? "robot_x_m" : "ball_x_m"] = ball_x;
       result[robot ? "robot_y_m" : "ball_y_m"] = ball_y;
+    }
+    if (frame.effects.taa) {
+      // Subinterval of composite (includes the display transform), never add twice.
+      result["taa_display_ms"] = resolve_display;
+      result["taa_display_p95_ms"] = percentile(resolve_display, 95);
     }
     result["scene_intervals_ms"] = {
         {"opaque", opaque}, {"snapshot", snapshot}, {"surface", surface}, {"resolve", resolve}};

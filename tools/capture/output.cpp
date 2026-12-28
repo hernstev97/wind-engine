@@ -392,6 +392,28 @@ Json pose(const render::Camera& camera) {
           {"far_m", render::far_m}};
 }
 
+Json write_sample(const fs::path& folder, const Shot& shot, std::uint64_t tick) {
+  fs::create_directory(folder);
+  const auto& image = shot.image;
+  Json hashes;
+  hashes["rgb.png"] = write_png(
+      folder / "rgb.png", [&](std::size_t i) { return rgb(image.rgba[i]); }, image.cols,
+      image.rows);
+  hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(image.ids)));
+  hashes["shadow.png"] = write_png(
+      folder / "shadow.png",
+      [&](std::size_t i) {
+        const auto value = static_cast<unsigned char>(image.geometry[i] >> 24U);
+        return RGB{value, value, value};
+      },
+      image.cols, image.rows);
+  return {{"camera_pose", pose(shot.camera)},
+          {"motion_tick", tick},
+          {"grass", grass_counts(image.grass)},
+          {"gpu_ms", shot.gpu_ms},
+          {"hashes", hashes}};
+}
+
 Json write_capture(const fs::path& output, std::span<const Shot> views, Json report,
                    std::chrono::steady_clock::time_point start) {
   PendingDirectory directory(output);
@@ -412,10 +434,16 @@ Json write_capture(const fs::path& output, std::span<const Shot> views, Json rep
   const std::chrono::duration<double, std::milli> elapsed =
       std::chrono::steady_clock::now() - start;
   report["elapsed_ms"] = elapsed.count();
+  write_report(directory.path(), report);
+  directory.publish(output);
+  return report;
+}
+
+void write_report(const fs::path& folder, const Json& report) {
   const auto serialized = report.dump(2) + "\n";
   // The pending directory is already private. Check the report like the other
   // derived planes and publish them together with a single directory rename.
-  const auto path = directory.path() / "report.json";
+  const auto path = folder / "report.json";
   write_bytes(path, std::as_bytes(std::span(serialized)));
   std::ifstream input(path, std::ios::binary);
   std::string readback(serialized.size(), '\0');
@@ -423,7 +451,5 @@ Json write_capture(const fs::path& output, std::span<const Shot> views, Json rep
       input.peek() != std::char_traits<char>::eof() || input.bad() || readback != serialized) {
     reject(5, "READ_FAILED", "Staged capture report failed readback");
   }
-  directory.publish(output);
-  return report;
 }
 } // namespace wind::capture

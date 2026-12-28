@@ -397,6 +397,43 @@ and scene intervals respectively. The verifier also tests upload plus
 all culling against the 0.6 ms budget and checks the sum of all nine
 intervals against the direct GPU timestamp.
 
+## Temporal stability
+
+```sh
+cmake --build --preset release --target shimmer_gate
+python3 -B scripts/test_wind_eyes.py
+```
+
+The GPU target runs `scripts/wind_eyes.py examples/robot/scene.json --grass --validate --shimmer-gate`.
+Compare `before` (`--no-taa`) and `after` at the same sun angle and MSAA setting.
+Both use the snapped light grid. The original diagnostic without the gate
+still uses independent views. For a continuous take use `rendercheck capture`
+with `--sequence N` (2–600) and the standard three-view file. The first
+two poses define a linear path with equal FOV. A playing world advances
+one tick per frame. Each sample stores RGB, shadow visibility and IDs.
+The report gives the starting world tick and each sample's motion tick.
+
+The gate checks 16 positions at tick zero with the original 1 mm step and
+reversal scale. Both total and grass red counts must fall by at least 75%.
+On terrain pairs with at least 12 levels of vertical sun-visibility contrast,
+red must fall by 50% and mean reversal by 30%. Masks come from the control
+seed. This measures displayed RGB at shadow edges, including any overlapping
+texture motion. The initial RGB8 values must agree within one level.
+The final robot interior must retain 85% of the mean absolute RGB gradient.
+A second fixed-camera take at ticks 379–394 compares newly uncovered
+background four ticks after robot coverage. At most 2% of high-contrast
+samples may resemble the old robot more than the current control.
+Inspect the matched 4× crops and full frames too. A regression exits 3.
+
+Continuous rendering uses a 16-step Halton (2,3) offset and the last
+submitted camera basis. Two RGBA16F histories alternate on the graphics
+queue. Alpha stores forward depth, negative depth for foliage and a
+rejection sentinel for moving IDs. The 3×3 YCoCg clip, reconstruction
+and display-only sharpening precede AgX. Independent shots, cuts, resize,
+quality restart, revision changes and playback transitions start clean.
+The benchmark's `taa_display_ms` is part of `passes_ms.composite`.
+Use `post_p95_ms` for the per-frame GTAO plus composite total.
+
 ## Output
 
 Each invocation emits one JSON object. See [exit codes](command-protocol.md).

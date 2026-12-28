@@ -1,3 +1,5 @@
+#include "srgb.slang"
+
 static const float pi = 3.141592653589793;
 
 struct View {
@@ -18,13 +20,15 @@ bool enabled(uint flag) { return (camera.features & flag) != 0; }
 
 bool terrainEnabled(uint flag) { return (camera.terrainFlags & flag) != 0; }
 
-float3 rayAt(int2 pixel) {
-    float2 ndc = 2.0 * (float2(pixel) + .5) / float2(imageSize()) - 1;
-    return camera.forward + (ndc.x / camera.scaleX) * camera.right
-                          - (ndc.y / camera.scaleY) * camera.up;
+// Signed subpixel offsets in units of 1/256 pixel in the upper feature bytes.
+float2 jitterPixels() {
+    return float2(int(camera.features << 8) >> 24, int(camera.features) >> 24) / 256.0;
 }
 
-float3 srgb(float3 rgb) {
-    float3 x = saturate(rgb);
-    return select(x <= .0031308, 12.92 * x, 1.055 * pow(x, 1.0 / 2.4) - .055);
+float2 jitterNdc() { return 2 * jitterPixels() / float2(imageSize()); }
+
+float3 rayAt(int2 pixel) {
+    float2 ndc = 2.0 * (float2(pixel) + .5) / float2(imageSize()) - 1 - jitterNdc();
+    return camera.forward + (ndc.x / camera.scaleX) * camera.right
+                          - (ndc.y / camera.scaleY) * camera.up;
 }

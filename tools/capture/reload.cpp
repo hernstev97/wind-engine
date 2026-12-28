@@ -77,7 +77,7 @@ ShaderResult compile(const fs::path& source) {
   off_t cursor = 0;
   while (cursor < size) {
     Header header{};
-    if (result.modules.size() >= 15 ||
+    if (result.modules.size() >= 16 ||
         pread(output.descriptor, &header, sizeof(header), cursor) != sizeof(header) ||
         header.name[23] != '\0' || header.bytes == 0 || header.bytes % 4 != 0) {
       return failure;
@@ -115,9 +115,9 @@ void Reloads::start(Session& session) {
   if (!config.shader.empty() && !fs::is_directory(source_)) {
     watch(session, source_, shader_changed);
   } else {
-    for (const auto* name : {"view", "sky_hillaire", "shadow_pcf", "pbr_metallic_roughness",
+    for (const auto* name : {"srgb", "view", "sky_hillaire", "shadow_pcf", "pbr_metallic_roughness",
                              "landscape", "gtao", "tonemap_agx", "scene", "composite", "grass",
-                             "surface_output", "grass_cull", "grass_instance"}) {
+                             "surface_output", "grass_cull", "grass_instance", "taa"}) {
       watch(session, source_ / (std::string(name) + ".slang"), shader_changed);
     }
   }
