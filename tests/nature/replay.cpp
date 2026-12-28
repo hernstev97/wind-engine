@@ -11,6 +11,7 @@
 #if __has_feature(address_sanitizer)
 #include <atomic>
 #include <sanitizer/allocator_interface.h>
+#include <wind/nature/lake_wave_field.hpp>
 #include <wind/nature/shallow_water.hpp>
 #endif
 
@@ -152,6 +153,26 @@ void allocations() {
   require(end == setup, "heap allocation in water step");
   std::cout << "water setup allocations=" << setup - start << " step allocations=" << end - setup
             << '\n';
+
+  LakeWaveField lake;
+  LakeGrid patch{12, 12, {-3, -3}, 0.5};
+  patch.splash_capacity = 37;
+  const auto init = heap_calls.load();
+  checked(lake.reset(patch, depth));
+  const auto ready = heap_calls.load();
+  std::size_t landings = 0;
+  for (int tick = 0; tick < 180; ++tick) {
+    if (tick % 60 == 0) {
+      require(checked(lake.add_body_contact({{0, 0}, {}, 0.3, 0.06, 80, 6})) == 32,
+              "spray inactive");
+    }
+    checked(lake.step(scene.air));
+    landings += lake.read().landings;
+  }
+  const auto done = heap_calls.load();
+  require(ready > init && done == ready && landings > 0, "lake allocation or missing wet return");
+  std::cout << "lake setup allocations=" << ready - init << " step allocations=" << done - ready
+            << " landings=" << landings << '\n';
 }
 #endif
 

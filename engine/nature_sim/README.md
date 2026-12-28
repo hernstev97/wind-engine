@@ -178,3 +178,94 @@ checks 64² and 128² wet sloping patches with an open east boundary, 120
 warmup and 1,000 timed ticks each (wall P95 ≤ 3 ms). After 100,000 ticks
 of wet relaxation, P95 must stay within twice both active and unexcited
 control P95. The ASan allocation test fills every internal edge with jets.
+
+## Lake interaction
+
+[LakeWaveField](include/wind/nature/lake_wave_field.hpp) is a small-amplitude
+disturbance around a fixed lake level. It takes a copy of the wet mask and
+depth in metres. It does not transport hydraulic volume between basins,
+update the shoreline, or read terrain. Use ShallowWater for bulk flow.
+All clocks here run at 1:1, 60 Hz. No ecological time scale applies.
+
+1. Reset with a southwest origin and row-major depth. Dry cells are zero.
+2. Submit BodyContact at world XY for a foot, ball or plank. Supply positive
+   downward entry speed once and XY travel every moving tick at the updated
+   position. A dry or outside centre is ignored. The caller supplies contact
+   area, effective mass and footprint radius. No physics SDK is needed.
+3. Call step(wind) once per tick with the shared WindField. Advance wind
+   once in the caller after sampling all consumers. Read borrowed spans
+   before the next mutation. Add height_m to level_m for world Z.
+   velocity_m_s is the last substep's vertical rate. landings counts wet
+   returns this tick. Droplet slots with remaining_s > 0 are live.
+
+### Waves and stability
+
+Each wet east/north face stores normal speed u and harmonic depth D.
+Dry and exterior faces carry zero flux, giving a reflecting boundary.
+With cell width L, elevation h, linear viscous drag rate r, and substep dt,
+
+```text
+(1 + r dt/2) u' = (1 - r dt/2) u - dt g grad(h)
+v' = -div(D u')
+h' = h + dt v'
+```
+
+This discretizes h_tt + r h_t = g div(D grad h), with long-wave speed
+sqrt(g D) at constant depth. Equal substeps keep sqrt(g max_depth) dt/L
+at most 0.65, below the 2D bound 1/sqrt(2). energy_j() uses the staggered
+wave energy in joules, excluding foam, contacts and airborne spray.
+
+```text
+E = rho L²/2 [sum_cells(g h²) + sum_faces(D u (u - dt g grad(h)))]
+```
+
+The cross term accounts for the half-step velocity offset. Summation by
+parts cancels the pressure work, leaving a loss per unforced substep of
+rho L² r dt sum_faces(D ((u'+u)/2)²), up to rounding and the rest cutoff.
+Values below 1e-14 in magnitude snap to zero. Once per second the field
+clears residual offsets if all heights and speeds are below 1e-12 in SI.
+
+### Contact and spray model
+
+For mass M and area A, the entrained mass m is 1000 kg/m³ times A times
+the lesser of radius R and depth D. The inelastic transfer factor is
+M/(M+m). Horizontal speed U sweeps a fraction min(1, U step_s/(2 R))
+per tick. Add this fraction of U to entry speed, multiply by the transfer
+factor and m, and divide by the water mass under max(A, L²) at depth D.
+Ten percent of this speed drives a radial face pulse via differences of
+a squared parabolic footprint (minimum radius 1.5 cells). Overlapping
+footprints produce the wake. Foam uses the same contact drive before
+depth dilution, scaled by 0.25 s/m, clamped to unity and decayed at 2/s.
+
+Spray uses the transferred speed from entry plus 35% of travel speed.
+At least 1 m/s and 0.5 N s are required. Emit two drops plus one per
+whole N s, limited to 32 and ring capacity. A seeded generator distributes
+directions uniformly, radial speeds at 15–45% and vertical at 35–75% of
+spray speed, with 25% of body travel added. These coefficients are
+empirical. The cyclic writer overwrites old slots on wrap. Spray is a
+tracer effect, with no mass subtraction or back reaction on bodies.
+
+Each tick integrates dv/dt = k (wind - v) - g Z analytically with air
+sampled at world XY and height above the local surface. End-of-tick
+cell tests retire drops over land, outside the patch, after 5 s or upon
+water entry. A wet hit can add 0.1% of downward speed (capped at 5 mm/s)
+to a secondary pulse without spawning more spray. No swept collision,
+breaking waves or inundation is modeled.
+
+Up to 262144 cells, 0.05–100 m spacing, depth 1e-6–100 m or dry, and
+65536 slots. Replay is bitwise on the same platform and build. The budget
+covers the tested workload. Deep fine grids require more substeps.
+
+```sh
+build/verify-cpu/release/bin/nature_tests lake
+build/verify-cpu/debug-asan/bin/nature_tests allocations
+build/verify-cpu/release/bin/lake_bench
+```
+
+The benchmark uses 1 m depth, 0.25 m cells, 256 slots, a 3 m/s moving
+contact with entry every eighth tick and 8,2 m/s reference wind. Each
+64² and 128² run warms up for 180 ticks and times 1000 active ticks
+including contact submission. After 18000 calm ticks, require zero wave
+energy and compare 1000 alternating settled and unexcited timings.
+Active wall P95 must stay within 2 ms and settled P95 within twice both
+active and control. The separate 100000-tick test scans all public fields.

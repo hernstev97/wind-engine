@@ -55,6 +55,7 @@ void surface();
 void bridge();
 void replay();
 void water();
+void lake();
 #if __has_feature(address_sanitizer)
 void allocations();
 #endif
