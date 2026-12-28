@@ -262,6 +262,25 @@ void extremes() {
 } // namespace
 
 void water() {
+  // The optional face correction must conserve both donors, leave a
+  // level surface at rest and never diffuse across a dry sill.
+  WaterGrid bore{4, 1};
+  bore.damp_wave_fronts = true;
+  ShallowWater dam;
+  const std::array sill{0., .25, 2., 0.};
+  checked(dam.reset(bore, sill, std::array{1., .75, 0., 0.}));
+  checked(dam.step());
+  near(dam.read().east_m3_s[0], 0, 0);
+  checked(dam.reset(bore, sill, std::array{1., .25, 0., 0.}));
+  const double initial = volume(dam.read());
+  checked(dam.step());
+  const auto front = dam.read();
+  validate(front);
+  near(volume(front), initial, 1e-14);
+  near(front.east_m3_s[0], -front.west_m3_s[1], 0);
+  require(front.depth_m[1] > .26 && front.depth_m[2] == 0 && front.depth_m[3] == 0,
+          "undamped front or leak through sill");
+
   Overwash shore;
   WaterGrid cell{2, 2};
   cell.evaporation_m_s = .24;

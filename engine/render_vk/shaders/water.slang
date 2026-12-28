@@ -113,7 +113,14 @@ Background throughSurface(Varying input, float3 n) {
 
 float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
     reflected = 0;
-    float3 sky = enabled(4) ? horizon(reflect(-v,n)) : 0;
+    float3 dir = reflect(-v,n);
+    float3 sky = enabled(4) ? horizon(dir) : 0;
+    // Near a steep crest, the reflected footprint straddles the horizon.
+    // Filter the sky/ground transition over the changing reflected cone.
+    if (terrainEnabled(1024) && enabled(4)) {
+        float spread = .16 + .52*input.uv.x;
+        sky = lerp(sunlight[10].rgb,upperSky(dir),smoothstep(-spread,spread,dir.z));
+    }
     if (!terrainEnabled(8) || !enabled(32)) return sky;
     float2 uv = input.position.xy / float2(imageSize());
     float2 tilt = float2(dot(n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
@@ -157,7 +164,9 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     float3 v = normalize(camera.eye-input.world);
     float pixel = max(length(ddx(input.world)),length(ddy(input.world)));
     float strength, coverage;
-    float shore = smoothstep(0,.14,input.wetnessOrDepth);
+    // A centimetre-scale run-up already has an air/water interface.
+    // Fade its reflection only within the thin wet/dry transition.
+    float shore = smoothstep(0,terrainEnabled(1024) ? .018 : .14,input.wetnessOrDepth);
     float3 n, geometric = zenith;
     if (terrainEnabled(1024)) {
         float3 face = cross(ddy(input.world),ddx(input.world));
@@ -170,7 +179,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         }
     } else n = ripple(input.world.xy,pixel,shore,strength);
     Background bed = throughSurface(input,n);
-    float fade = shore*smoothstep(0,.092,bed.column);
+    float fade = shore*smoothstep(0,terrainEnabled(1024) ? .018 : .092,bed.column);
     float shadow = sunVisibility(input.world,zenith);
     float F = enabled(32) ? fresnel(float3(waterF0),dot(n,v)).x*fade : 0;
     float3 env = reflectedLake(input,n,v,coverage);
@@ -189,7 +198,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     // Sky and planar reflection are already directionally occluded. Keep
     // screen-space ground AO off that lobe, especially at the shaded bank.
     direct += volume*(1-T)*(1-F) + F*env;
-    float rough = .082+.094*strength;
+    float rough = terrainEnabled(1024) ? sqrt(.082*.082+.084*input.uv.x) : .082+.094*strength;
     Material mat = {float3(0),rough,0,n,1};
     direct += directBrdf(mat,v,camera.towardLight,waterF0)*beam*fade;
     if (!terrainEnabled(1024) && terrainEnabled(256) && bed.column < .065) {
