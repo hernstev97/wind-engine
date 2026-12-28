@@ -109,3 +109,72 @@ do
   taskset -c 10 build/release/bin/nature_bench --reverse
 done
 ```
+
+## Local water flow (WIND-14)
+
+[ShallowWater](include/wind/nature/shallow_water.hpp) runs one real-time 60 Hz
+tick per `step()`. Evaporation uses the same 1:1 clock. At reset, provide a
+local hydraulic bed in metres, including the tops of solid obstacles. The
+caller can sample surface queries or rasterize chunk geometry. The solver
+has no access to terrain storage. Coordinates follow the meadow convention.
+Each spring divides its full discharge equally among covered cell centres
+inside the patch. A disk covering no centre is rejected. Reset copies inputs
+and reserves all channels and one possible emitter per internal face.
+Views borrow storage until the next successful step, reset or move.
+
+### Transport
+
+Each internal face has one signed velocity. Reconstruct the two wet depths
+`a, b` above the higher bed, clipped at zero. For cell width L and substep dt,
+
+```text
+u* = u + g dt (a - b) / L                    g = 9.80665 m/s²
+h  = upwind depth above the sill (a or b)
+u' = u* / (1 + dt (drag + g n² |u*| / h^(4/3)))
+Q  = L h u'                                  m³/s
+```
+
+This local-inertia model uses wide-channel Manning resistance and linear
+drag. It omits horizontal momentum advection. The two cells book opposite Q.
+Open sides drain outward at critical speed sqrt(g h). Other sides are sealed.
+Each tick adds springs and removes at most the available depth by evaporation,
+then subcycles. With c = sqrt(g max_depth) and U the previous maximum absolute
+face speed, dt is at most `0.24 L / (max(U, c) + 1.25 c)` for a moving or wet
+grid. Pressure can add at most 0.24 c. Each face can therefore transfer at
+most 24% of its donor and the two-axis Courant sum is at most 0.48.
+Depths below 0.1 µm remain stored but cannot drive outflow. Trial speeds
+below 1e-10 m/s snap to zero. Values below 1e-100 in magnitude are treated as
+zero on input to the bed, origin and depth channels.
+
+`WaterTick` records total external volumes over the tick. The last substep
+supplies instantaneous flux, face-averaged velocity and a dimensionless
+foam proxy from normal velocity differences divided by local wave speed.
+For an exposed drop above threshold with sufficient discharge, a jet leaves
+the face midpoint at upstream surface height, normal to the edge. For drop H
+to the neighbouring water surface, flight time is sqrt(2 H / g). The landing
+point assumes that plane continues horizontally. It can lie outside the patch.
+Emitters describe the flow already transferred to the neighbour. They do
+not remove more water or simulate airborne storage, spray or 3D collisions.
+
+### Operating range and checks
+
+Use up to 262,144 cells of side 0.1–100 m, initial depths 0–100 m, bed levels
+within ±100 km and up to 64 fixed sources with combined local rise at most
+1 m/tick. A tick starting above 1,000 m depth returns a capacity error.
+The CPU budget applies to the measured patch and flow. Deep water on small
+cells needs more substeps. Replay is bitwise on the same build and platform.
+
+```sh
+python3 scripts/verify_cpu.py -j 4
+build/verify-cpu/release/bin/nature_tests water
+build/verify-cpu/debug-asan/bin/nature_tests allocations
+build/verify-cpu/release/bin/water_bench
+```
+
+The [hydraulic tests](../../tests/nature/water.cpp) include a 2,000-tick
+closed basin, an initially dry valley, matched obstacle runs and a 3 m
+cliff. The [Release benchmark](../../tests/nature/water_benchmark.cpp)
+checks 64² and 128² wet sloping patches with an open east boundary, 120
+warmup and 1,000 timed ticks each (wall P95 ≤ 3 ms). After 100,000 ticks
+of wet relaxation, P95 must stay within twice both active and unexcited
+control P95. The ASan allocation test fills every internal edge with jets.

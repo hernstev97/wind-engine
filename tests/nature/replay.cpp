@@ -11,6 +11,7 @@
 #if __has_feature(address_sanitizer)
 #include <atomic>
 #include <sanitizer/allocator_interface.h>
+#include <wind/nature/shallow_water.hpp>
 #endif
 
 namespace wind::nature::test {
@@ -126,6 +127,30 @@ void allocations() {
   require(after == before, "heap allocation during nature step or read");
   std::cout << "ASan hook positive control=" << before - baseline << " allocations, 120 ticks x "
             << Workload::cells << " cells incl. fracture, step allocations=" << after - before
+            << '\n';
+
+  ShallowWater water;
+  WaterGrid grid{12, 12};
+  grid.cell_m = 0.1;
+  std::array<double, 144> bed{}, depth{};
+  for (std::size_t i = 0; i < bed.size(); ++i) {
+    bed[i] = (i / 12 + i % 12) % 2 == 0 ? 3 : 0;
+    depth[i] = 0.5;
+  }
+  const auto start = heap_calls.load();
+  checked(water.reset(grid, bed, depth, std::array{Spring{{0.05, 0.05}, 0.04, 0.01}}));
+  const auto setup = heap_calls.load();
+  require(setup > start, "ASan missed water initialization");
+  for (int tick = 0; tick < 120; ++tick) {
+    checked(water.step());
+    if (tick == 0) {
+      require(water.read().stats.substeps > 1 && water.read().waterfalls.size() == 264,
+              "allocation test must fill every internal face");
+    }
+  }
+  const auto end = heap_calls.load();
+  require(end == setup, "heap allocation in water step");
+  std::cout << "water setup allocations=" << setup - start << " step allocations=" << end - setup
             << '\n';
 }
 #endif
