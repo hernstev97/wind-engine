@@ -7,12 +7,12 @@ struct View {
     float3 forward; float nearClip;
     float farClip; uint drawCount; uint shadows; uint features;
     float3 towardLight; float shadowRadius;
-    float travel; uint terrainFlags; float mirrorLevel; uint imageHeight;
+    float travel; uint terrainFlags; float mirrorLevel; uint packedSize;
     float2 brushCenter; float brushRadius; uint brushTool;
 };
 [[vk::push_constant]] ConstantBuffer<View> camera;
 
-uint2 imageSize() { return uint2(camera.imageHeight * 16 / 9, camera.imageHeight); }
+uint2 imageSize() { return uint2(camera.packedSize >> 16, camera.packedSize & 0xffff); }
 
 bool enabled(uint flag) { return (camera.features & flag) != 0; }
 

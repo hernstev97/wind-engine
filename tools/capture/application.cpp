@@ -70,6 +70,21 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     };
     if (key == "--out") {
       config.output = value();
+    } else if (key == "--quality") {
+      const auto name = value();
+      if (name == "fast") {
+        config.gpu.quality = render::Quality::fast;
+      } else if (name == "native") {
+        config.gpu.quality = render::Quality::native;
+      } else if (name == "4k") {
+        config.gpu.quality = render::Quality::ultra_hd;
+      } else {
+        invalid("Expected --quality fast, native or 4k");
+      }
+      // Unqualified rendercheck retains the three-view calibration preset.
+      if (!editor) {
+        config.gpu.image_height = 1080;
+      }
     } else if (key == "--character") {
       const auto name = value();
       if (name != "robot" && name != "ball") {
@@ -227,8 +242,6 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     }
   } else if (!config.script.empty() || !config.video.empty()) {
     invalid("--script and --video require --headless");
-  } else if (!config.output.empty() && config.gpu.image_height != render::height) {
-    invalid("Capture files require the standard 960x540 preset");
   }
   if (editor && config.frames == 0 && config.output.empty() && config.inputs.empty()) {
     config.watch = true;
@@ -263,6 +276,9 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   }
   if (editor && !config.headless && !config.watch && !config.output.empty() && config.frames == 0) {
     config.frames = 1;
+  }
+  if (config.bench && config.gpu.quality != render::Quality::native) {
+    invalid("Benchmark requires native quality");
   }
   if (config.return_trip && !config.bench) {
     invalid("Return trip requires a benchmark");
@@ -369,14 +385,15 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   const auto snapshot = brush ? brush : world->snapshot();
   // A frozen background or rendercheck shot excludes the cursor. A scripted
   // editor frame keeps it even when the script also requests depth and IDs.
-  const auto tool = editor && mode != Capture::scene && !snapshot->playing ? editor->footprint()
-                                                                           : render::Footprint{};
+  const bool show_tool = mode == Capture::editor_planes || mode == Capture::display;
+  const auto tool =
+      editor && show_tool && !snapshot->playing ? editor->footprint() : render::Footprint{};
   const auto& active = brush ? brush_preview : preview;
-  const render::Frame frame{*snapshot,           cameras[view],  motion_tick,
-                            config.shadows,      config.effects, config.terrain,
-                            active.transform(),  model,          tool,
-                            active.layout.get(), active.deck(),  active.meadow(),
-                            active.robot_frame()};
+  render::Frame frame{*snapshot,           cameras[view],  motion_tick,
+                      config.shadows,      config.effects, config.terrain,
+                      active.transform(),  model,          tool,
+                      active.layout.get(), active.deck(),  active.meadow(),
+                      active.robot_frame()};
   brush_visible = tool.tool != render::BrushTool::off;
   if (mode == Capture::display) {
     require(renderer.draw(frame));
@@ -384,8 +401,8 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   }
   auto& shot = shots.emplace_back();
   shot.camera = frame.camera;
-  // A paused editor needs the original scene, even after resizing. Only an
-  // explicit window capture requires an exact, unscaled swapchain comparison.
+  // The software pause compositor consumes a fixed-size source even after resize.
+  frame.freeze_at_preset = mode == Capture::freeze;
   require(renderer.draw(frame, &shot.image, !config.output.empty()));
   shot.frame_ms = metrics.frame_ms;
   shot.gpu_ms = metrics.gpu_ms;
@@ -538,6 +555,13 @@ Json Session::report(const Status& status) const {
       {"ball_rotation_xyzw", preview.robot() ? Json(nullptr) : Json(preview.transform().rotation)},
       {"ball_contact", preview.has_ball() && preview.pose.contact},
       {"device", metrics.device},
+      {"quality", config.gpu.quality == render::Quality::fast     ? "fast"
+                  : config.gpu.quality == render::Quality::native ? "native"
+                                                                  : "4k"},
+      {"render_width", metrics.render_width},
+      {"render_height", metrics.render_height},
+      {"peak_in_flight", metrics.peak_in_flight},
+      {"completed_frames", metrics.completed_frames},
       {"frame_ms", shots.empty() ? metrics.frame_ms : shots.front().frame_ms},
       {"gpu_ms", shots.empty() ? metrics.gpu_ms : shots.front().gpu_ms},
       {"vram_used_bytes", metrics.vram_used_bytes},

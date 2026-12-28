@@ -41,9 +41,17 @@ Access access_for(VkImageLayout layout) {
 } // namespace
 
 Buffer::~Buffer() {
+  reset();
+}
+
+void Buffer::reset() noexcept {
   if (handle) {
     const Budget::Scope scope(gpu.budget);
     vmaDestroyBuffer(gpu.allocator, handle, allocation);
+    handle = {};
+    allocation = {};
+    mapped = nullptr;
+    size_bytes = 0;
   }
 }
 
@@ -53,11 +61,23 @@ void Buffer::create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory) 
   config.usage = usage;
   config.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   VmaAllocationCreateInfo alloc{};
-  if (memory == Memory::local) {
+  if (memory == Memory::local || memory == Memory::streaming) {
     alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
     alloc.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    if (memory == Memory::streaming) {
+      // Prefer a directly writable VRAM block. Keep the staging path on devices
+      // without a host-visible local memory type or enough BAR space.
+      alloc.flags = VmaAllocationCreateFlags{VMA_ALLOCATION_CREATE_MAPPED_BIT} |
+                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                    VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT;
+      alloc.preferredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    }
   } else {
-    alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+    // A concurrent meadow upload can saturate the host link. Keep repeatedly
+    // sampled pose and wind buffers local when the device supports mapping.
+    const bool streamed = memory == Memory::upload && (usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    alloc.usage =
+        streamed ? VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE : VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
     if (memory == Memory::host_cached) {
       alloc.requiredFlags |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     }
@@ -87,12 +107,20 @@ void Buffer::invalidate() const {
 }
 
 Image::~Image() {
+  reset();
+}
+
+void Image::reset() noexcept {
   if (view) {
     vkDestroyImageView(gpu.handle, view, nullptr);
+    view = {};
   }
   if (handle) {
     const Budget::Scope scope(gpu.budget);
     vmaDestroyImage(gpu.allocator, handle, allocation);
+    handle = {};
+    allocation = {};
+    layout = VK_IMAGE_LAYOUT_UNDEFINED;
   }
 }
 
@@ -132,7 +160,7 @@ void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
 }
 
 void Image::transition(VkImageLayout next) {
-  detail::transition(gpu.cmd, handle, aspect, layout, next);
+  detail::transition(gpu.cmd(), handle, aspect, layout, next);
   layout = next;
 }
 
@@ -141,7 +169,7 @@ void Image::copy_to(const Buffer& output, VkDeviceSize offset) const {
   copy.bufferOffset = offset;
   copy.imageSubresource = {aspect, 0, 0, 1};
   copy.imageExtent = {dimensions.width, dimensions.height, 1};
-  vkCmdCopyImageToBuffer(gpu.cmd, handle, layout, output.handle, 1, &copy);
+  vkCmdCopyImageToBuffer(gpu.cmd(), handle, layout, output.handle, 1, &copy);
 }
 
 void transition(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,

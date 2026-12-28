@@ -57,7 +57,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
     } else if (event.action == Action::toggle_gpu && !paused) {
       brush.reset();
       sync_ui();
-      capture(renderer, selected, Capture::scene);
+      capture(renderer, selected, Capture::freeze);
       frozen = std::move(shots.back());
       shots.pop_back();
       visible = world->snapshot();

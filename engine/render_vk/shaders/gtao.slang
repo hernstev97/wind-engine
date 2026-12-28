@@ -51,8 +51,8 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     // slice. Stagger the four outer radial strata between opposite
     // horizons, complementing the neighbouring pixel's pattern. This
     // evaluates 16 taps per pixel, without upsampling or temporal state.
-    int slices = camera.imageHeight >= 1080 ? 2 : 5;
-    int steps = camera.imageHeight >= 1080 ? 6 : 8;
+    int slices = imageSize().y >= 1080 ? 2 : 5;
+    int steps = imageSize().y >= 1080 ? 6 : 8;
     [loop] for (int slice = 0; slice < slices; ++slice) {
         float phi = angle + slice * pi/slices;
         float2 axis = float2(cos(phi), sin(phi));

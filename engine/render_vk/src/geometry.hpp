@@ -82,7 +82,7 @@ struct View {
   float travel;
   std::uint32_t terrain_flags{};
   float mirror_level{};
-  std::uint32_t image_height{height};
+  std::uint32_t image_size{}; // width:height packed into the 128-byte push constant range
   float brush_x{}, brush_y{}, brush_radius{};
   std::uint32_t brush_tool{};
 };

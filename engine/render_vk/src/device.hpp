@@ -23,7 +23,7 @@ struct Device final {
   void sync_probe();
   void begin() const;
   void submit(VkSemaphore acquired, VkSemaphore finished) const;
-  void wait() const;
+  void retire() const;
 
   Metrics& metrics;
   mutable std::mutex diagnostic_mutex;
@@ -37,12 +37,27 @@ struct Device final {
   std::uint32_t family{};
   VkQueue queue{};
   VmaAllocator allocator{};
-  VkCommandPool pool{};
-  VkCommandBuffer cmd{};
-  VkFence fence{};
-  VkQueryPool times{};
+  static constexpr std::uint32_t flight_count = 2;
+  struct Flight {
+    VkCommandPool pool{};
+    VkCommandBuffer cmd{};
+    VkFence fence{};
+    VkSemaphore available{};
+    VkQueryPool times{};
+    bool time_grass{};
+  };
+  std::array<Flight, flight_count> flights{};
+  std::uint32_t index{};
+  [[nodiscard]] const Flight& current() const {
+    return flights[index];
+  }
+  [[nodiscard]] VkCommandBuffer cmd() const {
+    return current().cmd;
+  }
+  [[nodiscard]] VkQueryPool times() const {
+    return current().times;
+  }
   static constexpr std::uint32_t query_count = Metrics::pass_count + 6;
-  bool time_grass{};
   std::uint32_t timestamp_bits{};
   Budget budget;
 
@@ -55,12 +70,13 @@ private:
 struct Buffer final {
   explicit Buffer(Device& device) : gpu(device) {}
   ~Buffer();
+  void reset() noexcept;
   Buffer(const Buffer&) = delete;
   Buffer& operator=(const Buffer&) = delete;
   Buffer(Buffer&&) = delete;
   Buffer& operator=(Buffer&&) = delete;
 
-  enum class Memory : std::uint8_t { upload, readback, host_cached, local };
+  enum class Memory : std::uint8_t { upload, readback, host_cached, local, streaming };
   void create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
   void upload(std::span<const std::byte> bytes, VkDeviceSize offset = 0) const;
   void invalidate() const;
@@ -75,6 +91,7 @@ struct Buffer final {
 struct Image final {
   explicit Image(Device& device) : gpu(device) {}
   ~Image();
+  void reset() noexcept;
   Image(const Image&) = delete;
   Image& operator=(const Image&) = delete;
   Image(Image&&) = delete;

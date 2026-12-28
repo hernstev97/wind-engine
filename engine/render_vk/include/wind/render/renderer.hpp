@@ -35,12 +35,15 @@ struct Camera {
   bool metric_grid{};
 };
 
+enum class Quality : std::uint8_t { fast, native, ultra_hd };
+
 struct Options {
   std::uint64_t cap_bytes{max_local_bytes};
   bool validation{};
   bool test_sync_hazard{};
   bool single_sample{};
   std::uint32_t image_height{height};
+  Quality quality{Quality::native};
   std::filesystem::path asset_root{".cache/pbr"};
 };
 
@@ -56,6 +59,7 @@ struct Metrics {
   std::uint64_t rejected_bytes{};
   std::uint32_t validation_errors{}, validation_warnings{}, sync_errors{}, budget_checks{};
   std::uint32_t visible_draws{}, presented_frames{}, samples{}, shadow_edge{};
+  std::uint32_t render_width{}, render_height{}, peak_in_flight{}, completed_frames{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   double grass_cull_ms{}, grass_draw_ms{};
   double opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
@@ -115,6 +119,7 @@ struct Frame {
   std::span<const RigidTransform> planks{};
   const placement::MeadowInstancePacker* meadow{};
   RobotFrame robot{};
+  bool freeze_at_preset{}; // Software pause source at the startup dimensions.
 };
 
 struct TerrainSample {
@@ -124,6 +129,7 @@ struct TerrainSample {
 // Owned host copies survive the next frame and GPU shutdown. All attachments share one frame and
 // camera.
 struct Readback {
+  std::uint32_t cols{}, rows{}, presented_cols{}, presented_rows{};
   GrassMetrics grass{};
   std::vector<std::uint32_t> grass_ids, grass_reference, grass_drawn;
   std::vector<std::uint32_t> grass_detail_reference, grass_detail_drawn;
@@ -177,6 +183,8 @@ public:
                                     Metrics& metrics, WindowTarget* window = nullptr) noexcept;
   [[nodiscard]] world::Status draw(const Frame& frame, Readback* capture = nullptr,
                                    bool verify_presentation = true) noexcept;
+  // Publish the oldest outstanding frame’s GPU timings and counters, if any.
+  [[nodiscard]] world::Status collect() noexcept;
   [[nodiscard]] world::Status reload_shaders(std::span<const ShaderModule> modules) noexcept;
   [[nodiscard]] world::Status shutdown() noexcept;
 

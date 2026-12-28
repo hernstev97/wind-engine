@@ -28,3 +28,11 @@ add_dependencies(render_vk wind_shaders)
 target_include_directories(render_vk PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(render_vk PUBLIC world_core platform_pc PRIVATE placement_core wind_vma wind_assets)
 target_include_directories(render_vk PRIVATE "${PROJECT_SOURCE_DIR}/engine/common")
+
+if(BUILD_TESTING)
+  # GPU tests are opt-in and must never run as part of CPU-only CTest.
+  add_executable(wind_resize_probe ../../tests/render/resize_probe.cpp)
+  wind_target(wind_resize_probe)
+  target_include_directories(wind_resize_probe PRIVATE src "${PROJECT_SOURCE_DIR}/engine/common")
+  target_link_libraries(wind_resize_probe PRIVATE render_vk wind_volk wind_json)
+endif()

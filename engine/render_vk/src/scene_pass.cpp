@@ -26,6 +26,14 @@ VkRenderingAttachmentInfo attachment(const Image& image) {
 }
 
 namespace {
+void viewport(VkCommandBuffer cmd, VkExtent2D size) {
+  const VkViewport view{0, 0, static_cast<float>(size.width), static_cast<float>(size.height),
+                        0, 1};
+  const VkRect2D bounds{{}, size};
+  vkCmdSetViewport(cmd, 0, 1, &view);
+  vkCmdSetScissor(cmd, 0, 1, &bounds);
+}
+
 bool supports_msaa(VkPhysicalDevice device) {
   auto resolve = info<VkPhysicalDeviceDepthStencilResolveProperties>(
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES);
@@ -102,20 +110,47 @@ ScenePass::~ScenePass() {
 }
 
 void ScenePass::init(const Options& options) {
-  if (options.image_height != height && options.image_height != 720 &&
-      options.image_height != 1080) {
-    fail(2, "IMAGE_SIZE", "Expected 540, 720 or 1080 rows");
-  }
-  extent = {options.image_height * 16U / 9U, options.image_height};
-  mirror_extent = {extent.width / 2U, extent.height / 2U};
-  plane_bytes = VkDeviceSize{extent.width} * extent.height * sizeof(std::uint32_t);
   asset_root_ = options.asset_root;
   constexpr VkImageUsageFlags sampled_storage =
       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-  constexpr VkImageUsageFlags output = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   sky.create(hdr, sampled_storage, sky_extent);
   coefficients.create(sizeof(float) * 11U * 4U, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                       Buffer::Memory::local);
+  shadow.create(depth_format,
+                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                shadow_extent);
+  if (!options.single_sample && options.quality != Quality::fast && supports_msaa(gpu.physical)) {
+    samples_ = VK_SAMPLE_COUNT_4_BIT;
+  }
+  gpu.metrics.shadow_edge = shadow_extent.width;
+  gpu.metrics.samples = static_cast<std::uint32_t>(samples_);
+  create_descriptors();
+  pipelines();
+}
+
+// Called only after draining both fences. Keep the shader pipelines, mesh
+// uploads and fixed-size lighting resources across drawable size changes.
+void ScenePass::resize(VkExtent2D size) {
+  staging.reset();
+  for (auto& image : colors) {
+    image.reset();
+  }
+  for (auto& image : msaa_colors_) {
+    image.reset();
+  }
+  for (auto* image : {&depth, &msaa_depth_, &visibility, &final_color, &lighting, &radiance}) {
+    image->reset();
+  }
+  for (auto& slot : frames_) {
+    slot.mirror.reset();
+    slot.water.reset();
+  }
+  extent = size;
+  mirror_extent = {std::max(1U, extent.width / 2U), std::max(1U, extent.height / 2U)};
+  plane_bytes = VkDeviceSize{extent.width} * extent.height * sizeof(std::uint32_t);
+  constexpr VkImageUsageFlags sampled_storage =
+      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  constexpr VkImageUsageFlags output = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   visibility.create(rgba8, sampled_storage, extent);
   final_color.create(rgba8, output, extent);
   lighting.create(rgba8, output, extent);
@@ -130,23 +165,35 @@ void ScenePass::init(const Options& options) {
                VkImageUsageFlags{VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT} |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                extent);
-  shadow.create(depth_format,
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                shadow_extent);
-  if (!options.single_sample && supports_msaa(gpu.physical)) {
-    samples_ = VK_SAMPLE_COUNT_4_BIT;
+  if (samples_ != VK_SAMPLE_COUNT_1_BIT) {
     for (std::size_t i = 0; i < formats.size(); ++i) {
       msaa_colors_[i].create(formats[i], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, extent, samples_);
     }
     msaa_depth_.create(depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, extent, samples_);
   }
-  gpu.metrics.shadow_edge = shadow_extent.width;
-  gpu.metrics.samples = static_cast<std::uint32_t>(samples_);
-  create_descriptors();
-  pipelines();
+  for (auto& slot : frames_) {
+    if (slot.mesh) {
+      if (slot.mesh->mirror_level) {
+        slot.mirror = std::make_unique<Image>(gpu);
+        slot.mirror->create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                            mirror_extent);
+      }
+      if (slot.mesh->caster_draws < slot.mesh->draw_count) {
+        slot.water = std::make_unique<Water>(gpu, extent);
+        slot.water->low = slot.mesh->water_low;
+        slot.water->high = slot.mesh->water_high;
+      }
+      bind_mesh(slot, *slot.mesh);
+    }
+  }
+  gpu.metrics.render_width = size.width;
+  gpu.metrics.render_height = size.height;
 }
 
 void ScenePass::prepare(const Frame& frame, bool capture) {
+  auto& mesh_ = frames_[gpu.index].mesh;
+  auto& water_ = frames_[gpu.index].water;
+  auto& mirror_ = frames_[gpu.index].mirror;
   const bool grass = frame.meadow && !frame.meadow->instances().empty();
   if (capture && !staging.handle) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
@@ -274,30 +321,36 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       water_ = std::make_unique<Water>(gpu, extent);
     }
     water_->bound(std::span(scene.vertices).subspan(scene.caster_vertices));
+    next->water_low = water_->low;
+    next->water_high = water_->high;
   } else {
     water_.reset();
   }
-  bind_mesh(*next);
+  bind_mesh(frames_[gpu.index], *next);
   mesh_ = std::move(next);
 }
 
 void ScenePass::render_depth() const {
+  auto& mesh_ = frames_[gpu.index].mesh;
   const auto target = attachment(shadow);
   auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
   rendering.renderArea.extent = shadow_extent;
   rendering.layerCount = 1;
   rendering.pDepthAttachment = &target;
-  vkCmdBeginRendering(gpu.cmd, &rendering);
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sun_);
+  vkCmdBeginRendering(gpu.cmd(), &rendering);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, sun_);
   // Camera-frustum culling would discard off-screen casters.
-  vkCmdDrawIndexed(gpu.cmd, mesh_->caster_indices, 1, 0, 0, 0);
+  vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
   if (mesh_->grass) {
     mesh_->grass->shadows(grass_shadow_);
   }
-  vkCmdEndRendering(gpu.cmd);
+  vkCmdEndRendering(gpu.cmd());
 }
 
 void ScenePass::render_reflection(View view) {
+  auto& mesh_ = frames_[gpu.index].mesh;
+  auto& water_ = frames_[gpu.index].water;
+  auto& mirror_ = frames_[gpu.index].mirror;
   // The main depth target is still unused. Borrow it for the smaller single-sample
   // reflection, then clear it again with the ordinary main-pass dependency.
   mirror_->transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -316,18 +369,18 @@ void ScenePass::render_reflection(View view) {
   view.scale_x *= mirror_scale;
   view.scale_y *= mirror_scale;
   view.forward.z = -view.forward.z;
-  vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
-  vkCmdBeginRendering(gpu.cmd, &rendering);
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
-  vkCmdSetScissor(gpu.cmd, 0, 1, &region);
-  vkCmdDrawIndexed(gpu.cmd, mesh_->caster_indices, 1, 0, 0, 0);
-  vkCmdEndRendering(gpu.cmd);
+  vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
+  vkCmdBeginRendering(gpu.cmd(), &rendering);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
+  vkCmdSetScissor(gpu.cmd(), 0, 1, &region);
+  vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
+  vkCmdEndRendering(gpu.cmd());
   mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void ScenePass::dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const {
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-  vkCmdDispatch(gpu.cmd, x, y, 1);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+  vkCmdDispatch(gpu.cmd(), x, y, 1);
 }
 
 void ScenePass::lighting_tables(const View& view) {
@@ -338,8 +391,12 @@ void ScenePass::lighting_tables(const View& view) {
   sky.transition(VK_IMAGE_LAYOUT_GENERAL);
   dispatch(sky_pipeline_, sky_extent.width / 8, sky_extent.height / 8);
   sky.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  buffer_barrier(gpu.cmd(), coefficients,
+                 VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
   dispatch(projection_, 1, 1);
-  buffer_barrier(gpu.cmd, coefficients, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+  buffer_barrier(gpu.cmd(), coefficients, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
@@ -360,7 +417,7 @@ void ScenePass::post_process(bool gtao) {
     visibility.transition(VK_IMAGE_LAYOUT_GENERAL);
     dispatch(ao_, groups_x, groups_y);
   }
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 6);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 6);
   visibility.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   final_color.transition(VK_IMAGE_LAYOUT_GENERAL);
   lighting.transition(VK_IMAGE_LAYOUT_GENERAL);
@@ -369,9 +426,14 @@ void ScenePass::post_process(bool gtao) {
 }
 
 void ScenePass::record(const Frame& frame, bool capture) {
+  auto& mesh_ = frames_[gpu.index].mesh;
+  auto& water_ = frames_[gpu.index].water;
+  auto& set_ = frames_[gpu.index].descriptors;
   auto view = view_constants(frame, mesh_->draw_count, mesh_->relief);
-  view.image_height = extent.height;
-  gpu.metrics.grass = {};
+  view.image_size = (extent.width << 16U) | extent.height;
+  view.scale_x =
+      view.scale_y * static_cast<float>(extent.height) / static_cast<float>(extent.width);
+
   capture_water_ = capture && water_ && frame.terrain.water_probe;
   if (water_) {
     water_->update(frame.motion_tick, frame.terrain.wind);
@@ -420,14 +482,16 @@ void ScenePass::record(const Frame& frame, bool capture) {
     mesh_->poses.upload(std::as_bytes(std::span(mesh_->transforms)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
-  gpu.time_grass = mesh_->grass != nullptr;
-  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, Device::query_count);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, gpu.times, 0);
-  vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
+  gpu.flights[gpu.index].time_grass = mesh_->grass != nullptr;
+  vkCmdResetQueryPool(gpu.cmd(), gpu.times(), 0, Device::query_count);
+  // Use the same queue boundary as the final sample. TOP_OF_PIPE can
+  // otherwise charge the end of the preceding flight to this frame's cull.
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 0);
+  vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
   if (mesh_->transfer) {
     const VkBufferCopy copy{0, 0, mesh_->vertices.size_bytes};
-    vkCmdCopyBuffer(gpu.cmd, mesh_->transfer->handle, mesh_->vertices.handle, 1, &copy);
-    buffer_barrier(gpu.cmd, mesh_->vertices, VK_PIPELINE_STAGE_2_COPY_BIT,
+    vkCmdCopyBuffer(gpu.cmd(), mesh_->transfer->handle, mesh_->vertices.handle, 1, &copy);
+    buffer_barrier(gpu.cmd(), mesh_->vertices, VK_PIPELINE_STAGE_2_COPY_BIT,
                    VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
                    VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
   }
@@ -437,7 +501,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {mesh_->model->width, mesh_->model->height, 1};
     texture.image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdCopyBufferToImage(gpu.cmd, texture.transfer->handle, texture.image.handle,
+    vkCmdCopyBufferToImage(gpu.cmd(), texture.transfer->handle, texture.image.handle,
                            texture.image.layout, 1, &copy);
     texture.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
@@ -453,46 +517,52 @@ void ScenePass::record(const Frame& frame, bool capture) {
       offset += VkDeviceSize{side} * side * 4;
     }
     maps.image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdCopyBufferToImage(gpu.cmd, maps.transfer->handle, maps.image.handle, maps.image.layout,
+    vkCmdCopyBufferToImage(gpu.cmd(), maps.transfer->handle, maps.image.handle, maps.image.layout,
                            copies.size(), copies.data());
     maps.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   upload_materials();
-  vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
+  if (materials_) {
+    frames_[gpu.index].material_upload = std::move(materials_->transfer);
+  }
+  vkCmdBindDescriptorSets(gpu.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
                           nullptr);
   lighting_tables(view);
   if (mesh_->grass) {
     mesh_->grass->upload();
   }
   dispatch(cull_, (mesh_->draw_count + 63) / 64, 1);
-  buffer_barrier(gpu.cmd, mesh_->commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+  buffer_barrier(gpu.cmd(), mesh_->commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
                  VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
 
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 1);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 1);
   if (mesh_->grass) {
     mesh_->grass->cull(grass_cull_, grass_compact_, capture);
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 10);
+    vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 10);
   }
   constexpr VkDeviceSize offset = 0;
-  vkCmdBindVertexBuffers(gpu.cmd, 0, 1, &mesh_->vertices.handle, &offset);
-  vkCmdBindIndexBuffer(gpu.cmd, mesh_->vertices.handle, mesh_->index_offset, VK_INDEX_TYPE_UINT32);
-  vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0,
+  vkCmdBindVertexBuffers(gpu.cmd(), 0, 1, &mesh_->vertices.handle, &offset);
+  vkCmdBindIndexBuffer(gpu.cmd(), mesh_->vertices.handle, mesh_->index_offset,
+                       VK_INDEX_TYPE_UINT32);
+  vkCmdBindDescriptorSets(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0,
                           nullptr);
   if (frame.shadows) {
     shadow.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    viewport(gpu.cmd(), shadow_extent);
     render_depth();
   }
   shadow.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 2);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 2);
   if (mesh_->mirror_level) {
     view.mirror_level = *mesh_->mirror_level;
     view.terrain_flags |= 8U;
+    viewport(gpu.cmd(), mirror_extent);
     render_reflection(view);
-    vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
+    vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
   }
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 3);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 3);
   for (auto& color : colors) {
     color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   }
@@ -503,31 +573,36 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
+  viewport(gpu.cmd(), extent);
   render_scene(view, capture, frame.effects.gtao);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 5);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 5);
   post_process(frame.effects.gtao);
-  vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 7);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 7);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
-    final_color.copy_to(staging, 0);
+    // RGBA16F needs an eight-byte aligned offset even at odd pixel counts.
+    radiance.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    radiance.copy_to(staging, 0);
+    final_color.copy_to(staging, 2 * plane_bytes);
     if (capture_water_) {
       water_->depth.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
       water_->ids.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
       water_->readback();
     }
-    // Radiance is last because its four half-floats occupy two planes.
-    const std::array planes{&colors[1], &colors[2], &colors[3], &lighting,
-                            &depth,     &colors[4], &radiance};
+    const std::array planes{&colors[1], &colors[2], &colors[3], &lighting, &depth, &colors[4]};
     for (std::size_t i = 0; i < planes.size(); ++i) {
       planes[i]->transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-      planes[i]->copy_to(staging, (i + 1) * plane_bytes);
+      planes[i]->copy_to(staging, (i + 3) * plane_bytes);
     }
-    buffer_barrier(gpu.cmd, staging, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    buffer_barrier(gpu.cmd(), staging, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
   }
 }
 
-void ScenePass::finish(const Frame& frame, Readback* output) {
+void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* output) {
+  auto& mesh_ = frames_[gpu.index].mesh;
+  auto& water_ = frames_[gpu.index].water;
+  gpu.metrics.grass = {};
   mesh_->transfer.reset();
   if (mesh_->texture) {
     mesh_->texture->transfer.reset();
@@ -535,9 +610,7 @@ void ScenePass::finish(const Frame& frame, Readback* output) {
   if (mesh_->robot_maps) {
     mesh_->robot_maps->transfer.reset();
   }
-  if (materials_) {
-    materials_->transfer.reset();
-  }
+  frames_[gpu.index].material_upload.reset();
   mesh_->commands.invalidate();
   gpu.metrics.visible_draws = 0;
   gpu.metrics.ball_visible = false;
@@ -552,15 +625,17 @@ void ScenePass::finish(const Frame& frame, Readback* output) {
   }
   if (!output) {
     if (mesh_->grass) {
-      mesh_->grass->finish(*frame.meadow, nullptr);
+      mesh_->grass->finish(meadow, nullptr);
     }
     return;
   }
+  output->cols = extent.width;
+  output->rows = extent.height;
   staging.invalidate();
-  read_plane(staging, 0, output->rgba);
-  read_plane(staging, 1, output->ids);
+  read_plane(staging, 2, output->rgba);
+  read_plane(staging, 3, output->ids);
   if (mesh_->grass) {
-    mesh_->grass->finish(*frame.meadow, output);
+    mesh_->grass->finish(meadow, output);
   } else {
     output->grass = {};
     output->grass_ids.clear();
@@ -600,14 +675,13 @@ void ScenePass::finish(const Frame& frame, Readback* output) {
       }
     }
   }
-  read_plane(staging, 2, output->albedo_roughness);
-  read_plane(staging, 3, output->normals);
-  read_plane(staging, 4, output->lighting);
-  read_plane(staging, 5, output->depth_m);
-  read_plane(staging, 6, output->geometry);
+  read_plane(staging, 4, output->albedo_roughness);
+  read_plane(staging, 5, output->normals);
+  read_plane(staging, 6, output->lighting);
+  read_plane(staging, 7, output->depth_m);
+  read_plane(staging, 8, output->geometry);
   output->linear_rgba.resize(output->ids.size() * 4);
-  std::memcpy(output->linear_rgba.data(),
-              static_cast<const std::byte*>(staging.mapped) + 7 * plane_bytes, 2 * plane_bytes);
+  std::memcpy(output->linear_rgba.data(), staging.mapped, 2 * plane_bytes);
   // Invert the camera projection on the *actual* D32 samples. Zero is reserved for sky.
   for (auto& z : output->depth_m) {
     z = z == 1.0F ? 0.0F : near_m * far_m / (far_m - z * (far_m - near_m));

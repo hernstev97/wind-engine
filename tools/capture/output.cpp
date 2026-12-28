@@ -27,9 +27,6 @@ namespace {
 namespace fs = std::filesystem;
 using Bytes = std::vector<unsigned char>;
 using RGB = std::array<unsigned char, 3>;
-using render::height;
-using render::pixels;
-using render::width;
 static_assert(sizeof(float) == 4 && std::endian::native == std::endian::little);
 
 [[noreturn]] void reject(int exit_code, std::string code, std::string context) {
@@ -97,8 +94,7 @@ std::string write_bytes(const fs::path& path, std::span<const std::byte> bytes) 
 }
 
 template <class Sample>
-std::string write_png(const fs::path& path, Sample sample, unsigned cols = width,
-                      unsigned rows = height) {
+std::string write_png(const fs::path& path, Sample sample, unsigned cols, unsigned rows) {
   const auto count = static_cast<std::size_t>(cols) * rows;
   Bytes input(count * 3);
   for (std::size_t i = 0; i < count; ++i) {
@@ -174,13 +170,16 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   Json hashes = Json::object();
   // Three independent encoders per view. Each job owns its file and hash
   // entries, and decodes the final on-disk bytes before returning.
+  const auto plane = [&](const fs::path& path, auto sample) {
+    return write_png(path, sample, image.cols, image.rows);
+  };
   const auto color = [&](const char* path, const std::vector<std::uint32_t>& data) {
-    return write_png(folder / path, [&](std::size_t i) { return rgb(data[i]); });
+    return plane(folder / path, [&](std::size_t i) { return rgb(data[i]); });
   };
   auto materials = std::async(std::launch::async, [&] {
     Json result = Json::object();
     result["albedo.png"] = color("albedo.png", image.albedo_roughness);
-    result["roughness.png"] = write_png(folder / "roughness.png", [&](std::size_t i) {
+    result["roughness.png"] = plane(folder / "roughness.png", [&](std::size_t i) {
       const auto r = static_cast<unsigned char>(image.albedo_roughness[i] >> 24U);
       return RGB{r, r, r};
     });
@@ -192,7 +191,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
     result["normal.png"] = color("normal.png", image.normals);
     if (!image.terrain.empty()) {
       const auto mask = [&](const char* path, auto member) {
-        result[path] = write_png(folder / path, [&](std::size_t i) {
+        result[path] = plane(folder / path, [&](std::size_t i) {
           const auto value = image.terrain[i].*member;
           return RGB{value, value, value};
         });
@@ -204,10 +203,12 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   });
   hashes["rgb.png"] = color("rgb.png", image.rgba);
   if (!image.presented_rgba.empty()) {
-    hashes["window.png"] = color("window.png", image.presented_rgba);
+    hashes["window.png"] = write_png(
+        folder / "window.png", [&](std::size_t i) { return rgb(image.presented_rgba[i]); },
+        image.presented_cols, image.presented_rows);
   }
   const auto scalar = [&](const char* path, const auto& packed) {
-    hashes[path] = write_png(folder / path, [&](std::size_t i) {
+    hashes[path] = plane(folder / path, [&](std::size_t i) {
       const auto s = static_cast<unsigned char>(packed[i] >> 24U);
       return RGB{s, s, s};
     });
@@ -226,18 +227,17 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   const auto range = std::hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z);
   const float low = image.terrain.empty() ? 0.0F : range * 0.4F;
   const float high = image.terrain.empty() ? 16.0F : range * 1.6F;
-  hashes["depth.png"] = write_png(folder / "depth.png", [&](std::size_t i) {
+  hashes["depth.png"] = plane(folder / "depth.png", [&](std::size_t i) {
     return depth_color(image.depth_m[i], low, high);
   });
-  hashes["id.png"] =
-      write_png(folder / "id.png", [&](std::size_t i) { return label(image.ids[i]); });
+  hashes["id.png"] = plane(folder / "id.png", [&](std::size_t i) { return label(image.ids[i]); });
 
   float closest = render::far_m;
   float farthest = 0.0F;
   std::map<std::uint32_t, std::size_t> coverage;
   std::size_t occluded = 0, shadowed = 0, sky_pixels = 0, normal_pixels = 0, highlights = 0;
   std::size_t rock = 0, wet = 0, reflected = 0;
-  for (std::size_t i = 0; i < pixels; ++i) {
+  for (std::size_t i = 0; i < image.ids.size(); ++i) {
     const auto z = image.depth_m[i];
     const auto id = image.ids[i];
     if (!std::isfinite(z) || z < 0 || z > render::far_m || ((z == 0) != (id == 0))) {
@@ -287,8 +287,8 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   return {{"camera_pose", pose(shot.camera)},
           {"frame_ms", shot.frame_ms},
           {"gpu_ms", shot.gpu_ms},
-          {"width", width},
-          {"height", height},
+          {"width", image.cols},
+          {"height", image.rows},
           {"visible_draws", shot.visible_draws},
           {"visible_pixels", visible},
           {"grass", grass_counts(image.grass)},
@@ -319,7 +319,8 @@ Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
                         std::span<const float> depth) {
   const auto cols = rows * 16 / 9;
   if (rgba.size() != static_cast<std::size_t>(cols) * rows ||
-      (scene && (scene->ids.size() != rgba.size() || scene->depth_m.size() != rgba.size()))) {
+      (scene && (scene->ids.size() != std::size_t{scene->cols} * scene->rows ||
+                 scene->depth_m.size() != scene->ids.size()))) {
     reject(3, "OFFSCREEN_SIZE", "Mismatched editor attachments");
   }
   Json hashes;
@@ -327,7 +328,8 @@ Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
       write_png(folder / "rgb.png", [&](std::size_t i) { return rgb(rgba[i]); }, cols, rows);
   if (scene) {
     hashes["scene.png"] = write_png(
-        folder / "scene.png", [&](std::size_t i) { return rgb(scene->rgba[i]); }, cols, rows);
+        folder / "scene.png", [&](std::size_t i) { return rgb(scene->rgba[i]); }, scene->cols,
+        scene->rows);
     write_grass(folder, *scene, hashes);
     write_water(folder, *scene, hashes);
     if (!scene->water_optics.empty()) {
@@ -337,7 +339,7 @@ Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
             const auto value = scene->terrain[i].wetness;
             return RGB{value, value, value};
           },
-          cols, rows);
+          scene->cols, scene->rows);
     }
     if (!depth.empty()) {
       hashes["meadow-depth.f32.bin"] =
@@ -367,7 +369,7 @@ std::string binary_hash() {
 Motion compare(const render::Readback& first, const render::Readback& second, std::uint64_t ticks,
                float displacement, std::uint32_t ball_id) {
   std::size_t changed = 0;
-  for (std::size_t i = 0; i < pixels; ++i) {
+  for (std::size_t i = 0; i < first.ids.size(); ++i) {
     const bool in_mask = ball_id ? (first.ids[i] == ball_id || second.ids[i] == ball_id)
                                  : ((first.ids[i] | second.ids[i]) & render::moving_bit) != 0;
     if (in_mask && first.ids[i] != second.ids[i] && first.rgba[i] != second.rgba[i]) {
