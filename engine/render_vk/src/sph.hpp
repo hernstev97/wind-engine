@@ -22,12 +22,18 @@ class Sph final {
 public:
   // Base field plus eight RGBA rows of vertical film samples per surface row.
   static constexpr std::uint32_t planes = 9;
+  static constexpr std::uint32_t layers(const Rapids& r) {
+    return planes + (r.foam || r.sediment > 0 ? 3U : 0U);
+  }
+  [[nodiscard]] VkBuffer bands() const {
+    return jets.handle;
+  }
   explicit Sph(Device& gpu);
   ~Sph();
   Sph(const Sph&) = delete;
   Sph& operator=(const Sph&) = delete;
   void init(const Frame& frame, const Geometry& scene);
-  void record(const Frame& frame, Image& image, bool audit);
+  void record(const Frame& frame, Image& image, bool audit, std::uint32_t first);
   void collect_flow(Metrics& metrics) const;
   void unpack(Readback& output) const;
   [[nodiscard]] bool matches(const Frame& frame) const;
@@ -38,11 +44,16 @@ private:
     float inverse_radius{};
     std::uint32_t side{};
     float radius{}, volume{}, dx{}, dt{};
-    std::uint32_t reset{}, blocks{}, contacts{};
+    std::uint32_t reset{}, blocks{}, contacts{}, flags{};
+    float current{};
+    std::uint32_t tick_mod{};
   } p;
   Device& device;
   Buffer seeds, ground, particles, incoming, counts, starts, sums, gather, blurred, film, flow,
-      read, impulses;
+      read, impulses, flight_state, jets, impact, coordinates;
+  Image froth;
+  Rapids rapids{};
+  bool channel{};
   struct Samples {
     std::unique_ptr<Buffer> buffer;
     std::array<FlowProbe, 8> probes{};
@@ -54,7 +65,7 @@ private:
   VkDescriptorPool pool{};
   VkDescriptorSet set{};
   VkPipelineLayout layout{};
-  std::array<VkPipeline, 11> passes{};
+  std::array<VkPipeline, 14> passes{};
   std::uint32_t steps{}, revision{};
   std::string hash;
   nature::Vec2 origin{};

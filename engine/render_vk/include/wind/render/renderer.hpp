@@ -119,6 +119,15 @@ struct RobotFrame {
   std::span<const RigidTransform> joints;
 };
 
+struct Rapids {
+  bool foam{}, falls{};
+  float sediment{};        // Suspended fraction, 0..1
+  float current_m_s{};     // +X pump for a recirculating west/east channel
+  bool tracer{};           // Isolate transport in a prescribed, uniform current for readback
+  bool uniform_sediment{}; // Otherwise scale by local turbulence
+  bool operator==(const Rapids&) const = default;
+};
+
 struct Frame {
   const world::Snapshot& snapshot;
   Camera camera;
@@ -141,7 +150,8 @@ struct Frame {
   const nature::LakeWaveField* waves{}; // immutable contact field at motion_tick
   bool spray{true};
   std::span<const world::Vec3> flow_queries{}; // XY only, returned on flight retirement
-  bool freeze_at_preset{};                     // Software pause source at the startup dimensions.
+  Rapids rapids{};
+  bool freeze_at_preset{}; // Software pause source at the startup dimensions.
 };
 
 struct TerrainSample {
@@ -154,7 +164,7 @@ struct Readback {
   std::uint32_t cols{}, rows{}, presented_cols{}, presented_rows{};
   float particle_volume_m3{};
   std::vector<std::array<float, 2>> columns;
-  std::vector<std::array<float, 4>> shore, flow;
+  std::vector<std::array<float, 4>> shore, flow, whitewater, flights;
   GrassMetrics grass{};
   std::vector<std::uint32_t> grass_ids, grass_reference, grass_drawn;
   std::vector<std::uint32_t> grass_detail_reference, grass_detail_drawn;

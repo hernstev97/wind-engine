@@ -1,0 +1,447 @@
+#include "basin.hpp"
+#include "failure.hpp"
+#include "output.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+
+namespace wind::capture {
+namespace {
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+constexpr render::Camera hero{{3.25F, 3.55F, 3.15F}, {-1.F, 0, -.52F}, 41};
+constexpr render::Camera lip{{4.08F, 3.34F, .56F}, {.74F, .22F, -1.54F}, 49};
+constexpr render::Camera rocks{{-.28F, 1.71F, 2.25F}, {-1.88F, .1F, 0}, 39};
+void check(world::Status status) {
+  if (!status) {
+    throw Failure{std::move(status)};
+  }
+}
+void bytes(std::ofstream& file, const auto& values) {
+  auto data = std::as_bytes(std::span(values));
+  file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+  if (!file) {
+    throw std::runtime_error("Failed to write rapids sample");
+  }
+}
+void save(const fs::path& path, const auto& values) {
+  std::ofstream file(path, std::ios::binary);
+  bytes(file, values);
+}
+
+// Only the mesh, initial depths and open boundary conditions are prescribed.
+// No emitter, river spline or flow map is part of this fixture.
+struct Reach {
+  world::Snapshot scene;
+  nature::Overwash water;
+  Reach(bool step, bool stones, bool wall = false, float shift = 0, bool optics = false) {
+    scene.revision = 1U + 16U * unsigned(optics) + unsigned(step) + 2U * unsigned(stones) +
+                     4U * unsigned(wall) + 8U * unsigned(shift != 0);
+    scene.world_hash = "rapids-" + std::to_string(scene.revision);
+    std::array<std::shared_ptr<world::TerrainChunkMesh>, 4> chunks;
+    for (unsigned i = 0; i < 4; ++i) {
+      chunks[i] = std::make_shared<world::TerrainChunkMesh>();
+      chunks[i]->id = i;
+      scene.chunks[i] = chunks[i];
+    }
+    const auto bed = [=](double x, double y) {
+      double z = optics ? (x < 0 ? -1. : -.10) : -.27;
+      if (stones) {
+        z += .018 * std::sin(12 * x + 3 * y) * std::cos(16 * y) + .011 * std::sin(29 * y - 8 * x);
+        for (auto [cx, cy, r] : std::array<std::array<double, 3>, 5>{{{-2.15, shift, .69},
+                                                                      {-3.1, -1.47, .56},
+                                                                      {-1.4, 1.4, .51},
+                                                                      {-.55, -1.75, .65},
+                                                                      {-3.7, 1.68, .73}}}) {
+          const double dx = x - cx, dy = y - cy;
+          double d = std::hypot(dx + .2 * dy, 1.24 * dy) + .032 * std::sin(21 * y + 7 * x) +
+                     .04 * std::cos(14 * x - 5 * y);
+          z = std::max(z, std::min(r - .33 * d + .08 * std::sin(7 * x + 3 * y), 2.6 * (r - d)));
+        }
+      }
+      double bank = std::abs(y) - 3.25 + .13 * std::sin(3 * x + y) + .07 * std::cos(6 * y - x);
+      if (step && stones) {
+        double crag = std::abs(y + .16 * std::sin(5 * x)) - 1.95 + .11 * std::cos(9 * y + x);
+        double rim = 1.65 * crag - 1.12 * std::abs(x) + .095 * std::cos(11 * x + 2 * y) +
+                     .046 * std::cos(17 * y);
+        z = std::max(z - (x > 0 ? 3 : 0), rim);
+      } else if (step && x > 0) {
+        z -= 3;
+      }
+      return std::max(z, bank * 1.28 - (step && x > 0 ? 3 : 0));
+    };
+    auto quad = [&](unsigned chunk, std::array<world::Vec3, 4> points, world::Vec3 normal) {
+      auto& mesh = *chunks.at(chunk);
+      auto k = static_cast<std::uint32_t>(mesh.positions.size());
+      for (auto pt : points) {
+        mesh.positions.push_back(pt);
+        mesh.normals.push_back(normal);
+        mesh.shore.push_back({chunk == 0 ? 0.F : 1.6F});
+      }
+      auto mat = chunk == 0 ? render::rock_id : render::terrain_id;
+      mesh.triangles.push_back({{k, k + 1, k + 2}, mat});
+      mesh.triangles.push_back({{k, k + 2, k + 3}, mat});
+    };
+    std::vector<double> bed_samples, depth;
+    for (int j = 0; j < side; ++j) {
+      for (int i = 0; i < side; ++i) {
+        const double x = (i - 39.5) * spacing, y = (j - 39.5) * spacing;
+        double level = step && x > 0 ? -3 : 0;
+        bed_samples.push_back(bed(x, y));
+        depth.push_back(std::max(0., level - bed(x, y)));
+        if (i == side - 1 || j == side - 1) {
+          continue;
+        }
+        auto pt = [&](double u, double v) {
+          return world::Vec3{float(u), float(v), float(bed(u, v))};
+        };
+        auto a = pt(x, y), b = pt(x + spacing, y), c = pt(x + spacing, y + spacing),
+             d = pt(x, y + spacing);
+        if (step && i == 39) {
+          auto e = pt(0, y), f = pt(0, y + spacing), g = e, h = f;
+          g.z = float(bed(.0001, y));
+          h.z = float(bed(.0001, y + spacing));
+          quad(1, {a, e, f, d}, {0, 0, 1});
+          quad(0, {e, g, h, f}, {1, 0, 0});
+          quad(2, {g, b, c, h}, {0, 0, 1});
+        } else {
+          double nx = (a.z - b.z + d.z - c.z) / (2 * spacing),
+                 ny = (a.z - d.z + b.z - c.z) / (2 * spacing);
+          double length = std::hypot(nx, ny, 1);
+          quad(!optics && a.z > level - .18 ? 0U
+               : x < 0                      ? 1U
+               : y < 0                      ? 2U
+                                            : 3U,
+               {a, b, c, d}, {float(nx / length), float(ny / length), float(1 / length)});
+        }
+      }
+    }
+    // Continue the canyon beyond the hydraulic patch to close the horizon.
+    for (int j = -86; j < 86; ++j) {
+      for (int i = -86; i < 86; ++i) {
+        if (i >= -40 && i < 40 && j >= -40 && j < 40) {
+          continue;
+        }
+        auto cliff = [step](int u, int v) {
+          double x = u * .119, y = v * .119;
+          double d = std::max(std::abs(x), std::abs(y)) - 4.76;
+          double z = std::min(4., 1.4 * d) + .46 * std::sin(2 * x + 3 * y) +
+                     .34 * std::sin(4 * y - 2 * x) + .12 * std::cos(16 * x + y) +
+                     .12 * std::sin(21 * y);
+          if (u <= -40) {
+            z += .55;
+          }
+          if (std::abs(v) >= 40) {
+            z += 1.75;
+          }
+          return world::Vec3{float(x), float(y), float(z + (x > 0 && step ? -3 : 0))};
+        };
+        auto a = cliff(i, j), b = cliff(i + 1, j), c = cliff(i + 1, j + 1), d = cliff(i, j + 1);
+        double nx = (a.z - b.z + d.z - c.z) / .238, ny = (a.z - d.z + b.z - c.z) / .238;
+        double length = std::hypot(nx, ny, 1);
+        quad(0, {a, b, c, d}, {float(nx / length), float(ny / length), float(1 / length)});
+      }
+    }
+    for (int i = -40; i < 40; ++i) {
+      auto a = .119F * float(i), b = a + .119F;
+      quad(0, {{{-4.75F, a, -2}, {-4.75F, b, -2}, {-4.75F, b, 1.25F}, {-4.75F, a, 1.25F}}},
+           {1, 0, 0});
+      for (float y : {-4.75F, 4.75F}) {
+        quad(0, {{{a, y, -5}, {b, y, -5}, {b, y, 1.85F}, {a, y, 1.85F}}},
+             {0, y > 0 ? -1.F : 1.F, 0});
+      }
+    }
+    if (wall) {
+      quad(0, {{{-15, 3.12F, -10}, {-15, 3.12F, 10}, {15, 3.12F, 10}, {15, 3.12F, -10}}},
+           {0, 1, 0});
+    }
+    nature::WaterGrid grid{side, side, {-4.8, -4.8}, spacing};
+    grid.open_west = grid.open_east = true;
+    if (!water.reset(grid, bed_samples, depth, 0, scene.revision, 1)) {
+      throw std::runtime_error("Invalid reach");
+    }
+  }
+};
+
+struct Trial {
+  platform::GpuLock lock;
+  render::Metrics m;
+  render::Renderer renderer;
+  fs::path root;
+  Json report;
+  std::vector<std::uint32_t> baseline;
+  Clock::time_point edit_start{};
+  Trial(const fs::path& folder, bool validation, unsigned height) : root(folder) {
+    if (!fs::create_directories(root)) {
+      throw std::runtime_error("Use a fresh output directory");
+    }
+    render::Options options;
+    options.validation = validation;
+    options.image_height = height;
+    options.single_sample = true;
+    check(renderer.start(lock, options, m));
+  }
+  void draw(const Reach& reach, render::Rapids effects, unsigned tick, render::Camera camera,
+            render::Readback* image = nullptr, bool taa = false, bool audit = true) {
+    const auto state = reach.water.read();
+    render::Frame frame{reach.scene, camera, tick};
+    frame.water_tier = render::WaterTier::k250;
+    frame.overwash = &state;
+    frame.rapids = effects;
+    frame.water_sill_m = .035F;
+    frame.water_audit = audit;
+    frame.effects.taa = taa;
+    frame.terrain.water_probe = audit;
+    frame.terrain.wind = false;
+    frame.effects.sun_elevation_deg = 51;
+    check(renderer.draw(frame, image));
+  }
+  void still(const Reach& reach, render::Rapids effects, unsigned tick, const std::string& name,
+             render::Camera camera = hero, bool triple = false) {
+    auto start = Clock::now();
+    std::array<Shot, 3> shots{};
+    shots[0].camera = camera;
+    shots[1].camera = rocks;
+    shots[2].camera = lip;
+    auto span = std::span(shots).first(triple ? 3U : 1U);
+    for (auto& shot : span) {
+      draw(reach, effects, tick, shot.camera, &shot.image);
+      shot.gpu_ms = m.gpu_ms;
+      shot.frame_ms = m.frame_ms;
+      shot.visible_draws = m.visible_draws;
+    }
+    if (name == "main") {
+      baseline = shots[0].image.rgba;
+    }
+    if (name == "moved") {
+      if (baseline == shots[0].image.rgba) {
+        throw std::runtime_error("No pixel delta after moving rock");
+      }
+      report["e2e_change_to_window_ms"] =
+          std::chrono::duration<double, std::milli>(Clock::now() - edit_start).count();
+    }
+    auto dir = root / name;
+    (void)write_capture(dir, span,
+                        Json{{"revision", reach.scene.revision},
+                             {"world_hash", reach.scene.world_hash},
+                             {"motion_tick", tick}},
+                        start);
+    if (name == "moved") {
+      report["e2e_change_to_png_ms"] =
+          std::chrono::duration<double, std::milli>(Clock::now() - edit_start).count();
+    }
+    auto& data = shots.front().image;
+    save(dir / "shore.f32", data.shore);
+    save(dir / "flow.f32", data.flow);
+    save(dir / "details.f32", data.whitewater);
+    if (triple) {
+      save(dir / "particles.f32", data.columns);
+      save(dir / "flights.f32", data.flights);
+    }
+  }
+  void movie(bool taa, bool demo) {
+    Reach stream(true, true);
+    render::Readback image;
+    std::ofstream video(root / "frames.rgba", std::ios::binary);
+    std::ofstream mask(root / "mask.u8", std::ios::binary);
+    std::vector<std::uint8_t> moving(std::size_t{1280} * 720);
+    render::Rapids effects{true, true, 1, 1.65F};
+    for (unsigned t = 0; t < 540; ++t) {
+      const int i = static_cast<int>(t) - 60;
+      float pan = float(std::clamp(std::max(120 - i, i - 359), 0, 120)) / 120.F;
+      auto camera = rocks;
+      camera.target.x += .85F * pan;
+      if (demo) {
+        if (i >= 240) {
+          camera = lip;
+        }
+        effects.sediment = std::clamp((float(i) - 60) / 90.F, 0.F, 1.F);
+      }
+      draw(stream, effects, t, camera, i >= 0 ? &image : nullptr, taa, false);
+      if (i < 0) {
+        continue;
+      }
+      bytes(video, image.rgba);
+      if (i >= 120 && i < 360) {
+        for (std::size_t k = 0; k < moving.size(); ++k) {
+          moving[k] = image.ids[k] == 2 && image.terrain[k].reactive
+                          ? 2
+                          : static_cast<std::uint8_t>(image.ids[k] == 6 ? 6 : 0);
+        }
+        bytes(mask, moving);
+      }
+      report["trajectory"].push_back(
+          {i, pan, std::ranges::count(image.ids, 9U), std::ranges::count(image.ids, 10U)});
+    }
+  }
+  void benchmark(std::size_t (*heap)()) {
+    Reach stream(true, true);
+    render::Rapids effects{true, true, 1, 1.65F};
+    auto camera = hero;
+    std::vector<std::array<double, 8>> rows(1800);
+    for (unsigned t = 0; t < 300; ++t) {
+      draw(stream, effects, t, camera, nullptr, true);
+    }
+    check(renderer.collect());
+    check(renderer.collect());
+    std::size_t done = 0;
+    std::uint64_t headroom = ~std::uint64_t{};
+    auto collect = [&] {
+      auto& row = rows.at(done++);
+      row[1] = m.gpu_ms;
+      row[2] = m.field_upload_ms + m.snapshot_ms + m.surface_ms + m.pass_ms[2];
+      row[3] = m.pass_ms[5] + m.pass_ms[6];
+      row[4] = m.prepare_ms;
+      row[5] = m.field_upload_ms;
+      row[6] = m.opaque_ms;
+      row[7] = m.pass_ms[1];
+      headroom = std::min(headroom, m.vram_budget_bytes - m.vram_used_bytes);
+    };
+    auto before = heap();
+    auto start = Clock::now();
+    for (unsigned i = 0; i < 1800; ++i) {
+      auto begin = Clock::now();
+      draw(stream, effects, i + 300, camera, nullptr, true);
+      rows[i][0] = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+      if (i >= 2) {
+        collect();
+      }
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+      check(renderer.collect());
+      collect();
+    }
+    auto elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+    auto allocations = heap() - before;
+    report["setup_calls"] = before;
+    report["heap"] = allocations;
+    report["fps"] = 1800 / elapsed;
+    report["headroom"] = headroom;
+    report["timings_ms"] = rows;
+    render::Readback image;
+    draw(stream, effects, 2100, camera, &image, true);
+    report["active_bands"] = std::ranges::count(image.ids, 9U);
+    report["active_foam"] =
+        std::ranges::count_if(image.whitewater, [](auto c) { return c[0] > .25F; });
+    if (allocations || done != 1800) {
+      throw std::runtime_error("Invalid measured frame loop");
+    }
+  }
+  void proof(bool quick) {
+    const render::Rapids all{true, true, 1, 1.65F};
+    Reach stream(true, true);
+    for (unsigned t = 0; t <= 150; ++t) {
+      if (t == 149) {
+        still(stream, all, t, "prior", hero, true);
+      } else if (t == 150) {
+        still(stream, all, t, "main", hero, true);
+      } else {
+        draw(stream, all, t, hero);
+      }
+    }
+    if (quick) {
+      return;
+    }
+    for (auto name : {"clear", "no-foam", "no-falls", "off", "blocked", "unblocked", "moved"}) {
+      std::string_view label = name;
+      bool occlusion = label == "blocked" || label == "unblocked";
+      edit_start = Clock::now();
+      Reach scene(true, true, label == "blocked", label == "moved" ? .83F : 0.F);
+      auto r = all;
+      if (label == "clear" || label == "off") {
+        r.sediment = 0;
+      }
+      if (label == "no-foam" || label == "off") {
+        r.foam = false;
+      }
+      if (label == "no-falls" || label == "off") {
+        r.falls = false;
+      }
+      auto camera = occlusion ? lip : hero;
+      for (unsigned t = 0; t < 150; ++t) {
+        draw(scene, r, t, camera);
+      }
+      still(scene, r, 150, name, camera);
+    }
+    for (bool stones : {false, true}) {
+      Reach channel(false, stones);
+      render::Rapids r{true, false, 0, 1.65F};
+      for (unsigned t = 0; t < 150; ++t) {
+        draw(channel, r, t, rocks);
+      }
+      still(channel, r, 150, stones ? "rocks" : "open", rocks);
+    }
+    Reach slab(false, false, false, 0, true);
+    const render::Camera gauge{{0, 0, 5}, {.001F, 0, 0}, 47};
+    still(slab, {true, false, 1, 0, false, true}, 0, "silt", gauge);
+    still(slab, {true, false, 0, 0, false, true}, 0, "clean", gauge);
+    Reach ledge(true, false);
+    for (unsigned t = 0; t < 150; ++t) {
+      draw(ledge, all, t, lip);
+    }
+    still(ledge, all, 150, "ledge", lip, true);
+    Reach channel(false, false);
+    render::Rapids tracer{true, false, 0, 1, true};
+    for (unsigned t = 0; t <= 42; ++t) {
+      if (t == 0 || t == 30 || t == 42) {
+        still(channel, tracer, t, "tracer-" + std::to_string(t));
+      } else {
+        draw(channel, tracer, t, hero);
+      }
+    }
+  }
+};
+} // namespace
+int rapids(std::span<char*> args, std::size_t (*heap)()) try {
+  if (args.size() != 4 || std::string_view(args[1]) != "--headless") {
+    return 2;
+  }
+  const std::string_view mode = args[2];
+  bool validate = mode == "proof" || mode == "views";
+  bool film = mode == "movie" || mode == "--no-taa" || mode == "demo";
+  if (!validate && !film && !(mode == "benchmark" && heap)) {
+    return 2;
+  }
+  Trial run(args[3], validate, film ? 720U : mode == "views" ? 540U : 1080U);
+  if (validate) {
+    run.proof(mode == "views");
+  } else if (film) {
+    run.movie(mode != "--no-taa", mode == "demo");
+  } else {
+    run.benchmark(heap);
+  }
+  check(run.renderer.shutdown());
+  const auto& m = run.m;
+  run.report.update(Json{{"mode", mode},
+                         {"binary", binary_hash()},
+                         {"device", m.device},
+                         {"samples", m.samples},
+                         {"taa_frames", m.taa_frames},
+                         {"validation", m.validate_sync},
+                         {"errors", m.validation_errors},
+                         {"warnings", m.validation_warnings},
+                         {"sync", m.sync_errors},
+                         {"peak_bytes", m.peak_bytes},
+                         {"budget_checks", m.budget_checks},
+                         {"frames", m.completed_frames},
+                         {"width", m.render_width},
+                         {"height", m.render_height}});
+  write_report(run.root, run.report);
+  if ((validate && !m.validate_sync) || m.validation_errors || m.validation_warnings ||
+      m.sync_errors) {
+    std::cerr << m.validation_message << '\n';
+    return 3;
+  }
+  std::cout << mode << " frames " << m.completed_frames << '\n';
+  return 0;
+} catch (const Failure& failure) {
+  std::cerr << failure.status.code << " " << failure.what() << '\n';
+  return failure.status.exit_code;
+} catch (const std::exception& e) {
+  std::cerr << e.what() << '\n';
+  return 3;
+}
+} // namespace wind::capture

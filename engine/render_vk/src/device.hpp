@@ -28,7 +28,7 @@ struct Device final {
 
   Metrics& metrics;
   mutable std::mutex diagnostic_mutex;
-  bool loader_ready{}, anisotropy{};
+  bool loader_ready{}, anisotropy{}, extended_storage{}, independent_blend{};
   VkInstance instance{};
   VkDebugUtilsMessengerEXT messenger{};
   VkSurfaceKHR surface{};

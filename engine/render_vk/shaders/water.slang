@@ -132,7 +132,7 @@ float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
     // Near a steep crest, the reflected footprint straddles the horizon.
     // Filter the sky/ground transition over the changing reflected cone.
     if (terrainEnabled(1024) && enabled(4)) {
-        float spread = .16 + .52*input.uv.x;
+        float spread = .16 + .52*(terrainEnabled(65536|262144) ? 0 : input.uv.x);
         sky = lerp(sunlight[10].rgb,upperSky(dir),smoothstep(-spread,spread,dir.z));
     }
     if (!terrainEnabled(8) || !enabled(32) || abs(input.uv.y-camera.mirrorLevel)>.0005) return sky;
@@ -170,8 +170,8 @@ float causticGain(Background bed, float strength, float pixel) {
     if (!terrainEnabled(128) || strength == 0 || elevation <= 0) return 0;
     float2 direction = camera.towardLight.xy / sqrt(1.333*1.333-1+elevation*elevation);
     float2 p = (bed.hit.xy + bed.column*direction)*3.13;
-    float t = wind[0].z;
-    float2 drift = wind[0].xy*t;
+    float t = terrainEnabled(2048) ? wind[1].z : wind[0].z;
+    float2 drift = terrainEnabled(2048) ? float2(t,0) : wind[0].xy*t;
     float2 q = rotatePlane(p) + .27*sin(p.yx*2.7 + float2(1.5,-1.62)*t);
     float modulate = field(.67*q-.16*drift).x;
     q += .094*sin(q.yx*6.2 + float2(-1.83,2.4)*t);
@@ -187,6 +187,27 @@ float causticGain(Background bed, float strength, float pixel) {
 [shader("fragment")]
 Output waterMain(Varying input, out uint mask : SV_Coverage) {
     mask = 0xffffffffu;
+    if (input.id==9 || input.id==10) {
+        float r2 = dot(input.uv,input.uv);
+        if (r2>=1) { mask=0; return (Output)0; }
+        bool mist = input.id==10;
+        float edge = 1-smoothstep(.15,1,r2);
+        float opacity = mist ? (.085+.5*(1-input.emission))*edge*saturate(1+input.metal/.42)
+                            : lerp(.35,.99,smoothstep(.04,.31,input.metal))*smoothstep(0,.085,edge);
+        if(opacity<.012) {mask=0; return (Output)0;}
+        float air = mist ? 1 : smoothstep(0,.62,input.metal);
+        float3 light = skyIrradiance(zenith)+sunlight[9].rgb*camera.towardLight.z;
+        float3 color = lerp(float3(.085,.17,.19),float3(.61,.74,.78),.2+.8*air);
+        float2 ribbon = float2(input.world.y+.24*input.world.x+.02*sin(input.world.z*8),input.metal-wind[1].z);
+        float streak = field(ribbon*float2(7,3)).x+.44*field(ribbon*float2(31,8)).x;
+        float3 shade = color*light*(.26+.68*streak+.11*input.emission)/pi;
+        Output o = (Output)0;
+        o.direct = float4(shade,opacity);
+        o.normals = o.geometry = float4(.5-.5*camera.forward,1);
+        o.albedoRoughness = float4(color,.43);
+        o.id = input.id;
+        return o;
+    }
     if (input.id == 8) {
         float r2 = dot(input.uv,input.uv);
         if (r2>1) { mask = 0; return (Output)0; }
@@ -210,12 +231,34 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     float3 n, geometric = zenith;
     bool disturbed = false;
     float convergence = 0;
+    float froth = 0, sediment = 0;
+    float bend = input.uv.x;
     if (terrainEnabled(1024)) {
         float3 face = cross(ddy(input.world),ddx(input.world));
         geometric = normalize(face.z < 0 ? -face : face);
         n = normalize(input.normal);
         strength = 0;
-        if (input.wetnessOrDepth <= 0) {
+        if (terrainEnabled(65536|262144)) {
+            bend = input.emission;
+            sediment = wind[1].y*(terrainEnabled(524288) ? 1 : input.tangent.z);
+            if(terrainEnabled(65536)) {
+                float2 offset[3] = {input.material.xy,input.material.zw,input.uv};
+                float3 noise = 0;
+                [unroll] for(int k=0;k<3;++k) {
+                    float w = (1-cos(2*pi*(wind[1].x-k/3.)))/3;
+                    float2 xy = input.world.xy+offset[k];
+                    noise += w*(field(9*xy)+.52*field(31*xy)+.18*field(86*xy));
+                }
+                strength = input.tangent.w*shore*(1-smoothstep(.009,.055,pixel));
+                n = normalize(n+float3(noise.yz*.16*strength,0));
+                froth = shore*smoothstep(.21,.98,input.tangent.x*1.36+(noise.x-.85)*1.36*input.tangent.w)
+                        *saturate(input.tangent.x*7);
+            }
+        }
+        // The surface mesh cannot represent two levels at one XY.
+        // Cut the bridging triangle at a discontinuity. Only the live
+        // ballistics should cover the air gap below the crest.
+        if (input.wetnessOrDepth <= 0 || (terrainEnabled(131072) && geometric.z < .15)) {
             mask = 0;
             return (Output)0;
         }
@@ -244,6 +287,8 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     // Scene-linear Beer-Lambert extinction in inverse metres. The solar
     // component also crosses the downwelling leg before reaching the bed.
     float3 sigma = terrainEnabled(64) ? float3(.93,.442,.316) : 0;
+    const float extinction = .69314718*sediment;
+    sigma += extinction;
     float3 T = exp(-sigma * bed.path*fade);
     float down = 1.333 / sqrt(1.333*1.333-1+camera.towardLight.z*camera.towardLight.z);
     float3 sunT = exp(-sigma * down*bed.column*fade);
@@ -257,13 +302,14 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float contrast = 1-smoothstep(.35,1,pixel/wind[290].z);
         gain += clamp(6*focus,-.86,2.4)*fade*contrast*shadow*exp(-.65*bed.column);
     }
-    float3 volume = float3(.022,.076,.073)*(diffuse + beam*camera.towardLight.z*.74)/pi;
+    gain *= exp(-extinction*bed.column);
+    float3 volume = lerp(float3(.022,.076,.073),float3(.18,.15,.087),sediment)*(diffuse + beam*camera.towardLight.z*.74)/pi;
     float3 direct = bed.direct * sunT*T*(1-F)*(1+gain);
     float3 indirect = bed.indirect * T*(1-F);
     // Sky and planar reflection are already directionally occluded. Keep
     // screen-space ground AO off that lobe, especially at the shaded bank.
     direct += volume*(1-T)*(1-F) + F*env;
-    float rough = terrainEnabled(1024) ? sqrt(.082*.082+.084*input.uv.x) : .082+.094*strength;
+    float rough = terrainEnabled(1024) ? sqrt(.082*.082+.084*bend) : .082+.094*strength;
     Material mat = {float3(0),rough,0,n,1};
     direct += directBrdf(mat,v,camera.towardLight,waterF0)*beam*fade;
     if (!terrainEnabled(1024) && terrainEnabled(256) && bed.column < .065) {
@@ -282,11 +328,18 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         direct = lerp(volume,lerp(sunlight[10].rgb,air,trans),pathT);
         indirect = 0;
     }
+    if(terrainEnabled(65536)) {
+        float3 bubbles = float3(.72,.83,.85)*(diffuse+beam*camera.towardLight.z)/pi;
+        direct = lerp(direct,bubbles,froth);
+        indirect *= 1-froth;
+    }
     brushRing(input.world,direct,indirect);
     Output o;
     o.direct = float4(direct,1);
     o.indirect = float4(indirect,0);
     o.albedoRoughness = float4(srgb(input.material.rgb),rough);
+    if (terrainEnabled(65536|262144))
+        o.albedoRoughness = float4(froth,input.tangent.y,sediment,exp(-extinction*bed.column));
     o.normals = float4(n*.5+.5,1);
     o.geometry = float4(geometric*.5+.5,shadow);
     // Sample-zero proof: ID, Fresnel, lower tap relative to pixel, rejected

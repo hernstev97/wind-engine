@@ -123,3 +123,12 @@ For a [windowless comparison](../agents/rendercheck.md#wading-and-current-wind-1
 run `build/release/bin/rendercheck wading --headless proof runs/ford`.
 Compare `flat/view-0/rgb.png` and `rings/view-0/rgb.png` under that
 directory. The robot appears in `boots-65/view-0/rgb.png`.
+
+## Watch a stream split around rocks
+
+Run `build/release/bin/rendercheck rapids --headless views runs/rapids`.
+Open `runs/rapids/main/view-1/rgb.png` for the wake behind the rocks and
+`view-2/rgb.png` for the waterfall. The stream follows the shape of the
+bed. Foam moves downstream and fades. Suspended sediment changes how
+clearly you can see the gravel below it. The [full comparison](../agents/rendercheck.md#rapids-and-cascades-wind-18)
+includes an eight-second film and controls for each effect.

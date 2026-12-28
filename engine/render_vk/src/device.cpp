@@ -191,6 +191,8 @@ void Device::pick_device() {
           families[i].timestampValidBits == 0) {
         continue;
       }
+      independent_blend = features.features.independentBlend == VK_TRUE;
+      extended_storage = features.features.shaderStorageImageExtendedFormats == VK_TRUE;
       anisotropy = features.features.samplerAnisotropy == VK_TRUE;
       physical = candidate;
       properties = props;
@@ -223,6 +225,8 @@ void Device::create_device() {
   vk13.maintenance4 = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
   features.multiDrawIndirect = VK_TRUE;
+  features.independentBlend = independent_blend ? VK_TRUE : VK_FALSE;
+  features.shaderStorageImageExtendedFormats = extended_storage ? VK_TRUE : VK_FALSE;
   features.samplerAnisotropy = anisotropy ? VK_TRUE : VK_FALSE;
   std::vector<const char*> extensions;
   if (surface) {
