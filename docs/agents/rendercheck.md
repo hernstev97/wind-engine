@@ -624,7 +624,14 @@ keeps sub-3 mm films in the volume. Reinitialize on edits. Stone-only chunks
 use material and object ID 6. Placed rocks and terrain share the height test.
 
 The 80 × 80 closed fixture uses 12 cm cells, no wind or foam and a one-second
-half-life. Single-sample 1080p probes compare projected CPU triangle interiors
+half-life. It enables `WaterGrid::damp_wave_fronts` for the incoming bore.
+This adds a conservative flux of half the local gravity-wave speed times
+the reconstructed head jump and face width, only between connected wet
+columns. The correction vanishes at rest and at dry sills. Other grids
+keep their original flux by default. Under water, only the free surface
+gets the glossy air/water lobe. The film on exposed stone retains it.
+
+Single-sample 1080p probes compare projected CPU triangle interiors
 to D32, follow the same shoulder pixels through ticks 0, 70, 210 and 390 and
 test a shifted obstacle at tick 36. The dry and lowered-contact controls
 keep identical geometry. A separate 960 × 540 triple uses 4× MSAA where

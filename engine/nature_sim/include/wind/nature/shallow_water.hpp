@@ -22,6 +22,8 @@ struct WaterGrid {
   double drag_per_s{0.7}, evaporation_m_s{};
   double waterfall_drop_m{0.75}, waterfall_min_m3_s{1e-5};
   bool open_west{}, open_east{}, open_south{}, open_north{};
+  // Optional conservative numerical diffusion for steep, resolved bores.
+  bool damp_wave_fronts{};
 };
 
 struct WaterfallEmitter {

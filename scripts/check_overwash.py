@@ -163,6 +163,16 @@ def check(root):
     xray(after.path, png(after.path/"rgb.png"), after.depth, None).save(root/"xray_sheet.png")
     scores = np.zeros((H, W))
     scores[sel] = delta
+    # Show a patch entirely inside the very same released material on
+    # every row. Do not rank isolated pixels next to the moving shoreline.
+    stable = np.zeros((H, W), dtype=np.int32)
+    stable[sel] = 1
+    total = np.pad(stable.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    count = total[96:, 144:] - total[:-96, 144:] - total[96:, :-144] + total[:-96, :-144]
+    interior = np.zeros_like(stable, dtype=bool)
+    interior[48:H-47, 72:W-71] = count == 96*144
+    scores[~interior] = 0
+    require(scores.max() >= .08, "no stable loupe patch")
     cells = []
     for name, s in (("Dry", dry), ("Exposed", after), ("Three half-lives", late)):
         for channel in ("rgb", "roughness"):

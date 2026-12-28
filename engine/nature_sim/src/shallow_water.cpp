@@ -161,7 +161,14 @@ void ShallowWater::transport(double dt) noexcept {
       // Semi-implicit Manning drag for a wide channel, hydraulic radius ~ depth.
       u = clean(trial / (drag + friction * std::abs(trial) / (h * std::cbrt(h))));
     }
-    const double q = dx * h * u;
+    double q = dx * h * u;
+    if (grid_.damp_wave_fronts && std::min(a, b) >= mobile_depth_m) {
+      // Diffuse the reconstructed free-surface jump across a shared wet
+      // face. Equal levels and dry sills have zero correction. The donor
+      // loses at most another 0.5*c*h, inside the existing |u|+c bound.
+      const double c = std::sqrt(gravity_m_s2 * std::max(a, b));
+      q += .5 * dx * c * (a - b);
+    }
     speed_[out][i] = u;
     speed_[back][j] = -u;
     flux_[out][i] = q;

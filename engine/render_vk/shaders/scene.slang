@@ -116,8 +116,12 @@ void displace(int2 at, inout Varying result) {
     float z = column.x+column.y;
     if (column.y <= 0) {
         // Extend the free surface into the bank, never up a dry cliff.
-        float count = l.y+r.y+b.y+t.y;
-        float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y)/max(1,count);
+        // Include both diagonal neighbours connected by grid edges. A
+        // four-neighbour stencil leaves spikes at diagonal shore crossings.
+        float2 sw = surfaceSample(at-1,last);
+        float2 ne = surfaceSample(at+1,last);
+        float count = l.y+r.y+b.y+t.y+sw.y+ne.y;
+        float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y+sw.x*sw.y+ne.x*ne.y)/max(1,count);
         z = min(column.x-.01, count>0 ? level : column.x-.01);
     }
     result.world.z = wind[0].w + z;
@@ -125,6 +129,10 @@ void displace(int2 at, inout Varying result) {
     float2 slope = float2((r.x-z)*r.y-(l.x-z)*l.y, (t.x-z)*t.y-(b.x-z)*b.y);
     slope /= max(1,float2(l.y+r.y,b.y+t.y))*wind[0].z;
     result.normal = normalize(float3(-slope,1));
+    // Unresolved slope spread at a hydraulic jump, in radians for small
+    // slopes. Do not mix dry cliff samples into the water highlight.
+    float2 bend = float2((r.x+l.x-2*z)*r.y*l.y,(t.x+b.x-2*z)*t.y*b.y);
+    result.uv.x = min(1,length(bend)/wind[0].z);
 }
 
 [shader("vertex")]
@@ -223,12 +231,13 @@ void dressedTimber(Varying input, inout Material mat) {
 
 // Interpolate the same triangle diagonal as the indexed surface. Exclude
 // never-wetted corners from the contact plane, even on a steep face.
-float3 contact(int2 at) {
+float4 contact(int2 at) {
     float4 cell = shoreField.Load(int3(at,0));
-    return float3(cell.z,cell.w,1) * (cell.w > 0 ? 1 : 0);
+    return float4(cell.z,cell.w,1,cell.y) * (cell.w > 0 ? 1 : 0);
 }
 
-float shoreFilm(float3 p) {
+float shoreFilm(float3 p, out float immersed) {
+    immersed = 0;
     float4 grid = wind[0];
     float2 q = (p.xy-grid.xy)/grid.z-.5;
     uint w,h;
@@ -236,9 +245,13 @@ float shoreFilm(float3 p) {
     if (any(q<0) || any(q>float2(w-1,h-1))) return 0;
     int2 a = min(int2(q),int2(w-2,h-2));
     float2 f = q-float2(a);
-    float3 history = contact(a)*(1-max(f.x,f.y)) + contact(a+1)*min(f.x,f.y)
+    float4 history = contact(a)*(1-max(f.x,f.y)) + contact(a+1)*min(f.x,f.y)
         + contact(a+(f.x>f.y ? int2(1,0) : int2(0,1)))*abs(f.x-f.y);
-    return (p.z-grid.w-.001)*history.z <= history.x ? history.y : 0;
+    float head = history.x-(p.z-grid.w)*history.z;
+    // A submerged bed has no second glossy air/water interface. Keep
+    // the darkening and the contact record as the free surface recedes.
+    immersed = smoothstep(.003,.035,min(head,history.w));
+    return head >= -.001*history.z ? history.y : 0;
 }
 
 Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
@@ -295,10 +308,11 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
     }
     if (terrainEnabled(1024) && terrainEnabled(4) &&
         (input.id == 1 || input.id == 6 || input.tangent.w < -3.5 || abs(input.tangent.w)==1)) {
-        float film = shoreFilm(input.world);
+        float immersed;
+        float film = shoreFilm(input.world,immersed);
         wet = max(wet, film);
         mat.base *= 1-.64*film;
-        mat.rough = lerp(mat.rough, min(mat.rough,.135),film);
+        mat.rough = lerp(mat.rough, min(mat.rough,.135),film*(1-immersed));
     }
     if (!frontFace) {
         n = -n;

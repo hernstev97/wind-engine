@@ -17,12 +17,12 @@ double bottom(double x, double y, double shift) {
       .016 * std::sin(12 * x + 3 * u) * std::cos(9 * u) + .009 * std::sin(25 * u + 6 * x);
   const double ledge = std::hypot((x + .16 * u) * .98, (u - .1 + .17 * x) * .67) +
                        .065 * std::sin(6 * u + 2 * x) + .035 * std::cos(10 * x - 3 * u);
-  const double shelf = .178 - .132 * x - .055 * u - std::max(0., ledge - .69) * 1.65;
+  const double shelf = .178 - .155 * x - .072 * u - std::max(0., ledge - .69) * 1.65;
   const double summit =
       1.14 - .58 * std::abs(x - .18) - .34 * std::abs(u + .66) +
       .06 * std::sin(7 * x + u) * std::cos(9 * u) -
       2.05 * std::max(0., std::hypot(x - .23 + .11 * std::sin(5 * u), u + .68) - .36);
-  const double rock = std::max(shelf, summit) + .45 * ripples;
+  const double rock = std::max(shelf, summit) + .18 * ripples;
   const double bank =
       .96 - 1.6 * (4.8 - std::max(std::abs(x), std::abs(y))) + .12 * std::sin(4 * y + 2 * x);
   const double ridge = .85 - 2.6 * std::abs(std::hypot(x - 2.8, y + 1.6) - .91);
@@ -57,13 +57,19 @@ Basin::Basin(int shift) {
       const double x = origin + (i + .5) * spacing, y = origin + (j + .5) * spacing;
       const auto p = point(x, y, offset);
       bed.push_back(p.z);
-      const double pulse =
-          x < -1.45 ? 1.14 * std::exp(-square((x + 2.55) / .59) - square((y - .36) / 2.3)) : 0;
+      // Resolve the initial gradient over several cells. A hard step in
+      // the incident pulse steepens into a one-cell bore before impact.
+      const double fade = std::clamp((-x - .95) / .96, 0., 1.);
+      const double pulse = .78 * fade * fade * (3 - 2 * fade) *
+                           std::exp(-square((x + 2.55) / .85) - square((y - .36) / 2.3));
       depth.push_back(std::hypot(x - 2.8, y + 1.6) < .91 ? 0 : std::max(0., pulse - p.z));
       if (i + 1 == side || j + 1 == side) {
         continue;
       }
-      const bool rock = std::abs(x) < 1.55 && std::abs(y - offset) < 1.95;
+      // Meet the surrounding terrain on the steep, already rocky flank.
+      // Assigning the flat basin floor to the stone makes its rectangular
+      // chunk boundary visible through the refracted water.
+      const bool rock = p.z > -.26F && std::abs(x) < 1.45 && std::abs(y - offset) < 1.91;
       auto& mesh = *chunks[rock ? 0U : x < -1.55 ? 1U : y < 0 ? 2U : 3U];
       const auto k = static_cast<std::uint32_t>(mesh.positions.size());
       for (const auto& [dx, dy] :
@@ -78,6 +84,7 @@ Basin::Basin(int shift) {
     }
   }
   nature::WaterGrid grid{side, side, {origin, origin}, spacing};
+  grid.damp_wave_fronts = true;
   grid.drag_per_s = .53;
   grid.manning_s_m13 = .012;
   if (!water.reset(grid, bed, depth, 0, scene.revision, half_life_ticks * nature::step_s)) {
