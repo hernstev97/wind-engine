@@ -11,7 +11,8 @@ At `0ad1066`, the [working components](status.md) cover three parts of this goal
   has 106,120 packed instances.
 - **WIND-8** delivered [unit-07](default-robot.md) as a Blender scene, four
   GLBs and five preview sheets. All four files passed Khronos validation with
-  zero errors and zero warnings.
+  zero errors and zero warnings. The [playable base robot](../agents/robot.md) now
+  carries the paired jaws on each palm during walking, sprinting and jumping.
 
 The planning limit is 14 days and 24 hours of hands-on work, with a go/no-go
 review at 12 hours.
@@ -20,7 +21,6 @@ review at 12 hours.
 | --- | --- |
 | Paths, placement and bridge (WIND-5) | Draw a path, place objects and test the six-plank bridge in the viewport. Undo each edit through the shared command history. |
 | Compute grass (WIND-6) | Compare compute results with the CPU reference. Draw at least 25,000 of at least 100,000 valid blades in the close view. At least 90% of visible, untouched blades must bend by 1 cm or more. Check gusts and persistent tracks against a wind-off capture. |
-| Vulkan character (WIND-8) | Load the rigid robot in the engine. Check its scale, mechanical pivots and gripper motion against the [specification](../agents/default-robot-spec.json). |
 | Planned water pass | See the lake bed in shallow water. Check depth-dependent absorption and refraction against the same view with each effect switched off. |
 | Integrated scene (WIND-7) | Edit, save and reopen the 64 × 64 m landscape with a mountain, lake, wet shore, path, scanned rock, moving grass, rolling sphere and a footbridge that can lose a support. Repeat the performance checks in this scene. |
 
@@ -51,7 +51,7 @@ claiming a pass.
 ## Phase 1 — A short playable route
 
 Expand the breakable structure to 12 parts with a reset under two seconds, or
-make the robot a playable explorer. Two outside testers should each finish
+build an exploration route for the robot. Two outside testers should each finish
 the route in three to seven minutes without instructions.
 
 ## Phase 2 — More ways for the world to react

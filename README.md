@@ -7,11 +7,11 @@ through versioned JSON commands and compare the resulting world revisions.
 ## Status
 
 **Phase 0 is in progress.** Terrain, Jolt physics, wind, placement and replay
-run on the CPU without a graphics SDK. The calibration window and three-view
-capture tool share a Vulkan renderer. The [unit-07 character](docs/human/default-robot.md)
-includes a rigid Blender rig and animated glTF assets. Phase 0 still needs an
-interactive five-tool editor, compute grass, character integration and a
-playable scene that brings them together with terrain and physics.
+run on the CPU without a graphics SDK. The editor and three-view capture
+tool share a Vulkan renderer. In the [robot scene](examples/robot/scene.json),
+[unit-07](docs/human/default-robot.md) walks through compute grass and loads
+the wooden planks over the lake. The [windowless replay](docs/agents/robot.md)
+records those contacts alongside color, object IDs and depth.
 
 See [what works today](docs/human/status.md) and the [phase gates](docs/human/roadmap.md).
 
