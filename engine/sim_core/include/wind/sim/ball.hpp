@@ -40,6 +40,10 @@ struct PlankPose {
 [[nodiscard]] Result<ContactReport> diagnose_contacts(const world::Snapshot& source,
                                                       std::span<const BallPose> poses) noexcept;
 
+namespace detail {
+struct Decks;
+}
+
 class BallRun final {
 public:
   static constexpr float radius_m = 0.5F;
@@ -59,8 +63,7 @@ public:
   [[nodiscard]] std::span<const PlankPose> planks() const noexcept;
 
 private:
-  struct Decks;
-  std::unique_ptr<Decks> decks_;
+  std::unique_ptr<detail::Decks> decks_;
   std::unique_ptr<Simulation> sim_;
   std::array<BodyHandle, Simulation::terrain_capacity> ground_;
   BodyHandle sphere_;

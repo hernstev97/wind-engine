@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <wind/world/terrain.hpp>
@@ -39,6 +40,12 @@ class BodyHandle {
   friend class Simulation;
   struct Generation;
   std::weak_ptr<const Generation> generation_;
+
+public:
+  [[nodiscard]] bool same_body(const BodyHandle& other) const noexcept {
+    const auto body = generation_.lock();
+    return body && body == other.generation_.lock();
+  }
 };
 
 // Meters, meters per second and completed physics ticks. Safe to retain after teardown.
@@ -76,6 +83,18 @@ struct SupportContact : ContactImpulse {
   BodyHandle body;
 };
 
+struct SupportHit {
+  world::Vec3 point_m, normal;
+  BodyHandle body;
+  bool terrain{};
+};
+
+struct CharacterStep {
+  BodyState body;
+  double impulse_ns{};
+  bool grounded{};
+};
+
 struct WaterPlane {
   world::Vec3 center_m{};
   float radius_m{};
@@ -106,6 +125,16 @@ public:
   [[nodiscard]] virtual Result<BodyHandle> add_box(Box box) noexcept = 0;
   [[nodiscard]] virtual Result<BodyHandle>
   add_hull(std::span<const world::Vec3> points_m) noexcept = 0;
+  // One Z-up capsule with a queryable kinematic inner body. Its origin is the
+  // base of the lower hemisphere. The solver owns vertical velocity.
+  [[nodiscard]] virtual Status add_character(world::Vec3 base_m, float mass_kg) noexcept = 0;
+  [[nodiscard]] virtual Result<CharacterStep> drive_character(world::Vec3 horizontal_m_s,
+                                                              bool jump) noexcept = 0;
+  [[nodiscard]] virtual std::optional<SupportHit> support_below(world::Vec3 from_m,
+                                                                float range_m) const noexcept = 0;
+  // Fraction of the segment that is unobstructed, excluding the character itself.
+  [[nodiscard]] virtual float sweep_sphere(world::Vec3 from_m, world::Vec3 to_m,
+                                           float radius_m) const noexcept = 0;
   // Change the existing support in place. A second release is an error.
   [[nodiscard]] virtual Status release_box(const SupportContact& contact) noexcept = 0;
   [[nodiscard]] virtual Status remove(const BodyHandle& handle) noexcept = 0;

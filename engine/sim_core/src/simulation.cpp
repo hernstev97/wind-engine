@@ -12,14 +12,21 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
+#include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -171,6 +178,7 @@ struct Simulation::Impl final : Simulation {
   JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
   JPH::TempAllocatorImpl scratch{constraint_bytes + std::size_t{4} * 1024U * 1024U};
   JPH::PhysicsSystem physics;
+  std::unique_ptr<JPH::CharacterVirtual> character;
   std::array<std::shared_ptr<const BodyHandle::Generation>, body_capacity> bodies;
   std::uint64_t tick{};
   bool invalid{};
@@ -199,6 +207,7 @@ struct Simulation::Impl final : Simulation {
   }
 
   ~Impl() override {
+    character.reset();
     for (const auto& body : bodies) {
       if (body) {
         destroy(body->id);
@@ -424,6 +433,143 @@ struct Simulation::Impl final : Simulation {
     return add(settings, JPH::EActivation::DontActivate);
   } catch (...) {
     return {{}, {Error::initialization, "Failed to allocate support"}};
+  }
+
+  [[nodiscard]] Status add_character(world::Vec3 base_m, float mass_kg) noexcept override try {
+    if (invalid || character || !valid(base_m) || !(mass_kg >= 1 && mass_kg <= 1000) ||
+        physics.GetNumBodies() >= body_capacity) {
+      return {Error::initialization, "Invalid character or no free body slot"};
+    }
+    constexpr float radius_m = .188F, half_m = .265F;
+    JPH::CapsuleShapeSettings capsule(half_m, radius_m);
+    capsule.SetEmbedded();
+    JPH::RotatedTranslatedShapeSettings upright(
+        {0, 0, half_m + radius_m},
+        JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::DegreesToRadians(90)), &capsule);
+    upright.SetEmbedded();
+    const auto shape = upright.Create();
+    if (shape.HasError()) {
+      return {Error::initialization, "Invalid capsule"};
+    }
+    JPH::CharacterVirtualSettings settings;
+    settings.mUp = JPH::Vec3::sAxisZ();
+    settings.mSupportingVolume = {settings.mUp, -radius_m};
+    settings.mShape = settings.mInnerBodyShape = shape.Get();
+    settings.mInnerBodyLayer = moving;
+    settings.mMass = mass_kg;
+    settings.mCharacterPadding = .003F;
+    settings.mPredictiveContactDistance = .023F;
+    settings.mEnhancedInternalEdgeRemoval = true;
+    // A sphere on a slope touches away from the vertical centre line.
+    // Start tangent to the plane instead of depenetrating downhill.
+    if (const auto floor = support_below({base_m.x, base_m.y, base_m.z + .1F}, .2F);
+        floor && floor->normal.z > .5F) {
+      base_m.z += (radius_m + settings.mCharacterPadding) * (1 / floor->normal.z - 1);
+    }
+    character = std::make_unique<JPH::CharacterVirtual>(&settings, physical(base_m),
+                                                        JPH::Quat::sIdentity(), &physics);
+    if (character->GetInnerBodyID().IsInvalid()) {
+      character.reset();
+      return {Error::capacity, "Could not install character body"};
+    }
+    character->RefreshContacts({}, {}, {}, {}, scratch);
+    return {};
+  } catch (...) {
+    character.reset();
+    return {Error::initialization, "Could not allocate character"};
+  }
+
+  [[nodiscard]] std::optional<SupportHit> support_below(world::Vec3 from,
+                                                        float range) const noexcept override {
+    if (invalid || !valid(from) || !(range > 0 && range <= 65504)) {
+      return {};
+    }
+    JPH::RRayCast ray(physical(from), {0, 0, -range});
+    JPH::RayCastResult hit;
+    const JPH::IgnoreSingleBodyFilter skip(character ? character->GetInnerBodyID() : JPH::BodyID{});
+    if (!physics.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, skip)) {
+      return {};
+    }
+    const JPH::BodyLockRead lock(physics.GetBodyLockInterface(), hit.mBodyID);
+    if (!lock.Succeeded() || !lock.GetBody().IsStatic()) {
+      return {};
+    }
+    const auto p = ray.GetPointOnRay(hit.mFraction);
+    const auto n = lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, p);
+    const auto& body = bodies[hit.mBodyID.GetIndex()];
+    BodyHandle handle;
+    handle.generation_ = body;
+    return SupportHit{vector(p), vector(n), handle, body->chunk_id.has_value()};
+  }
+
+  [[nodiscard]] float sweep_sphere(world::Vec3 from, world::Vec3 to,
+                                   float radius) const noexcept override {
+    if (invalid || !valid(from) || !valid(to) || !(radius >= .01F && radius <= 32)) {
+      return 0;
+    }
+    JPH::SphereShape sphere(radius);
+    sphere.SetEmbedded();
+    const auto cast = JPH::RShapeCast::sFromWorldTransform(
+        &sphere, JPH::Vec3::sReplicate(1), JPH::RMat44::sTranslation(physical(from)),
+        physical(to) - physical(from));
+    JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+    const JPH::IgnoreSingleBodyFilter skip(character ? character->GetInnerBodyID() : JPH::BodyID{});
+    physics.GetNarrowPhaseQuery().CastShape(cast, {}, physical(from), hit, {}, {}, skip);
+    return hit.HadHit() ? std::clamp(hit.mHit.mFraction, 0.0F, 1.0F) : 1.0F;
+  }
+
+  [[nodiscard]] Result<CharacterStep> drive_character(world::Vec3 horizontal,
+                                                      bool jump) noexcept override try {
+    if (!character || !valid(horizontal) || horizontal.z != 0 || invalid) {
+      return {{}, {Error::update, "Invalid character step"}};
+    }
+    const UsePool scope(pool);
+    constexpr float dt = 1.0F / ticks_per_second;
+    const auto gravity = physics.GetGravity();
+    auto& actor = *character;
+    const auto was = actor.GetPosition();
+    const bool supported = actor.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+    const bool launch = jump && supported;
+    // Keep the intended horizontal distance on inclines. Gravity acts once per tick.
+    const auto n = actor.GetGroundNormal();
+    auto velocity = physical(horizontal);
+    const float fall = supported ? 0.0F : actor.GetLinearVelocity().GetZ();
+    const float climb = supported && n.GetZ() > .5F ? -n.Dot(velocity) / n.GetZ() : 0;
+    if (supported && !launch) {
+      // Static friction cancels the downhill component of gravity. Keep
+      // the normal component so that Jolt still solves the support.
+      velocity.SetZ(climb);
+      velocity += n * (gravity.Dot(n) * dt);
+    } else {
+      // Midpoint velocity integrates the first free-flight interval.
+      velocity.SetZ(launch ? 2.45F + gravity.GetZ() * dt * .5F : fall + gravity.GetZ() * dt);
+    }
+    actor.SetLinearVelocity(velocity);
+    JPH::CharacterVirtual::ExtendedUpdateSettings stairs;
+    stairs.mStickToFloorStepDown = {0, 0, launch ? 0.0F : -.15F};
+    stairs.mWalkStairsStepUp = {0, 0, .15F};
+    stairs.mWalkStairsMinStepForward = .012F;
+    actor.ExtendedUpdate(dt, gravity, stairs, {}, {}, {}, {}, scratch);
+    // ExtendedUpdate skips its downward sweep on an upward edge exit.
+    // A convex joint between two boards can lift the capsule a few mm.
+    // Reacquire support only through a real sweep, never during a jump.
+    if (supported && !launch && !actor.IsSupported() && actor.GetPosition().GetZ() > was.GetZ()) {
+      actor.StickToFloor({0, 0, -.015F}, {}, {}, {}, {}, scratch);
+    }
+    if (auto result = step(); !result) {
+      return {{}, result};
+    }
+    const auto at = actor.GetPosition();
+    const bool grounded =
+        !launch && actor.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+    // The virtual character cancels the falling momentum on landing. Route
+    // this reaction and the supported weight to the planted feet exactly once.
+    const double impulse =
+        grounded ? actor.GetMass() * (std::max(0.0F, -fall) - gravity.GetZ() * dt) : 0;
+    return {{{vector(at), vector((at - was) / dt), tick, true}, impulse, grounded}};
+  } catch (...) {
+    invalid = true;
+    return {{}, failed};
   }
 
   [[nodiscard]] Status release_box(const SupportContact& contact) noexcept override try {
