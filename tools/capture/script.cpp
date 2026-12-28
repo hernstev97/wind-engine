@@ -9,11 +9,11 @@ namespace wind::capture {
 namespace {
 
 std::string_view action_name(Action action) {
-  constexpr std::array names{"none",           "close",       "cancel_close", "save_close",
-                             "discard_close",  "play_stop",   "undo",         "redo",
-                             "next_view",      "set_view",    "save_view",    "camera",
-                             "toggle_shadows", "toggle_gtao", "toggle_gpu",   "preview",
-                             "commit",         "cancel",      "save",         "repro"};
+  constexpr std::array names{
+      "none",           "close",       "cancel_close", "save_close", "discard_close", "play_stop",
+      "undo",           "redo",        "next_view",    "set_view",   "save_view",     "camera",
+      "toggle_shadows", "toggle_gtao", "toggle_grass", "toggle_gpu", "preview",       "commit",
+      "cancel",         "save",        "repro"};
   static_assert(names.size() == static_cast<unsigned>(Action::repro) + 1);
   return names.at(static_cast<unsigned>(action));
 }
@@ -179,6 +179,23 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
            {"ipc_changes", session.ipc_changes},
            {"diagnostic", session.diagnostic},
            {"camera_pose", pose(session.cameras[session.selected])}};
+  if (session.config.terrain.grass) {
+    const auto& active = session.brush ? session.brush_preview : session.preview;
+    const auto p = active.pose.body.position;
+    const auto hit = active.ground.point_m;
+    row["grass"] = grass_counts(session.metrics.grass);
+    if (active.grass) {
+      const auto view = active.grass->read();
+      row["meadow"] = {{"columns", view.grid.columns},
+                       {"rows", view.grid.rows},
+                       {"origin_m", {view.grid.origin_m.x, view.grid.origin_m.y}},
+                       {"cell_m", view.grid.cell_m},
+                       {"tick", view.tick}};
+    }
+    row["ball_position_m"] = {p.x, p.y, p.z};
+    row["contact_m"] = {hit.x, hit.y, hit.z};
+    row["impulse_ns"] = active.ground.impulse_ns;
+  }
   row["fracture_ticks"] = Json::array();
   for (const auto& beam : session.preview.planks()) {
     if (beam.fracture_tick) {
@@ -207,6 +224,8 @@ void Script::record(const Session& session, const world::Snapshot& visible,
   if (live_) {
     snapshot(folder_, frame_, pixels);
   }
+  const auto& active = session.brush ? session.brush_preview : session.preview;
+  const auto depth = active.grass ? active.grass->read().depth_m : std::span<const float>{};
   video_.frame(pixels);
   layouts_ << (frame_ ? ",\n" : "") << layout_frame(layout, frame_, cursor.clipped).dump();
   clipped_ += cursor.clipped;
@@ -226,7 +245,7 @@ void Script::record(const Session& session, const world::Snapshot& visible,
     if (!step.capture.empty()) {
       const auto dir = folder_ / step.capture;
       fs::create_directory(dir);
-      row["hashes"] = write_editor_frame(dir, config_.gpu.image_height, pixels, scene);
+      row["hashes"] = write_editor_frame(dir, config_.gpu.image_height, pixels, scene, depth);
       const auto data = row.dump() + "\n";
       require(world::save_atomic(dir / "report.json", data));
     }
@@ -239,7 +258,7 @@ void Script::record(const Session& session, const world::Snapshot& visible,
   if (last || !status_) {
     visible_revision_ = visible.revision;
     visible_hash_ = visible.world_hash;
-    hashes_ = write_editor_frame(folder_, config_.gpu.image_height, pixels, scene);
+    hashes_ = write_editor_frame(folder_, config_.gpu.image_height, pixels, scene, depth);
   }
   ++frame_;
 }

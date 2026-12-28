@@ -1,6 +1,8 @@
 #include "scene_pass.hpp"
 
 #include "error.hpp"
+#include "shaders/grassCompact.hpp"
+#include "shaders/grassCull.hpp"
 
 #include <algorithm>
 #include <array>
@@ -89,8 +91,8 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu) {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline :
-       {shade_, sun_, reflect_, cull_, sky_pipeline_, projection_, ao_, composite_}) {
+  for (auto pipeline : {shade_, sun_, reflect_, cull_, sky_pipeline_, projection_, ao_, composite_,
+                        grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -157,13 +159,15 @@ void ScenePass::init(const Options& options) {
 }
 
 void ScenePass::prepare(const Frame& frame, bool capture) {
+  const bool grass = frame.meadow && !frame.meadow->instances().empty();
   if (capture && !staging.handle) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   if (mesh_ && mesh_->model == frame.model && mesh_->hash == frame.snapshot.world_hash &&
       mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
       mesh_->paths == frame.terrain.paths && mesh_->crossings == frame.terrain.crossings &&
-      mesh_->bridges == frame.terrain.bridges) {
+      mesh_->bridges == frame.terrain.bridges && bool(mesh_->grass) == grass &&
+      (!grass || mesh_->grass->direct == frame.terrain.direct_grass)) {
     return;
   }
   // The old resources stay valid until all allocations and uploads succeed.
@@ -235,6 +239,23 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   } else if (!next->mirror_level) {
     mirror_.reset();
   }
+  if (grass) {
+    if (!grass_draw_) {
+      graphics_pipeline(Pass::grass, grass_draw_);
+    }
+    if (!grass_shadow_) {
+      graphics_pipeline(Pass::grass_shadow, grass_shadow_);
+    }
+    if (!frame.terrain.direct_grass) {
+      if (!grass_cull_) {
+        grass_cull_ = compute_pipeline("grassCull", spirv::grassCull);
+      }
+      if (!grass_compact_) {
+        grass_compact_ = compute_pipeline("grassCompact", spirv::grassCompact);
+      }
+    }
+    next->grass = std::make_unique<GrassBuffers>(gpu, *frame.meadow, frame.terrain.direct_grass);
+  }
   bind_mesh(*next);
   mesh_ = std::move(next);
 }
@@ -249,6 +270,9 @@ void ScenePass::render_depth() const {
   vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sun_);
   // Camera-frustum culling would discard off-screen casters.
   vkCmdDraw(gpu.cmd, mesh_->caster_vertices, 1, 0, 0);
+  if (mesh_->grass) {
+    mesh_->grass->shadows(grass_shadow_);
+  }
   vkCmdEndRendering(gpu.cmd);
 }
 
@@ -323,6 +347,11 @@ void ScenePass::render_scene(bool capture, bool gtao) const {
   } else {
     draw(0, mesh_->caster_draws);
   }
+  if (mesh_->grass) {
+    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 9);
+    mesh_->grass->draw(grass_draw_);
+    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 10);
+  }
   vkCmdEndRendering(gpu.cmd);
 }
 
@@ -372,6 +401,13 @@ void ScenePass::post_process(bool gtao) {
 void ScenePass::record(const Frame& frame, bool capture) {
   auto view = view_constants(frame, mesh_->draw_count, mesh_->relief);
   view.image_height = extent.height;
+  gpu.metrics.grass = {};
+  if (mesh_->grass) {
+    if (frame.terrain.transmission) {
+      view.terrain_flags |= 16U;
+    }
+    mesh_->grass->prepare(view, *frame.meadow, capture);
+  }
   if (capture) {
     view.features |= 64U;
   }
@@ -401,7 +437,8 @@ void ScenePass::record(const Frame& frame, bool capture) {
     mesh_->poses.upload(std::as_bytes(std::span(mesh_->transforms)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
-  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, Metrics::pass_count + 1);
+  gpu.time_grass = mesh_->grass != nullptr;
+  vkCmdResetQueryPool(gpu.cmd, gpu.times, 0, Device::query_count);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, gpu.times, 0);
   vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
   if (mesh_->transfer) {
@@ -425,6 +462,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
                           nullptr);
   lighting_tables(view);
+  if (mesh_->grass) {
+    mesh_->grass->upload();
+  }
   dispatch(cull_, (mesh_->draw_count + 63) / 64, 1);
   buffer_barrier(gpu.cmd, mesh_->commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -432,6 +472,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
                  VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_HOST_READ_BIT);
 
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 1);
+  if (mesh_->grass) {
+    mesh_->grass->cull(grass_cull_, grass_compact_, capture);
+    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 8);
+  }
   constexpr VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(gpu.cmd, 0, 1, &mesh_->vertices.handle, &offset);
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0,
@@ -481,7 +525,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
   }
 }
 
-void ScenePass::finish(Readback* output) {
+void ScenePass::finish(const Frame& frame, Readback* output) {
   mesh_->transfer.reset();
   if (mesh_->texture) {
     mesh_->texture->transfer.reset();
@@ -502,11 +546,26 @@ void ScenePass::finish(Readback* output) {
     }
   }
   if (!output) {
+    if (mesh_->grass) {
+      mesh_->grass->finish(*frame.meadow, nullptr);
+    }
     return;
   }
   staging.invalidate();
   read_plane(staging, 0, output->rgba);
   read_plane(staging, 1, output->ids);
+  if (mesh_->grass) {
+    mesh_->grass->finish(*frame.meadow, output);
+  } else {
+    output->grass = {};
+    output->grass_ids.clear();
+    output->grass_rows.clear();
+    output->grass_tips.clear();
+    output->grass_drawn.clear();
+    output->grass_reference.clear();
+    output->grass_detail_drawn.clear();
+    output->grass_detail_reference.clear();
+  }
   // Placement IDs always have bit 30 set. The two fixed surface IDs leave
   // room for sample-matched diagnostics without a seventh MSAA attachment.
   output->terrain.clear();

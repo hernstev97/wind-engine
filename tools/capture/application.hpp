@@ -28,6 +28,7 @@ enum class Action : std::uint8_t {
   camera,
   toggle_shadows,
   toggle_gtao,
+  toggle_grass,
   toggle_gpu,
   preview,
   commit,
@@ -55,6 +56,9 @@ struct State {
   const placement::Layout* layout{};
   std::size_t fractures{};
   double bend_mm{};
+  bool grass{};
+  std::size_t roots{};
+  float max_depth_mm{};
 };
 
 // Values from the last submitted overlay, for live clients and window QA.
@@ -81,5 +85,7 @@ public:
   virtual void close() noexcept = 0;
 };
 
-int run(std::span<char*> args, Editor* editor) noexcept;
+// Only the separately linked heap probe provides a counter.
+using AllocationCounter = std::size_t (*)() noexcept;
+int run(std::span<char*> args, Editor* editor, AllocationCounter counter = nullptr) noexcept;
 } // namespace wind::capture

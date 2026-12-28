@@ -397,7 +397,7 @@ void Controls::tools() {
                     : panel_ == Panel::path     ? 257
                     : panel_ == Panel::place    ? 257
                     : panel_ == Panel::camera   ? 176
-                    : panel_ == Panel::lighting ? 120
+                    : panel_ == Panel::lighting ? 148
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
   ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
@@ -446,6 +446,12 @@ void Controls::tools() {
     if (checkbox("GTAO", ao)) {
       send(Action::toggle_gtao);
     }
+    ImGui::BeginDisabled(state_.playing || state_.preview);
+    bool grass = state_.grass;
+    if (checkbox("Gras", grass)) {
+      send(Action::toggle_grass);
+    }
+    ImGui::EndDisabled();
     ImGui::EndDisabled();
   } else {
     // Window size and content must agree even on the switching frame.
@@ -539,6 +545,8 @@ void Controls::status() {
     begin("Hinweis", flags);
     if (state_.paused) {
       draw_text(amber, "Standbild   |   Undo und Redo aktiv");
+    } else if (state_.playing && state_.grass && !state_.fractures && state_.bend_mm == 0) {
+      draw_text(mint, "%zu Halme   |   Spur max. %.0f mm", state_.roots, state_.max_depth_mm);
     } else if (state_.playing && has_bridge()) {
       if (state_.fractures) {
         const auto count = std::ranges::count(state_.scene->placements, "timber-bridge",
@@ -558,6 +566,8 @@ void Controls::status() {
       draw_text(mint, "%.*s", static_cast<int>(state_.notice.size()), state_.notice.data());
     } else if (state_.playing) {
       draw_text(muted, "Leertaste zum Stoppen   |   Rechts drehen");
+    } else if (state_.grass) {
+      draw_text(muted, "%zu Halme   |   Play starten", state_.roots);
     } else if (has_bridge() && state_.ball) {
       draw_text(muted, "Orange = Sollbruch   |   Play starten");
     } else {

@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numeric>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -39,6 +41,16 @@ float distance(world::Vec3 a, world::Vec3 b) {
   return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
+// Conservative horizontal clearance from the entire strip supporting the deck.
+// Only a route that stays outside this strip can claim an unloaded bridge.
+float clearance(const world::Placement& deck, world::Vec3 center) {
+  const auto dx = deck.end.x - deck.position.x, dy = deck.end.y - deck.position.y;
+  const auto distance =
+      std::abs((center.x - deck.position.x) * dy - (center.y - deck.position.y) * dx) /
+      std::hypot(dx, dy);
+  return distance - placement::deck_half_width_m - placement::ball_radius_m;
+}
+
 void active(bool condition) {
   if (!condition) {
     throw Failure{{3, "INACTIVE_MOTION", "Expected a visible rolling body at 1080p", {}, {}}};
@@ -47,36 +59,47 @@ void active(bool condition) {
 } // namespace
 
 Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Frame frame,
-               bool validation) {
+               bool validation, AllocationCounter counter) {
   active(frame.snapshot.playing);
-  // One warmup lap, then six complete downhill runs. Build colliders up front
-  // so the loop never seeks, samples a tape or recooks a mesh between laps.
+  const auto initial_calls = counter ? counter() : 0U;
+  std::size_t setup_calls = 0, allocated = 0, sampled = 0;
+  // The meadow needs a full 600 ticks per run for the downhill pass and
+  // the return. Keep 300 warmup frames and 1,800 measured frames for both
+  // workloads. Prepare colliders up front so no lap seeks or recooks a mesh.
+  const std::size_t route = frame.terrain.grass ? 2 * lap : lap;
+  const std::size_t previews_needed = validation ? 1 : 1 + lap * runs / route;
   std::array<Playback, runs + 1> previews;
-  for (auto& preview : previews) {
-    checked(preview.load(frame.snapshot, 0));
+  for (auto& preview : std::span(previews).first(previews_needed)) {
+    checked(preview.load(frame.snapshot, 0, frame.terrain));
     active(preview.has_ball());
   }
   const auto id = previews[0].id;
   const auto origin = previews[0].pose.body.position;
   render::Readback first, last;
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
+  Series grass_cull{}, grass_draw{}, grass{};
+  Series ball_x{}, ball_y{}, ground_impulse{};
+  std::array<std::uint32_t, lap * runs> drawn{};
   std::array<Series, render::Metrics::pass_count> passes{};
   unsigned moved = 0, spikes = 0;
   const auto deck =
       std::ranges::find(frame.snapshot.placements, "timber-bridge", &world::Placement::prefab);
   const bool bridge = deck != frame.snapshot.placements.end();
+  float min_clearance = std::numeric_limits<float>::max();
   std::array<std::uint64_t, runs + 1> fractures{};
   std::array<double, runs + 1> sag{}, drop{};
   const auto initial_z =
       bridge ? previews[0].planks()[placement::weak_plank].body.position.z : 0.0F;
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
-  for (std::size_t r = 0; r < previews.size(); ++r) {
+  for (std::size_t r = 0; r < previews_needed; ++r) {
     auto& preview = previews[r];
     if (r == 1) {
       started = Clock::now();
     }
-    for (std::size_t tick = 0; tick < lap; ++tick) {
+    const auto ticks = r == 0 && !validation ? lap : route;
+    for (std::size_t tick = 0; tick < ticks; ++tick) {
+      const auto before = counter ? counter() : 0U;
       const auto begin = Clock::now();
       const auto previous = preview.pose.body.position;
       checked(preview.advance(1));
@@ -84,21 +107,35 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       frame.ball = preview.transform();
       frame.layout = preview.layout.get();
       frame.planks = preview.deck();
+      frame.meadow = preview.meadow();
       frame.motion_tick = tick + 1;
       if (bridge) {
+        if (frame.terrain.grass) {
+          min_clearance = std::min(min_clearance, clearance(*deck, frame.ball.center));
+        }
         const auto& beam = preview.planks()[placement::weak_plank];
         sag[r] = std::max(sag[r], beam.deflection_m * 1000);
         drop[r] = std::max(drop[r], static_cast<double>(initial_z - beam.body.position.z));
       }
       render::Readback* probe = nullptr;
       if (r == 0) {
-        probe = tick == 0 ? &first : (tick + 1 == lap ? &last : nullptr);
+        probe = tick == 0 ? &first : (tick + 1 == ticks ? &last : nullptr);
       }
       checked(renderer.draw(frame, probe));
+      if (counter) {
+        // Exclude the two diagnostic readbacks with owned output planes.
+        // Include all simulation, row interpolation, upload and GPU work.
+        if (r == 0 && tick == 0) {
+          setup_calls = counter() - initial_calls;
+        } else if (!probe) {
+          allocated += counter() - before;
+          ++sampled;
+        }
+      }
       active(metrics.ball_visible && preview.pose.body.active);
       headroom = std::min(headroom, metrics.vram_budget_bytes - metrics.vram_used_bytes);
       if (r > 0) {
-        const auto i = (r - 1) * lap + tick;
+        const auto i = (r - 1) * route + tick;
         gpu[i] = metrics.gpu_ms;
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
           passes[pass][i] = metrics.pass_ms[pass];
@@ -106,6 +143,13 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
         water[i] = metrics.pass_ms[2] + metrics.pass_ms[3];
         main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
         post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
+        grass_cull[i] = metrics.grass_cull_ms;
+        grass_draw[i] = metrics.grass_draw_ms;
+        grass[i] = grass_cull[i] + grass_draw[i];
+        drawn[i] = metrics.grass.drawn;
+        ball_x[i] = frame.ball.center.x;
+        ball_y[i] = frame.ball.center.y;
+        ground_impulse[i] = preview.ground.impulse_ns;
         prepare[i] = metrics.prepare_ms;
         simulation[i] = sim_ms;
         host[i] = ms(begin);
@@ -116,11 +160,14 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     active(distance(frame.ball.center, origin) >= 1);
     if (bridge) {
       fractures[r] = preview.planks()[placement::weak_plank].fracture_tick;
-      active(preview.fractures == 1 && fractures[r] > 0 && sag[r] > 0 && drop[r] > .5);
+      if (frame.terrain.grass && min_clearance > 0) {
+        // The meadow lane runs parallel to the bridge. Its six boards
+        // remain unloaded throughout both passes.
+        active(preview.fractures == 0 && fractures[r] == 0 && sag[r] == 0 && drop[r] == 0);
+      } else {
+        active(preview.fractures == 1 && fractures[r] > 0 && sag[r] > 0 && drop[r] > .5);
+      }
       active(fractures[r] == fractures.front() && sag[r] == sag.front() && drop[r] == drop.front());
-    }
-    if (validation) {
-      break;
     }
   }
   const auto elapsed = ms(started);
@@ -144,6 +191,18 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
               {"displacement_m", distance(frame.ball.center, origin)},
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
+  if (counter) {
+    result["heap"] = {
+        {"setup_calls", setup_calls}, {"steady_calls", allocated}, {"frames", sampled}};
+  }
+  if (frame.terrain.grass) {
+    active(first.grass.sampled > 0 && last.grass.sampled > 0 && last.grass.untouched > 0 &&
+           last.grass.deflected * 10U >= last.grass.untouched * 9U && last.grass.pressed > 0);
+    result["grass_first"] = grass_counts(first.grass);
+    result["grass_last"] = grass_counts(last.grass);
+    result["route_ticks"] = route;
+    result["probe_ticks"] = {1, validation ? route : lap};
+  }
   if (bridge) {
     Json proof{{"fracture_ticks", Json::array()},
                {"sag_mm", Json::array()},
@@ -151,18 +210,23 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
                {"plank_pixels", Json::array()},
                {"path_pixels", std::ranges::count(first.ids, render::path_id)},
                {"crossing_pixels", std::ranges::count(first.ids, render::crossing_id)}};
-    for (std::size_t i = 0; i < (validation ? 1U : previews.size()); ++i) {
+    for (std::size_t i = 0; i < previews_needed; ++i) {
       proof["fracture_ticks"].push_back(fractures[i]);
       proof["sag_mm"].push_back(sag[i]);
       proof["drop_m"].push_back(drop[i]);
     }
     for (std::size_t i = 0; i < placement::BridgeAssembly::plank_count; ++i) {
       const auto stable_id = render::plank_id(*deck, i);
-      const auto final_id = i == placement::weak_plank ? stable_id | render::moving_bit : stable_id;
+      const auto final_id = fractures.front() && i == placement::weak_plank
+                                ? stable_id | render::moving_bit
+                                : stable_id;
       const auto before = std::ranges::count(first.ids, stable_id);
       const auto after = std::ranges::count(last.ids, final_id);
       active(before > 100 && after > 100);
       proof["plank_pixels"].push_back({before, after});
+    }
+    if (frame.terrain.grass) {
+      proof["min_clearance_m"] = min_clearance;
     }
     result["bridge"] = std::move(proof);
   }
@@ -174,6 +238,19 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     for (std::size_t pass = 0; pass < labels.size(); ++pass) {
       result["passes_p95_ms"][labels[pass]] = percentile(passes[pass], 95);
       result["passes_ms"][labels[pass]] = passes[pass];
+    }
+    if (frame.terrain.grass) {
+      active(std::ranges::min(drawn) > 0);
+      result["passes_ms"]["grass_cull"] = grass_cull;
+      result["passes_ms"]["grass_draw"] = grass_draw;
+      result["passes_p95_ms"]["grass_cull"] = percentile(grass_cull, 95);
+      result["passes_p95_ms"]["grass_draw"] = percentile(grass_draw, 95);
+      result["grass_ms"] = grass;
+      result["grass_p95_ms"] = percentile(grass, 95);
+      result["grass_instances"] = drawn;
+      result["ball_x_m"] = ball_x;
+      result["ball_y_m"] = ball_y;
+      result["ground_impulse_ns"] = ground_impulse;
     }
     const auto fps = 1000.0 * static_cast<double>(gpu.size()) / elapsed;
     result.update({{"fps", fps},

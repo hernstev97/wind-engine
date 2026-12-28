@@ -13,8 +13,9 @@
 #include <wind/world/world.hpp>
 
 namespace wind::placement {
+class MeadowInstancePacker;
 struct Layout;
-}
+} // namespace wind::placement
 
 namespace wind::render {
 
@@ -42,7 +43,12 @@ struct Options {
   std::filesystem::path asset_root{".cache/pbr"};
 };
 
+struct GrassMetrics {
+  std::uint32_t valid{}, drawn{}, detail{}, sampled{}, untouched{}, deflected{}, pressed{};
+};
+
 struct Metrics {
+  GrassMetrics grass{};
   std::string device;
   std::string validation_message;
   std::uint64_t vram_used_bytes{}, vram_budget_bytes{}, allocation_bytes{}, peak_bytes{};
@@ -50,6 +56,7 @@ struct Metrics {
   std::uint32_t validation_errors{}, validation_warnings{}, sync_errors{}, budget_checks{};
   std::uint32_t visible_draws{}, presented_frames{}, samples{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
+  double grass_cull_ms{}, grass_draw_ms{};
   bool ball_visible{};
   // Cull, shadow, reflection, water surface, opaque scene, GTAO, composition.
   static constexpr std::uint32_t pass_count = 7;
@@ -65,6 +72,7 @@ struct Effects {
 struct TerrainEffects {
   bool triplanar{true}, wetness{true}, water{true}, reflections{true};
   bool paths{true}, crossings{true}, bridges{true}, bending{true};
+  bool grass{}, direct_grass{}, wind{true}, tracks{true}, transmission{true};
 };
 
 // Position and XYZW rotation come from the same completed physics tick.
@@ -96,6 +104,7 @@ struct Frame {
   Footprint brush{};
   const placement::Layout* layout{};
   std::span<const RigidTransform> planks{};
+  const placement::MeadowInstancePacker* meadow{};
 };
 
 struct TerrainSample {
@@ -104,6 +113,11 @@ struct TerrainSample {
 
 // Owned host copies survive the next frame and GPU shutdown. All attachments share one draw.
 struct Readback {
+  GrassMetrics grass{};
+  std::vector<std::uint32_t> grass_ids, grass_reference, grass_drawn;
+  std::vector<std::uint32_t> grass_detail_reference, grass_detail_drawn;
+  std::vector<std::array<float, 4>> grass_tips;
+  std::vector<std::byte> grass_rows;
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry;
   std::vector<std::uint16_t> linear_rgba;
   std::vector<float> depth_m;
@@ -122,6 +136,7 @@ inline constexpr std::uint32_t terrain_id = 1U;
 inline constexpr std::uint32_t water_id = 2U;
 inline constexpr std::uint32_t path_id = 3U;
 inline constexpr std::uint32_t crossing_id = 4U;
+inline constexpr std::uint32_t grass_id = 5U;
 [[nodiscard]] std::uint32_t plank_id(const world::Placement& item, std::size_t plank);
 inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;

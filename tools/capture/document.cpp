@@ -97,7 +97,7 @@ Status Session::load_scene() {
   }
   Playback next;
   const auto seek = config.freeze ? 0 : scene->playing_ticks;
-  if (auto status = next.load(*scene, seek); !status) {
+  if (auto status = next.load(*scene, seek, config.terrain); !status) {
     return status;
   }
   if (editor && !file_state.empty() && scene->revision <= world->snapshot()->revision) {
@@ -188,7 +188,7 @@ Status Session::apply(std::string_view command, bool temporary) {
   }
   if (temporary) {
     Playback next;
-    if (auto result = next.load(*snapshot, 0); !result) {
+    if (auto result = next.load(*snapshot, 0, config.terrain); !result) {
       return result;
     }
     brush_preview = std::move(next);
@@ -202,7 +202,7 @@ Status Session::apply(std::string_view command, bool temporary) {
   }
   Playback next;
   const auto seek = config.freeze || op == "play" ? 0 : snapshot->playing_ticks;
-  if (auto result = next.load(*snapshot, seek); !result) {
+  if (auto result = next.load(*snapshot, seek, config.terrain); !result) {
     return result;
   }
   if (op == "play") {
@@ -257,6 +257,20 @@ Status Session::input(const Input& event) {
   case Action::toggle_gtao:
     config.effects.gtao = !config.effects.gtao;
     break;
+  case Action::toggle_grass: {
+    if (brush || draft || world->snapshot()->playing) {
+      return conflict();
+    }
+    auto options = config.terrain;
+    options.grass = !options.grass;
+    Playback next;
+    if (auto status = next.load(*world->snapshot(), motion_tick, options); !status) {
+      return status;
+    }
+    preview = std::move(next);
+    config.terrain = options;
+    break;
+  }
   case Action::repro:
     return repro();
   case Action::save:
@@ -368,6 +382,9 @@ void Session::feedback(const Status& status, Issue issue) {
 }
 
 void Session::sync_ui() {
+  const auto& active = brush ? brush_preview : preview;
+  const auto* meadow = active.meadow();
+  const auto depth = active.grass ? active.grass->read().depth_m : std::span<const float>{};
   editor->set_state({design(),
                      cameras[selected],
                      diagnostic,
@@ -388,6 +405,9 @@ void Session::sync_ui() {
                      closing,
                      preview.layout.get(),
                      preview.fractures,
-                     preview.bend_mm});
+                     preview.bend_mm,
+                     config.terrain.grass,
+                     meadow ? meadow->instances().size() : 0U,
+                     depth.empty() ? 0.0F : 1000.0F * std::ranges::max(depth)});
 }
 } // namespace wind::capture

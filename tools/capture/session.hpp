@@ -55,6 +55,7 @@ struct Session {
   explicit Session(Editor* ui) : editor(ui) {}
   const Clock::time_point start{Clock::now()};
   Editor* editor;
+  AllocationCounter counter{};
   Arguments config;
   Cameras cameras{};
   std::unique_ptr<world::World> world{std::make_unique<world::World>()};

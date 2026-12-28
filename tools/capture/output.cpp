@@ -137,6 +137,26 @@ std::string write_png(const fs::path& path, Sample sample, unsigned cols = width
   return hash;
 }
 
+void write_grass(const fs::path& folder, const render::Readback& image, Json& hashes) {
+  if (image.grass.valid) {
+    hashes["grass-id.u32.bin"] =
+        write_bytes(folder / "grass-id.u32.bin", std::as_bytes(std::span(image.grass_ids)));
+    hashes["grass-draw.u32.bin"] =
+        write_bytes(folder / "grass-draw.u32.bin", std::as_bytes(std::span(image.grass_drawn)));
+    hashes["grass-cpu.u32.bin"] =
+        write_bytes(folder / "grass-cpu.u32.bin", std::as_bytes(std::span(image.grass_reference)));
+    hashes["tillers-draw.u32.bin"] = write_bytes(
+        folder / "tillers-draw.u32.bin", std::as_bytes(std::span(image.grass_detail_drawn)));
+    hashes["tillers-cpu.u32.bin"] = write_bytes(
+        folder / "tillers-cpu.u32.bin", std::as_bytes(std::span(image.grass_detail_reference)));
+    if (!image.grass_tips.empty()) {
+      hashes["grass-tips.f32.bin"] =
+          write_bytes(folder / "grass-tips.f32.bin", std::as_bytes(std::span(image.grass_tips)));
+    }
+    hashes["grass.std430.bin"] = write_bytes(folder / "grass.std430.bin", image.grass_rows);
+  }
+}
+
 Json write_view(const fs::path& folder, const Shot& shot) {
   fs::create_directory(folder);
   const auto& image = shot.image;
@@ -188,6 +208,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   hashes["depth.f32.bin"] =
       write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(image.depth_m)));
   hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(image.ids)));
+  write_grass(folder, image, hashes);
   const auto eye = shot.camera.eye;
   const auto target = shot.camera.target;
   const auto range = std::hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z);
@@ -258,6 +279,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
           {"height", height},
           {"visible_draws", shot.visible_draws},
           {"visible_pixels", visible},
+          {"grass", grass_counts(image.grass)},
           {"gtao_pixels", occluded},
           {"shadow_pixels", shadowed},
           {"sky_pixels", sky_pixels},
@@ -273,8 +295,16 @@ Json write_view(const fs::path& folder, const Shot& shot) {
 }
 } // namespace
 
+Json grass_counts(const render::GrassMetrics& stats) {
+  return {{"valid", stats.valid},         {"drawn", stats.drawn},
+          {"detail", stats.detail},       {"sampled", stats.sampled},
+          {"untouched", stats.untouched}, {"deflected_1cm", stats.deflected},
+          {"pressed", stats.pressed}};
+}
+
 Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
-                        std::span<const std::uint32_t> rgba, const render::Readback* scene) {
+                        std::span<const std::uint32_t> rgba, const render::Readback* scene,
+                        std::span<const float> depth) {
   const auto cols = rows * 16 / 9;
   if (rgba.size() != static_cast<std::size_t>(cols) * rows ||
       (scene && (scene->ids.size() != rgba.size() || scene->depth_m.size() != rgba.size()))) {
@@ -284,6 +314,13 @@ Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
   hashes["rgb.png"] =
       write_png(folder / "rgb.png", [&](std::size_t i) { return rgb(rgba[i]); }, cols, rows);
   if (scene) {
+    hashes["scene.png"] = write_png(
+        folder / "scene.png", [&](std::size_t i) { return rgb(scene->rgba[i]); }, cols, rows);
+    write_grass(folder, *scene, hashes);
+    if (!depth.empty()) {
+      hashes["meadow-depth.f32.bin"] =
+          write_bytes(folder / "meadow-depth.f32.bin", std::as_bytes(depth));
+    }
     hashes["id.u32.bin"] = write_bytes(folder / "id.u32.bin", std::as_bytes(std::span(scene->ids)));
     hashes["depth.f32.bin"] =
         write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(scene->depth_m)));

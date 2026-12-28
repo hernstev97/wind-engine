@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"wait","frames":12,"capture":"opening","expect":{"playing":false}},
+    {"event":"click","widget":"Play","expect":{"playing":true,"motion_tick":0}},
+    {"event":"wait","frames":45,"capture":"near","expect":{"motion_tick":90}},
+    {"event":"key","key":"c","expect":{"action":"next_view"}},
+    {"event":"wait","frames":24,"capture":"outward","expect":{"motion_tick":142}},
+    {"event":"wait","frames":49,"capture":"first","expect":{"motion_tick":240}},
+    {"event":"key","key":"c","expect":{"action":"next_view"}},
+    {"event":"wait","frames":28,"capture":"turn","expect":{"motion_tick":300}},
+    {"event":"wait","frames":19},
+    {"event":"key","key":"c","expect":{"action":"next_view"}},
+    {"event":"wait","frames":22},
+    {"event":"key","key":"c","expect":{"action":"next_view"}},
+    {"event":"wait","frames":17,"capture":"return","expect":{"motion_tick":424}},
+    {"event":"wait","frames":38,"capture":"second","expect":{"motion_tick":500}},
+    {"event":"wait","frames":24},
+    {"event":"key","key":"space","capture":"reset","expect":{"playing":false,"motion_tick":0}},
+    {"event":"wait","frames":18}
+  ]
+}

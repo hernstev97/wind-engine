@@ -2,6 +2,11 @@
 #include "scene_pass.hpp"
 #include "shaders/composeMain.hpp"
 #include "shaders/cullMain.hpp"
+#include "shaders/grassCompact.hpp"
+#include "shaders/grassCull.hpp"
+#include "shaders/grassPixel.hpp"
+#include "shaders/grassShadow.hpp"
+#include "shaders/grassVertex.hpp"
 #include "shaders/gtaoMain.hpp"
 #include "shaders/pixelMain.hpp"
 #include "shaders/projectMain.hpp"
@@ -57,7 +62,8 @@ constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled, sampled, sampled,
                            sampled, sampler_type, storage, sampled,      buffer,  buffer,  sampled,
                            sampled, storage,      sampled, sampled,      sampled, storage, storage,
-                           storage, sampled,      sampled, sampled,      buffer,  sampled};
+                           storage, sampled,      sampled, sampled,      buffer,  sampled, buffer,
+                           buffer,  buffer,       buffer,  buffer,       buffer};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -70,7 +76,7 @@ void ScenePass::create_descriptors() {
     if (i == 8 || i == 10 || i == 12) {
       access |= VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    if (i == 25) {
+    if (i == 25 || i == 27 || i == 28) {
       access |= VK_SHADER_STAGE_VERTEX_BIT;
     }
     spec[i] = {i, types[i], 1, access, nullptr};
@@ -134,6 +140,13 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
   buffers[0] = {mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[25] = {mesh.poses.handle ? mesh.poses.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[1] = {mesh.commands.handle, 0, VK_WHOLE_SIZE};
+  buffers[27] = {mesh.grass ? mesh.grass->instances.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[28] = {mesh.grass ? mesh.grass->visible.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  const bool indirect = mesh.grass && !mesh.grass->direct;
+  buffers[29] = {indirect ? mesh.grass->parameters.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[30] = {indirect ? mesh.grass->runs.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[31] = {indirect ? mesh.grass->command.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[32] = {indirect ? mesh.grass->tips.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[11] = buffers[12] = {coefficients.handle, 0, VK_WHOLE_SIZE};
   images[3].sampler = sampler_;
   images[8].sampler = linear_;
@@ -202,13 +215,16 @@ VkPipeline ScenePass::compute_pipeline(const char* name,
 void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   // Reflection covers descriptors, strides, push constants, stage IO and
   // workgroup sizes for *every* emitted entry, including unused passes.
-  constexpr std::array names{"composeMain", "gtaoMain",    "cullMain",
-                             "skyMain",     "projectMain", "vertexMain",
-                             "shadowMain",  "pixelMain",   "reflectionMain"};
+  constexpr std::array names{"composeMain",    "gtaoMain",    "cullMain",    "skyMain",
+                             "projectMain",    "vertexMain",  "shadowMain",  "pixelMain",
+                             "reflectionMain", "grassVertex", "grassShadow", "grassPixel",
+                             "grassCull",      "grassCompact"};
   constexpr std::array interfaces{
       spirv::composeMain_signature, spirv::gtaoMain_signature,    spirv::cullMain_signature,
       spirv::skyMain_signature,     spirv::projectMain_signature, spirv::vertexMain_signature,
-      spirv::shadowMain_signature,  spirv::pixelMain_signature,   spirv::reflectionMain_signature};
+      spirv::shadowMain_signature,  spirv::pixelMain_signature,   spirv::reflectionMain_signature,
+      spirv::grassVertex_signature, spirv::grassShadow_signature, spirv::grassPixel_signature,
+      spirv::grassCull_signature,   spirv::grassCompact_signature};
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
@@ -223,7 +239,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 8> handles{};
+    std::array<VkPipeline, 12> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -233,8 +249,9 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
   } pending{gpu.handle};
   auto& next = pending.handles;
-  const std::array targets{&composite_,  &ao_,  &cull_,  &sky_pipeline_,
-                           &projection_, &sun_, &shade_, &reflect_};
+  const std::array targets{&composite_,  &ao_,           &cull_,       &sky_pipeline_,
+                           &projection_, &sun_,          &shade_,      &reflect_,
+                           &grass_draw_, &grass_shadow_, &grass_cull_, &grass_compact_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -242,6 +259,10 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     graphics_pipeline(Pass::shadow, next[5], code[6], code[7]);
     graphics_pipeline(Pass::scene, next[6], code[5], code[7]);
     graphics_pipeline(Pass::reflection, next[7], code[5], code[8]);
+    graphics_pipeline(Pass::grass, next[8], code[9], code[11]);
+    graphics_pipeline(Pass::grass_shadow, next[9], code[10], code[11]);
+    next[10] = compute_pipeline(names[12], code[12]);
+    next[11] = compute_pipeline(names[13], code[13]);
     sky_light_ = {};
   }
   // Draw has waited for the prior submission's fence. No calls that can
@@ -256,8 +277,15 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
 void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                                   std::span<const std::uint32_t> vertex,
                                   std::span<const std::uint32_t> fragment) const {
-  const bool shadow_only = pass == Pass::shadow;
+  const bool shadow_only = pass == Pass::shadow || pass == Pass::grass_shadow;
+  const bool grass = pass == Pass::grass || pass == Pass::grass_shadow;
+  const bool main_view = pass == Pass::scene || pass == Pass::grass;
   const bool reflection = pass == Pass::reflection;
+  if (grass && vertex.empty()) {
+    vertex = shadow_only ? std::span<const std::uint32_t>(spirv::grassShadow)
+                         : std::span<const std::uint32_t>(spirv::grassVertex);
+    fragment = spirv::grassPixel;
+  }
   if (vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
                          : std::span<const std::uint32_t>(spirv::vertexMain);
@@ -267,8 +295,10 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   const Shader vs(gpu.handle, vertex);
   const Shader fs(gpu.handle, fragment);
   const std::array shaders{
-      vs.stage(VK_SHADER_STAGE_VERTEX_BIT, shadow_only ? "shadowMain" : "vertexMain"),
-      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, reflection ? "reflectionMain" : "pixelMain")};
+      vs.stage(VK_SHADER_STAGE_VERTEX_BIT, grass ? (shadow_only ? "grassShadow" : "grassVertex")
+                                                 : (shadow_only ? "shadowMain" : "vertexMain")),
+      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT,
+               grass ? "grassPixel" : (reflection ? "reflectionMain" : "pixelMain"))};
   constexpr VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
   constexpr std::array<VkVertexInputAttributeDescription, 11> attributes{{
       {0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position)},
@@ -285,15 +315,16 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   }};
   auto input = info<VkPipelineVertexInputStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
-  input.vertexBindingDescriptionCount = 1;
+  input.vertexBindingDescriptionCount = grass ? 0U : 1U;
   input.pVertexBindingDescriptions = &binding;
   input.vertexAttributeDescriptionCount =
-      shadow_only ? 3U : static_cast<std::uint32_t>(attributes.size());
+      grass ? 0U : (shadow_only ? 3U : static_cast<std::uint32_t>(attributes.size()));
   input.pVertexAttributeDescriptions = attributes.data();
 
   auto assembly = info<VkPipelineInputAssemblyStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
-  assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  assembly.topology =
+      grass ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   const auto dimensions = shadow_only ? shadow_extent : (reflection ? mirror_extent : extent);
   const VkViewport viewport{
       0,    0,   static_cast<float>(dimensions.width), static_cast<float>(dimensions.height),
@@ -316,7 +347,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
       .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
       .pNext = nullptr,
       .flags = 0,
-      .rasterizationSamples = pass == Pass::scene ? samples_ : VK_SAMPLE_COUNT_1_BIT,
+      .rasterizationSamples = main_view ? samples_ : VK_SAMPLE_COUNT_1_BIT,
       .sampleShadingEnable = VK_FALSE,
       .minSampleShading = 0.0F,
       .pSampleMask = nullptr,
@@ -359,7 +390,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   pipeline.pViewportState = &view;
   pipeline.pRasterizationState = &raster;
   pipeline.pDepthStencilState = &test;
-  pipeline.pDynamicState = pass == Pass::scene ? &dynamic : nullptr;
+  pipeline.pDynamicState = main_view ? &dynamic : nullptr;
   pipeline.pMultisampleState = &msaa;
   pipeline.pColorBlendState = &color;
   pipeline.layout = layout_;
