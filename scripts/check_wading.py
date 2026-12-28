@@ -27,6 +27,51 @@ def elevation(folder):
     return z+datum, x, y, dx
 
 
+def ring_contrast(root, radii):
+    # Project an annulus around each outer semicircle. Compare to the same
+    # camera and tick with no field. Neither image contains airborne spray.
+    folder = root/"wave-only"
+    result = []
+    for index in (1, 2):
+        view = read(folder)["views"][index]["camera_pose"]
+        eye = np.array(view["eye_m"])
+        f = np.array(view["target_m"])-eye
+        f /= np.linalg.norm(f)
+        right = np.cross(f, [0, 0, 1])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, f)
+        scale = 270/np.tan(np.deg2rad(view["vertical_fov_deg"]*.5))
+        path = f"view-{index}/rgb.png"
+        a, b = [np.asarray(Image.open(p/path), dtype=np.int16) for p in (folder, root/"flat")]
+        diff = abs(a-b)[:, :, :3].mean(axis=2)
+        angle = np.linspace(-np.pi/2, np.pi/2, 96)[:, None]
+        for x, radius in zip((-.4, .4), radii, strict=True):
+            r = radius+np.linspace(-.14, .14, 31)
+            points = np.stack((x+np.sign(x)*r*np.cos(angle), r*np.sin(angle),
+                               np.zeros((len(angle), len(r)))), axis=-1)-eye
+            factor = scale/(points@f)
+            u = (480+factor*(points@right)).astype(int)
+            v = (270-factor*(points@up)).astype(int)
+            contrast = np.percentile(diff[v, u], 90, axis=1)
+            result.append(float(np.median(contrast)))
+            check(result[-1] >= 12, f"Weak ring in view {index} at {x} m")
+    return result
+
+
+def reflected_ball(folder):
+    # This fixture has a released plank on the left and a striped sphere
+    # on the right. Bound the orange reflection by the sphere silhouette.
+    ids = plane(folder)
+    red, _, blue = rgb(folder).transpose(2, 0, 1)
+    right = np.arange(ids.shape[1]) > ids.shape[1]*.625
+    ball = np.where(right & ((ids & 0xc0000000) == 0xc0000000))[1]
+    reflection = np.where(right & (ids == 2) & (red-blue > 32))[1]
+    check(len(ball) > 1000 and len(reflection) > 50, "Missing sphere or reflection")
+    excess = int(max(0, ball.min()-reflection.min(), reflection.max()-ball.max()))
+    check(excess <= 2, f"Reflection beyond the hull by {excess} px")
+    return excess
+
+
 def mirror(root):
     flat, waves, sky = (root/name for name in ("flat", "wave-only", "sky"))
     a, b, off = [(plane(f, "water-optics") & PLANAR) != 0 for f in (flat, waves, sky)]
@@ -57,6 +102,7 @@ def mirror(root):
         fronts.append(float(np.median(radius[trough])))
     check(fronts[0]-fronts[1] > .3, "Indistinguishable wavefronts")
     return dict(bend_px=int(bend.max()), stable_edge_px=0, radii_m=fronts,
+                ring_contrast_rgb8=ring_contrast(root, fronts),
                 reflected=int(a.sum()), stable_pixels=int(a[still].sum()))
 
 
@@ -129,6 +175,7 @@ def sharpness(movie, control):
     reports = [read(f) for f in (movie, control)]
     check(reports[0]["sequence_taa_frames"] == 479 and reports[0]["sequence_resets"] == 1
           and reports[1]["sequence_taa_frames"] == 0, "Discontinuous TAA")
+    check(reports[0]["samples"] == reports[1]["samples"] == 4, "Expected matched gameplay MSAA")
     path = np.array(reports[0]["trajectory"])
     check(np.array_equal(path[:, :4], np.array(reports[1]["trajectory"])[:, :4])
           and np.array_equal(path[:, 0], np.arange(480)) and np.all(path[120:360, 1] == 0)
@@ -138,6 +185,12 @@ def sharpness(movie, control):
               for f in (movie, control)]
     masks = [np.memmap(f/"mask.u8", "u1", "r").reshape(240, 720, 1280)
              for f in (movie, control)]
+    # The upper branches stay clear of all moving objects. Test the full
+    # Halton cycle well inside the hold, after the pan history has settled.
+    branches = frames[0][156:172, :184, :, :3]
+    check(np.max(np.ptp(branches[0], axis=1)) > 60, "Missing high-contrast silhouette")
+    jump = int(np.ptp(branches, axis=0).max())
+    check(jump <= 3, f"Static silhouette flicker {jump} RGB8")
     ratios, counts = [], []
     for t in range(120, 360):
         # Use the same interior water pixels for both images. Require visible
@@ -159,7 +212,7 @@ def sharpness(movie, control):
         ratios.append(float(detail(frames[0][t])/detail(frames[1][t])))
     ratio = float(np.median(ratios))
     check(.85 <= ratio < 2, f"Water sharpness {ratio}")
-    return dict(median_ratio=ratio, frames=len(ratios), min_pixels=min(counts),
+    return dict(median_ratio=ratio, static_peak_rgb8=jump, frames=len(ratios), min_pixels=min(counts),
                 plank_3s_m=float(path[240, 2]-path[60, 2]), ratios=ratios)
 
 
@@ -180,6 +233,7 @@ def main():
           "Missing fast/slow separation")
     data = dict(mirror=mirror(root), slow_drops=0,
                 refraction={f: refraction(root/f) for f in ("boots-65", "boots-75", "flight-110", "flight-120")},
+                reflection_excess_px=[reflected_ball(root/f"flight-{t}") for t in (110, 120)],
                 spray=flight(root, 17, 24), ball=flight(root, 110, 120),
                 taa=sharpness(args.movie, args.reference))
     print(json.dumps(data, indent=2, allow_nan=False))

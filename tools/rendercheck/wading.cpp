@@ -271,7 +271,9 @@ int wading(std::span<char*> args) try {
   render::Metrics metrics;
   render::Options options;
   options.validation = proof;
-  options.single_sample = true;
+  // Keep the tap oracle single-sampled. Both films use gameplay coverage
+  // so a subpixel jitter cannot toggle a whole silhouette pixel at once.
+  options.single_sample = proof;
   options.image_height = proof ? 540 : 720;
   check(renderer.start(lock, options, metrics));
   auto scene = pond(false);
@@ -313,10 +315,10 @@ int wading(std::span<char*> args) try {
       if (t == 40) {
         save(out / "rings", renderer, frame, true);
         frame.spray = false;
-        save(out / "wave-only", renderer, frame);
+        save(out / "wave-only", renderer, frame, true);
         frame.spray = true;
         frame.waves = nullptr;
-        save(out / "flat", renderer, frame);
+        save(out / "flat", renderer, frame, true);
         frame.terrain.reflections = false;
         save(out / "sky", renderer, frame);
         frame.terrain.reflections = true;
@@ -351,6 +353,7 @@ int wading(std::span<char*> args) try {
                                       std::ranges::count(image.ids, 8U)});
     }
   }
+  report["samples"] = metrics.samples;
   report["sequence_taa_frames"] = metrics.taa_frames;
   report["sequence_resets"] = metrics.taa_resets;
   if (proof || movie) {

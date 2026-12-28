@@ -76,7 +76,7 @@ void ScenePass::create_descriptors() {
     if ((i >= 2 && i <= 7) || i == 24 || i == 26 || (i >= 33 && i <= 37)) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    if (i == 8 || i == 10 || i == 12) {
+    if (i == 8 || i == 10 || i == 12 || i == 25) {
       access |= VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 8 || i == 25 || i == 27 || i == 28 || i == 38) {
