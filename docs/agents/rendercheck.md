@@ -770,5 +770,6 @@ discard stale probes. The 250k validation run compares depth along the
 same path with and without particle impulses. The 1080p TAA benchmark
 uses 300 warmup and 1,800 measured frames. After two header lines the
 columns in milliseconds are wall time, direct GPU, water including
-compute, simulation, preparation, post and opaque. Check each run against
+compute, simulation, preparation, post, opaque and the three post subintervals (GTAO,
+composition, TAA with display transform). Check each run against
 the [pass budgets](fidelity-and-benchmarks.md).

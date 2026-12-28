@@ -65,7 +65,7 @@ int coupled(bool validate) {
       return 3;
     }
   }
-  std::array<std::array<double, 7>, 1800> timings{};
+  std::array<std::array<double, 10>, 1800> timings{};
   std::size_t heap = 0, count = 0, wet = 0, visible = 0, probes = 0;
   double travel = 0, peak_speed = 0, reaction = 0;
   std::array<world::Vec3, 120> path{};
@@ -79,6 +79,9 @@ int coupled(bool validate) {
         metrics.field_upload_ms + metrics.snapshot_ms + metrics.surface_ms + metrics.pass_ms[2];
     row[5] = metrics.pass_ms[5] + metrics.pass_ms[6];
     row[6] = metrics.opaque_ms;
+    row[7] = metrics.pass_ms[5];
+    row[8] = metrics.pass_ms[6] - metrics.resolve_display_ms;
+    row[9] = metrics.resolve_display_ms;
     if (metrics.ball_visible) {
       ++visible;
     }
