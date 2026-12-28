@@ -88,6 +88,14 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       if (config.gpu.cap_bytes == 0) {
         invalid("VRAM cap must be in [1, 4096] MiB");
       }
+    } else if (key == "--ball-mass-kg" || key == "--timber-kg-m3") {
+      const bool ball = key == "--ball-mass-kg";
+      const auto amount = number(value(), ball ? 1'000'000 : 20'000);
+      if (!amount) {
+        invalid("Expected a positive mass or density");
+      }
+      (ball ? config.materials.ball_mass_kg : config.materials.timber_kg_m3) =
+          static_cast<float>(amount);
     } else if (key == "--no-gtao") {
       config.effects.gtao = false;
     } else if (key == "--no-sky") {
@@ -340,7 +348,7 @@ void Session::offscreen(render::Renderer& renderer) {
     const std::uint64_t interval = preview.has_ball() ? 30 : 3;
     const auto advanced = motion_tick + (snapshot->playing && !config.freeze ? interval : 0);
     Playback moved;
-    require(moved.load(*snapshot, advanced, config.terrain));
+    require(moved.load(*snapshot, advanced, config.terrain, config.materials));
     render::Readback next;
     require(renderer.draw({*snapshot,
                            cameras.front(),
@@ -427,6 +435,8 @@ Json Session::report(const Status& status) const {
       {"op_id", status.op_id},
       {"tick", snapshot ? snapshot->tick : 0},
       {"world_hash", snapshot ? snapshot->world_hash : ""},
+      {"ball_mass_kg_override", config.materials.ball_mass_kg},
+      {"timber_kg_m3", config.materials.timber_kg_m3},
       {"revision", snapshot ? snapshot->revision : 0U},
       {"generation", generation},
       {"playing", snapshot && world->snapshot()->playing},
@@ -616,7 +626,7 @@ Json Session::execute(std::span<char*> args) {
                                config.terrain,
                                {},
                                model},
-                              config.gpu.validation, counter);
+                              config.gpu.validation, counter, config.materials);
     } else {
       offscreen(renderer);
     }

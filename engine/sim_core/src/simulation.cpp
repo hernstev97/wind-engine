@@ -403,11 +403,12 @@ struct Simulation::Impl final : Simulation {
       return {{}, failed};
     }
     if (!valid(box.center_m) || !valid(box.half_m) || !std::isfinite(box.yaw_rad) ||
+        !(box.density_kg_m3 >= 1 && box.density_kg_m3 <= 20000) ||
         std::min({box.half_m.x, box.half_m.y, box.half_m.z}) <= .0001F) {
       return {{}, {Error::invalid_mesh, "Invalid support box"}};
     }
     JPH::BoxShapeSettings plank(physical(box.half_m), 0);
-    plank.mDensity = 550.0F; // kg/m³, dry timber
+    plank.mDensity = box.density_kg_m3;
     plank.SetEmbedded();
     const auto shape = plank.Create();
     if (shape.HasError()) {

@@ -36,6 +36,7 @@ struct Arguments {
   render::Options gpu;
   render::Effects effects;
   render::TerrainEffects terrain;
+  PreviewMaterials materials;
   std::optional<std::uint64_t> tick;
   std::uint64_t frames{};
   bool headless{}, bench{}, watch{}, verify_motion{}, freeze{}, shadows{true};

@@ -49,7 +49,7 @@ public:
   BallRun(BallRun&&) noexcept;
   BallRun& operator=(BallRun&&) noexcept;
   [[nodiscard]] Status start(const world::Snapshot& snapshot, world::Vec3 center,
-                             Launch launch = {}) noexcept;
+                             Launch launch = {}, float timber_kg_m3 = Box{}.density_kg_m3) noexcept;
   [[nodiscard]] Status advance(std::uint32_t ticks) noexcept;
   // One tick, including the impulse-weighted terrain manifold point. Planks,
   // hulls and free flight contribute no ground load.

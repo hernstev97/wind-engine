@@ -33,7 +33,7 @@ struct BallRun::Decks {
   std::vector<WaterPlane> water;
   std::size_t size{};
 
-  Status build(Simulation& sim, const world::Placement& item) {
+  Status build(Simulation& sim, const world::Placement& item, float timber_kg_m3) {
     if (size == bridges.size()) {
       return {Error::capacity, "Too many bridges"};
     }
@@ -48,7 +48,9 @@ struct BallRun::Decks {
       }
     }
     for (const auto& beam : deck.colliders()) {
-      auto body = sim.add_box(box(beam.box, beam.plank == spec.sacrificial));
+      auto wood = box(beam.box, beam.plank == spec.sacrificial);
+      wood.density_kg_m3 = timber_kg_m3;
+      auto body = sim.add_box(wood);
       if (!body) {
         return body.status;
       }
@@ -131,8 +133,8 @@ BallRun::~BallRun() = default;
 BallRun::BallRun(BallRun&&) noexcept = default;
 BallRun& BallRun::operator=(BallRun&&) noexcept = default;
 
-Status BallRun::start(const world::Snapshot& snapshot, world::Vec3 center, Launch launch) noexcept
-    try {
+Status BallRun::start(const world::Snapshot& snapshot, world::Vec3 center, Launch launch,
+                      float timber_kg_m3) noexcept try {
   const bool bridge = std::ranges::any_of(
       snapshot.placements, [](const auto& item) { return item.prefab == "timber-bridge"; });
   auto candidate =
@@ -163,7 +165,7 @@ Status BallRun::start(const world::Snapshot& snapshot, world::Vec3 center, Launc
   }
   for (const auto& item : snapshot.placements) {
     if (item.prefab == "timber-bridge") {
-      if (auto status = decks->build(*candidate.value, item); !status) {
+      if (auto status = decks->build(*candidate.value, item, timber_kg_m3); !status) {
         return status;
       }
     } else if (item.prefab == "rock") {

@@ -40,6 +40,8 @@ Status Session::repro() {
             {"draft_hash", design()->world_hash},
             {"world_hash", scene->world_hash},
             {"motion_tick", motion_tick},
+            {"ball_mass_kg_override", config.materials.ball_mass_kg},
+            {"timber_kg_m3", config.materials.timber_kg_m3},
             {"selected", selected},
             {"cameras", Json::array()},
             {"samples", Json::array()},
@@ -56,7 +58,9 @@ Status Session::repro() {
     const auto begin = static_cast<std::uint32_t>(motion_tick > 30 ? motion_tick - 30 : 0);
     sim::BallRun run;
     if (item == scene->placements.end() ||
-        !run.start(*scene, placement::ball_center(*scene, *item)) || !run.advance(begin)) {
+        !run.start(*scene, placement::ball_center(*scene, *item), {config.materials.ball_mass_kg},
+                   config.materials.timber_kg_m3) ||
+        !run.advance(begin)) {
       return {3, "REPRO_FAILED", "Could not reproduce launch", {}, {}};
     }
     std::vector<sim::BallPose> track;

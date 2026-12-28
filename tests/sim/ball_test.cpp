@@ -95,7 +95,10 @@ void reproduce(const std::filesystem::path& file) {
       std::ranges::find(scene->placements, "jolt-ball", &wind::world::Placement::prefab);
   BallRun run;
   check(launch != scene->placements.end() &&
-            run.start(*scene, wind::placement::ball_center(*scene, *launch)) && run.advance(begin),
+            run.start(*scene, wind::placement::ball_center(*scene, *launch),
+                      {data.value("ball_mass_kg_override", 0.0F)},
+                      data.value("timber_kg_m3", wind::sim::Box{}.density_kg_m3)) &&
+            run.advance(begin),
         "Cannot replay");
   std::vector<wind::sim::BallPose> track;
   check(data.at("samples").size() == focus + 31 - begin, "Missing ticks");
