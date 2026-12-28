@@ -1,0 +1,204 @@
+// Full-resolution linear opaque lighting, resolved before drawing the lake.
+// MIN depth covers every sample that can contribute to the resolved color.
+[[vk::binding(24,0)]] Texture2D<float4> mirror;
+[[vk::binding(33,0)]] Texture2D<float4> bedDirect;
+[[vk::binding(34,0)]] Texture2D<float4> bedIndirect;
+[[vk::binding(35,0)]] Texture2D<float> bedDepth;
+[[vk::binding(36,0)]] StructuredBuffer<float4> wind;
+
+static const float waterF0 = .02037; // Air to fresh water, IOR 1.333.
+static const float3 zenith = float3(0,0,1);
+
+float2 localWind(float2 world) {
+    float2 cell = clamp(world * .25 + 8, 0, 16);
+    uint2 at = min(uint2(cell), 15u);
+    float2 w = cell - float2(at);
+    uint i = 1u + at.x + 17u*at.y;
+    return lerp(lerp(wind[i].xy, wind[i+1].xy, w.x),
+                lerp(wind[i+17].xy, wind[i+18].xy, w.x), w.y);
+}
+
+// Keep the phase axes attached to the prevailing flow. Local gusts change
+// the slope and crosswind spread without spinning the whole wave pattern.
+float3 ripple(float2 world, float pixel, float shore, out float strength) {
+    float2 breeze = localWind(world);
+    strength = saturate(length(breeze)*.37);
+    if (strength == 0 || !enabled(8)) return zenith;
+    float2 axis = normalize(wind[0].xy);
+    float2 side = float2(-axis.y,axis.x);
+    float2 p = float2(dot(world,axis),dot(world,side));
+    float t = wind[0].z;
+    float across = dot(breeze,side);
+    float2 swell = float2(sin(dot(p,float2(4.1,1.3))-6.5*t),
+                          sin(dot(p,float2(6.6,-3.9))-8.7*t));
+    float2 q = p + .039*swell;
+    float4 crest = sin(float4(dot(q,float2(13.7,4.2)),dot(q,float2(21.2,-7.3)),
+                              dot(q,float2(27.5,17.4)),dot(q,float2(43.6,-4.8))) -
+                       t*float4(11.9,14.8,17.9,20.8));
+    float2 slope = .016*swell + float2(dot(crest,float4(.029,.033,.02,.025)),
+                                         dot(crest,float4(.009,-.012,.013,-.003)))
+                          * (1-smoothstep(.03,.095,pixel));
+    float2 r = q + .013*crest.xw;
+    float2 capillary = field(r*float2(14,6) - float2(4.7*t,.21*t)).yz;
+    slope += float2(.046,.025) * capillary * (1-smoothstep(.009,.051,pixel));
+    slope.y += across * slope.x * .31;
+    slope *= strength * shore * (1-smoothstep(.11,.38,pixel));
+    return normalize(float3(-axis*slope.x - side*slope.y,1));
+}
+
+float viewZ(float d) {
+    return camera.nearClip * camera.farClip / (camera.farClip-d*(camera.farClip-camera.nearClip));
+}
+
+// A foreground sample at any of the four taps poisons a filtered lookup.
+// Use the ray at each tap's upper edge, not the current pixel's surface Z.
+// A downward ray at that edge crosses the plane last. Even the nearest
+// opaque sample must already be under water there. Reject clear depth.
+bool below(int2 tap, float level) {
+    float z = bedDepth[tap];
+    float slope = rayAt(tap).z + abs(camera.up.z)/(camera.scaleY*camera.imageHeight);
+    return z < 1 && slope < 0 && camera.eye.z + slope*viewZ(z) < level - .002;
+}
+
+struct Background {
+    float3 direct, indirect, hit;
+    float path, column;
+    int2 offset;
+    bool refracted, blocked;
+};
+
+Background throughSurface(Varying input, float3 n) {
+    int2 at = int2(input.position.xy);
+    float3 ray = rayAt(at);
+    float z = viewZ(bedDepth[at]);
+    float surfaceZ = dot(input.world - camera.eye, camera.forward);
+    float column = max(0, input.world.z - camera.eye.z - ray.z*z);
+    float shore = smoothstep(.01,.19,min(input.wetnessOrDepth,column));
+    float2 tilt = float2(dot(-n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
+    float2 shift = tilt * (.165 * camera.imageHeight * camera.scaleY * shore)
+                         * min(.53, column/max(.1,surfaceZ));
+    shift = clamp(shift, -14, 14);
+    int2 base = at + int2(floor(shift));
+    float level = input.world.z;
+    bool requested = terrainEnabled(32) && dot(shift,shift) > .0001;
+    bool use = false;
+    if (requested && all(base >= 0) && all(base+1 < int2(imageSize()))) {
+        use = below(base,level) && below(base+int2(1,0),level)
+           && below(base+int2(0,1),level) && below(base+1,level);
+    }
+    Background b;
+    b.blocked = requested && !use;
+    b.refracted = use;
+    b.offset = requested ? base-at : int2(0);
+    if (use) {
+        // Explicit bilinear weights use exactly the four validated texels.
+        float2 w = frac(shift);
+        int2 x = base + int2(1,0), y = base + int2(0,1);
+        b.direct = lerp(lerp(bedDirect[base].rgb,bedDirect[x].rgb,w.x),
+                        lerp(bedDirect[y].rgb,bedDirect[base+1].rgb,w.x),w.y);
+        b.indirect = lerp(lerp(bedIndirect[base].rgb,bedIndirect[x].rgb,w.x),
+                          lerp(bedIndirect[y].rgb,bedIndirect[base+1].rgb,w.x),w.y);
+        z = lerp(lerp(viewZ(bedDepth[base]),viewZ(bedDepth[x]),w.x),
+                 lerp(viewZ(bedDepth[y]),viewZ(bedDepth[base+1]),w.x),w.y);
+        ray += 2*(shift.x*camera.right/camera.scaleX/imageSize().x -
+                  shift.y*camera.up/camera.scaleY/imageSize().y);
+    } else {
+        b.direct = bedDirect[at].rgb;
+        b.indirect = bedIndirect[at].rgb;
+    }
+    b.hit = camera.eye + ray*z;
+    b.column = max(0,level-b.hit.z);
+    b.path = b.column > 0 ? distance(b.hit,input.world) : 0;
+    return b;
+}
+
+float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
+    reflected = 0;
+    float3 sky = enabled(4) ? horizon(reflect(-v,n)) : 0;
+    if (!terrainEnabled(8) || !enabled(32)) return sky;
+    float2 uv = input.position.xy / float2(imageSize());
+    float2 tilt = float2(dot(n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
+    // The projected lake scissor includes this maximum excursion.
+    uv += clamp(tilt,-.35,.35) * float2(.18,.36);
+    // Overscan preserves real reflected geometry at all four screen edges.
+    uv = .5 + (uv-.5)*wind[0].w;
+    float2 edge = 1.0 / float2(imageSize());
+    float2 fade = smoothstep(edge,edge+.028,min(uv,1-uv));
+    float4 hit = mirror.SampleLevel(linearSampler,clamp(uv,edge,1-edge),0);
+    // Radiance is already premultiplied by coverage over the clear mirror.
+    // Missing projection, clipped rays and sky samples all see the same LUT.
+    reflected = hit.a * fade.x * fade.y;
+    return sky*(1-reflected) + hit.rgb*fade.x*fade.y;
+}
+
+// Project the sun into the water with Snell's law. Advect two crossing
+// families of curved focal lines, attenuating their contrast with depth.
+float causticGain(Background bed, float strength, float pixel) {
+    float elevation = camera.towardLight.z;
+    if (!terrainEnabled(128) || strength == 0 || elevation <= 0) return 0;
+    float2 direction = camera.towardLight.xy / sqrt(1.333*1.333-1+elevation*elevation);
+    float2 p = (bed.hit.xy + bed.column*direction)*3.13;
+    float t = wind[0].z;
+    float2 drift = wind[0].xy*t;
+    float2 q = rotatePlane(p) + .27*sin(p.yx*2.7 + float2(1.5,-1.62)*t);
+    float modulate = field(.67*q-.16*drift).x;
+    q += .094*sin(q.yx*6.2 + float2(-1.83,2.4)*t);
+    float front = fracture(q-.32*rotatePlane(drift));
+    float back = fracture(1.73*q.yx + .27*drift);
+    float main = 1-smoothstep(.008,.127+pixel,front);
+    float branch = 1-smoothstep(.001,.117+pixel,back);
+    float focus = main*(.26+modulate) + .6*branch*(1-modulate) + .38*main*branch;
+    return (focus-.171) * (1-smoothstep(.018,.068,pixel)) * strength *
+           smoothstep(.03,.18,bed.column)*exp(-1.28*bed.column)*smoothstep(.04,.44,elevation);
+}
+
+[shader("fragment")]
+Output waterMain(Varying input) {
+    float3 v = normalize(camera.eye-input.world);
+    float pixel = max(length(ddx(input.world)),length(ddy(input.world)));
+    float strength, coverage;
+    float shore = smoothstep(0,.14,input.wetnessOrDepth);
+    float3 n = ripple(input.world.xy,pixel,shore,strength);
+    Background bed = throughSurface(input,n);
+    float fade = shore*smoothstep(0,.092,bed.column);
+    float shadow = sunVisibility(input.world,zenith);
+    float F = enabled(32) ? fresnel(float3(waterF0),dot(n,v)).x*fade : 0;
+    float3 env = reflectedLake(input,n,v,coverage);
+    float3 beam = sunlight[9].rgb * shadow;
+    float3 diffuse = skyIrradiance(zenith);
+    // Scene-linear Beer-Lambert extinction in inverse metres. The solar
+    // component also crosses the downwelling leg before reaching the bed.
+    float3 sigma = terrainEnabled(64) ? float3(.93,.442,.316) : 0;
+    float3 T = exp(-sigma * bed.path*fade);
+    float down = 1.333 / sqrt(1.333*1.333-1+camera.towardLight.z*camera.towardLight.z);
+    float3 sunT = exp(-sigma * down*bed.column*fade);
+    float gain = causticGain(bed,strength,pixel);
+    float3 volume = float3(.022,.076,.073)*(diffuse + beam*camera.towardLight.z*.74)/pi;
+    float3 direct = bed.direct * sunT*T*(1-F)*(1+gain);
+    float3 indirect = bed.indirect * T*(1-F);
+    // Sky and planar reflection are already directionally occluded. Keep
+    // screen-space ground AO off that lobe, especially at the shaded bank.
+    direct += volume*(1-T)*(1-F) + F*env;
+    float rough = .082+.094*strength;
+    Material mat = {float3(0),rough,0,n,1};
+    direct += directBrdf(mat,v,camera.towardLight,waterF0)*beam*fade;
+    if (terrainEnabled(256) && bed.column < .065) {
+        float line = smoothstep(.001,.012,bed.column)*(1-smoothstep(.012,.065,bed.column));
+        float lace = field(input.world.xy*18 - wind[0].xy*(wind[0].z*.6)).x;
+        direct += line*(.012+.033*lace)*(diffuse + beam*camera.towardLight.z)/pi;
+    }
+    brushRing(input.world,direct,indirect);
+    Output o;
+    o.direct = float4(direct,1);
+    o.indirect = float4(indirect,0);
+    o.albedoRoughness = float4(srgb(input.material.rgb),rough);
+    o.normals = float4(n*.5+.5,1);
+    o.geometry = float4(zenith*.5+.5,shadow);
+    // Sample-zero proof: ID, Fresnel, lower tap relative to pixel, rejected
+    // footprint, sampled footprint, lit caustic and planar environment.
+    o.id = 2u | (uint(round(F*255))<<8) | (uint(bed.offset.x+15)<<16)
+         | (uint(bed.offset.y+15)<<21) | (uint(bed.blocked)<<26)
+         | (uint(bed.refracted)<<27) | (uint(gain>.025 && any(bed.direct>.01))<<28)
+         | (uint(coverage>.5 && F>0)<<31);
+    return o;
+}

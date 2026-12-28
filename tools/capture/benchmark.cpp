@@ -59,14 +59,17 @@ void active(bool condition) {
 } // namespace
 
 Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Frame frame,
-               bool validation, AllocationCounter counter, PreviewMaterials materials) {
+               bool validation, AllocationCounter counter, PreviewMaterials materials,
+               bool return_trip) {
   active(frame.snapshot.playing);
   const auto initial_calls = counter ? counter() : 0U;
   std::size_t setup_calls = 0, allocated = 0, sampled = 0;
   // The meadow needs a full 600 ticks per run for the downhill pass and
   // the return. Keep 300 warmup frames and 1,800 measured frames for both
   // workloads. Prepare colliders up front so no lap seeks or recooks a mesh.
-  const std::size_t route = frame.terrain.grass ? 2 * lap : lap;
+  // The explicit switch gives the bare A/B control the same route as grass.
+  const bool meadow = frame.terrain.grass || return_trip;
+  const std::size_t route = meadow ? 2 * lap : lap;
   const std::size_t previews_needed = validation ? 1 : 1 + lap * runs / route;
   std::array<Playback, runs + 1> previews;
   for (auto& preview : std::span(previews).first(previews_needed)) {
@@ -78,6 +81,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   render::Readback first, last;
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   Series grass_cull{}, grass_draw{}, grass{};
+  Series opaque{}, snapshot{}, surface{}, resolve{};
   Series ball_x{}, ball_y{}, ground_impulse{};
   std::array<std::uint32_t, lap * runs> drawn{};
   std::array<Series, render::Metrics::pass_count> passes{};
@@ -110,9 +114,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       frame.meadow = preview.meadow();
       frame.motion_tick = tick + 1;
       if (bridge) {
-        if (frame.terrain.grass) {
-          min_clearance = std::min(min_clearance, clearance(*deck, frame.ball.center));
-        }
+        min_clearance = std::min(min_clearance, clearance(*deck, frame.ball.center));
         const auto& beam = preview.planks()[placement::weak_plank];
         sag[r] = std::max(sag[r], beam.deflection_m * 1000);
         drop[r] = std::max(drop[r], static_cast<double>(initial_z - beam.body.position.z));
@@ -141,6 +143,10 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
           passes[pass][i] = metrics.pass_ms[pass];
         }
         water[i] = metrics.pass_ms[2] + metrics.pass_ms[3];
+        opaque[i] = metrics.opaque_ms;
+        snapshot[i] = metrics.snapshot_ms;
+        surface[i] = metrics.surface_ms;
+        resolve[i] = metrics.resolve_ms;
         main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
         post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
         grass_cull[i] = metrics.grass_cull_ms;
@@ -160,7 +166,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     active(distance(frame.ball.center, origin) >= 1);
     if (bridge) {
       fractures[r] = preview.planks()[placement::weak_plank].fracture_tick;
-      if (frame.terrain.grass && min_clearance > 0) {
+      if (meadow && min_clearance > 0) {
         // The meadow lane runs parallel to the bridge. Its six boards
         // remain unloaded throughout both passes.
         active(preview.fractures == 0 && fractures[r] == 0 && sag[r] == 0 && drop[r] == 0);
@@ -200,9 +206,13 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
            last.grass.deflected * 10U >= last.grass.untouched * 9U && last.grass.pressed > 0);
     result["grass_first"] = grass_counts(first.grass);
     result["grass_last"] = grass_counts(last.grass);
+  }
+  if (meadow) {
     result["route_ticks"] = route;
     result["probe_ticks"] = {1, validation ? route : lap};
   }
+  result["water_pixels"] = {std::ranges::count(first.ids, render::water_id),
+                            std::ranges::count(last.ids, render::water_id)};
   if (bridge) {
     Json proof{{"fracture_ticks", Json::array()},
                {"sag_mm", Json::array()},
@@ -225,9 +235,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       active(before > 100 && after > 100);
       proof["plank_pixels"].push_back({before, after});
     }
-    if (frame.terrain.grass) {
-      proof["min_clearance_m"] = min_clearance;
-    }
+    proof["min_clearance_m"] = min_clearance;
     result["bridge"] = std::move(proof);
   }
   if (!validation) {
@@ -248,10 +256,14 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       result["grass_ms"] = grass;
       result["grass_p95_ms"] = percentile(grass, 95);
       result["grass_instances"] = drawn;
-      result["ball_x_m"] = ball_x;
-      result["ball_y_m"] = ball_y;
       result["ground_impulse_ns"] = ground_impulse;
     }
+    if (meadow) {
+      result["ball_x_m"] = ball_x;
+      result["ball_y_m"] = ball_y;
+    }
+    result["scene_intervals_ms"] = {
+        {"opaque", opaque}, {"snapshot", snapshot}, {"surface", surface}, {"resolve", resolve}};
     const auto fps = 1000.0 * static_cast<double>(gpu.size()) / elapsed;
     result.update({{"fps", fps},
                    {"moving_frames", moved},

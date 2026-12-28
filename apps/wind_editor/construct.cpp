@@ -49,7 +49,7 @@ Vec3 surface(const world::Snapshot& scene, Vec3 point) {
   return point;
 }
 
-// The opaque water is closer than the solid ray hit. Pick the visible plane
+// The pickable water surface is closer than the solid ray hit. Pick the visible plane
 // and let the shared placement code project that XY back to the real bed.
 Vec3 pick(const world::Snapshot& scene, const View& view, ImVec2 mouse, const world::Hit& hit) {
   const auto direction = unit(view.ray(mouse));

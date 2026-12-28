@@ -23,9 +23,10 @@ ENTRIES = (
     ("grassPixel", "fragment", "grass.slang"),
     ("grassCull", "compute", "grass_cull.slang"),
     ("grassCompact", "compute", "grass_cull.slang"),
+    ("waterMain", "fragment", "scene.slang"),
 )
 SOURCES = ("view.slang", "sky_hillaire.slang", "shadow_pcf.slang", "pbr_metallic_roughness.slang",
-           "landscape.slang", "gtao.slang", "tonemap_agx.slang", "scene.slang", "composite.slang",
+           "landscape.slang", "water.slang", "gtao.slang", "tonemap_agx.slang", "scene.slang", "composite.slang",
            "grass.slang", "surface_output.slang", "grass_cull.slang", "grass_instance.slang",
            "grass_shape.slang")
 

@@ -13,8 +13,6 @@
 #include <vector>
 
 namespace wind::render::detail {
-namespace {
-
 VkRenderingAttachmentInfo attachment(const Image& image) {
   auto config = info<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
   config.imageView = image.view;
@@ -27,19 +25,7 @@ VkRenderingAttachmentInfo attachment(const Image& image) {
   return config;
 }
 
-VkRenderingAttachmentInfo resolved(const Image& output, const Image& multisampled,
-                                   VkResolveModeFlagBits mode) {
-  if (!multisampled.handle) {
-    return attachment(output);
-  }
-  auto config = attachment(multisampled);
-  config.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  config.resolveMode = mode;
-  config.resolveImageLayout = output.layout;
-  config.resolveImageView = output.view;
-  return config;
-}
-
+namespace {
 bool supports_msaa(VkPhysicalDevice device) {
   auto resolve = info<VkPhysicalDeviceDepthStencilResolveProperties>(
       VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES);
@@ -47,7 +33,8 @@ bool supports_msaa(VkPhysicalDevice device) {
       info<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
   properties.pNext = &resolve;
   vkGetPhysicalDeviceProperties2(device, &properties);
-  if ((resolve.supportedDepthResolveModes & VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) == 0) {
+  constexpr VkResolveModeFlags required = VK_RESOLVE_MODE_MIN_BIT | VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+  if ((resolve.supportedDepthResolveModes & required) != required) {
     return false;
   }
   for (const auto format : {rgba8, VK_FORMAT_R32_UINT, depth_format, hdr}) {
@@ -91,8 +78,8 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu) {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {shade_, sun_, reflect_, cull_, sky_pipeline_, projection_, ao_, composite_,
-                        grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
+  for (auto pipeline : {water_pipeline_, shade_, sun_, reflect_, cull_, sky_pipeline_, projection_,
+                        ao_, composite_, grass_draw_, grass_shadow_, grass_cull_, grass_compact_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -146,7 +133,7 @@ void ScenePass::init(const Options& options) {
   shadow.create(depth_format,
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 shadow_extent);
-  if (supports_msaa(gpu.physical)) {
+  if (!options.single_sample && supports_msaa(gpu.physical)) {
     samples_ = VK_SAMPLE_COUNT_4_BIT;
     for (std::size_t i = 0; i < formats.size(); ++i) {
       msaa_colors_[i].create(formats[i], VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, extent, samples_);
@@ -196,7 +183,6 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     }
   }
   next->draw_count = static_cast<std::uint32_t>(scene.draws.size());
-  next->terrain_draws = static_cast<std::uint32_t>(frame.snapshot.chunks.size());
   next->relief = scene.relief;
   next->water = frame.terrain.water;
   next->paths = frame.terrain.paths;
@@ -256,6 +242,17 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     }
     next->grass = std::make_unique<GrassBuffers>(gpu, *frame.meadow, frame.terrain.direct_grass);
   }
+  if (next->caster_draws < next->draw_count) {
+    if (!water_pipeline_) {
+      graphics_pipeline(Pass::water, water_pipeline_);
+    }
+    if (!water_) {
+      water_ = std::make_unique<Water>(gpu, extent);
+    }
+    water_->bound(std::span(scene.vertices).subspan(scene.caster_vertices));
+  } else {
+    water_.reset();
+  }
   bind_mesh(*next);
   mesh_ = std::move(next);
 }
@@ -289,70 +286,19 @@ void ScenePass::render_reflection(View view) {
   rendering.colorAttachmentCount = 1;
   rendering.pColorAttachments = &color;
   rendering.pDepthAttachment = &z;
+  const auto region = water_->footprint(view, true);
   view.eye.z = 2.0F * view.mirror_level - view.eye.z;
   view.up.z = -view.up.z;
+  view.scale_x *= mirror_scale;
+  view.scale_y *= mirror_scale;
   view.forward.z = -view.forward.z;
   vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
   vkCmdBeginRendering(gpu.cmd, &rendering);
   vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
+  vkCmdSetScissor(gpu.cmd, 0, 1, &region);
   vkCmdDraw(gpu.cmd, mesh_->caster_vertices, 1, 0, 0);
   vkCmdEndRendering(gpu.cmd);
   mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-}
-
-void ScenePass::render_scene(bool capture, bool gtao) const {
-  std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
-  // The integer target carries the ID and terrain masks at the same sample as depth.
-  for (std::size_t i = 0; i < colors.size(); ++i) {
-    const auto mode = formats[i] == VK_FORMAT_R32_UINT ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT
-                                                       : VK_RESOLVE_MODE_AVERAGE_BIT;
-    targets[i] = resolved(colors[i], msaa_colors_[i], mode);
-    if (!capture && (formats[i] == VK_FORMAT_R32_UINT || (i == 4 && !gtao))) {
-      // Only a readback consumes IDs. Geometric normals and shadow coverage
-      // feed only the horizon filter and diagnostics. Keep depth unchanged.
-      targets[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-      targets[i].resolveMode = VK_RESOLVE_MODE_NONE;
-      targets[i].resolveImageView = VK_NULL_HANDLE;
-    }
-  }
-  // Zero alpha is uncovered sky. Resolve radiance in linear space before the display transform.
-  const auto z = resolved(depth, msaa_depth_, VK_RESOLVE_MODE_SAMPLE_ZERO_BIT);
-  auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-  rendering.renderArea.extent = extent;
-  rendering.layerCount = 1;
-  rendering.colorAttachmentCount = targets.size();
-  rendering.pColorAttachments = targets.data();
-  rendering.pDepthAttachment = &z;
-  vkCmdBeginRendering(gpu.cmd, &rendering);
-  vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, shade_);
-  const auto draw = [&](std::uint32_t first, std::uint32_t limit) {
-    if (limit > first) {
-      vkCmdDrawIndirect(gpu.cmd, mesh_->commands.handle, sizeof(VkDrawIndirectCommand) * first,
-                        limit - first, sizeof(VkDrawIndirectCommand));
-    }
-  };
-  vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS);
-  // Water is opaque. Populate its depth before shading submerged wet terrain.
-  // Keep the vertex order used by the caster and reflection passes unchanged.
-  if (mesh_->caster_draws < mesh_->draw_count) {
-    draw(mesh_->caster_draws, mesh_->draw_count);
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
-    // At the exact shoreline both layers can round to the same depth.
-    // Preserve the original terrain-first winner for all MSAA samples.
-    vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS_OR_EQUAL);
-    draw(0, mesh_->terrain_draws);
-    // Placed objects must still pass the original strict test against land.
-    vkCmdSetDepthCompareOp(gpu.cmd, VK_COMPARE_OP_LESS);
-    draw(mesh_->terrain_draws, mesh_->caster_draws);
-  } else {
-    draw(0, mesh_->caster_draws);
-  }
-  if (mesh_->grass) {
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 9);
-    mesh_->grass->draw(grass_draw_);
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 10);
-  }
-  vkCmdEndRendering(gpu.cmd);
 }
 
 void ScenePass::dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const {
@@ -402,6 +348,13 @@ void ScenePass::record(const Frame& frame, bool capture) {
   auto view = view_constants(frame, mesh_->draw_count, mesh_->relief);
   view.image_height = extent.height;
   gpu.metrics.grass = {};
+  capture_water_ = capture && water_ && frame.terrain.water_probe;
+  if (water_) {
+    water_->update(frame.motion_tick, frame.terrain.wind);
+    if (capture_water_) {
+      water_->probe();
+    }
+  }
   if (mesh_->grass) {
     if (frame.terrain.transmission) {
       view.terrain_flags |= 16U;
@@ -474,7 +427,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 1);
   if (mesh_->grass) {
     mesh_->grass->cull(grass_cull_, grass_compact_, capture);
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 8);
+    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 10);
   }
   constexpr VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(gpu.cmd, 0, 1, &mesh_->vertices.handle, &offset);
@@ -493,9 +446,6 @@ void ScenePass::record(const Frame& frame, bool capture) {
     vkCmdPushConstants(gpu.cmd, layout_, stages, 0, sizeof(view), &view);
   }
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 3);
-  if (mesh_->caster_draws == mesh_->draw_count) {
-    vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 4);
-  }
   for (auto& color : colors) {
     color.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   }
@@ -506,13 +456,18 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
     msaa_depth_.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
-  render_scene(capture, frame.effects.gtao);
+  render_scene(view, capture, frame.effects.gtao);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 5);
   post_process(frame.effects.gtao);
   vkCmdWriteTimestamp2(gpu.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times, 7);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
     final_color.copy_to(staging, 0);
+    if (capture_water_) {
+      water_->depth.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+      water_->ids.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+      water_->readback();
+    }
     // Radiance is last because its four half-floats occupy two planes.
     const std::array planes{&colors[1], &colors[2], &colors[3], &lighting,
                             &depth,     &colors[4], &radiance};
@@ -568,19 +523,29 @@ void ScenePass::finish(const Frame& frame, Readback* output) {
   }
   // Placement IDs always have bit 30 set. The two fixed surface IDs leave
   // room for sample-matched diagnostics without a seventh MSAA attachment.
+  output->opaque_ids.clear();
+  output->opaque_depth_m.clear();
+  output->water_optics.clear();
+  if (capture_water_) {
+    water_->unpack(*output);
+  }
   output->terrain.clear();
-  if (capture_landscape_) {
+  if (capture_landscape_ || water_) {
     output->terrain.resize(output->ids.size());
     for (std::size_t i = 0; i < output->ids.size(); ++i) {
       auto& id = output->ids[i];
       if ((id & 0x40000000U) == 0) {
         const auto mask = static_cast<std::uint8_t>(id >> 8U);
         const auto rock = static_cast<std::uint8_t>(id >> 16U);
+        const auto raw = id;
         id &= 0xffU;
         if (id == terrain_id) {
           output->terrain[i] = {mask, rock, 0};
         } else if (id == water_id) {
-          output->terrain[i].reflection = mask;
+          output->terrain[i].reflection = (raw & 0x80000000U) ? 255 : 0;
+          if (capture_water_) {
+            output->water_optics[i] = raw;
+          }
         }
       }
     }

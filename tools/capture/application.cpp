@@ -79,6 +79,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     } else if (key == "--benchmark" && !editor) {
       config.bench = true;
       config.gpu.image_height = 1080;
+    } else if (key == "--return-trip" && !editor) {
+      config.return_trip = true;
     } else if (key == "--validate") {
       config.gpu.validation = true;
     } else if (key == "--test-sync-hazard" && !editor) {
@@ -124,6 +126,18 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.terrain.wetness = false;
     } else if (key == "--no-reflections") {
       config.terrain.reflections = false;
+    } else if (key == "--no-refraction") {
+      config.terrain.refraction = false;
+    } else if (key == "--no-absorption") {
+      config.terrain.absorption = false;
+    } else if (key == "--no-caustics") {
+      config.terrain.caustics = false;
+    } else if (key == "--no-meniscus") {
+      config.terrain.meniscus = false;
+    } else if (key == "--single-sample" && !editor) {
+      config.gpu.single_sample = true;
+    } else if (key == "--water-probe") {
+      config.terrain.water_probe = true;
     } else if (key == "--no-water") {
       config.terrain.water = false;
     } else if (key == "--no-path") {
@@ -216,6 +230,12 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   }
   if (editor && !config.headless && !config.watch && !config.output.empty() && config.frames == 0) {
     config.frames = 1;
+  }
+  if (config.return_trip && !config.bench) {
+    invalid("Return trip requires a benchmark");
+  }
+  if (config.bench && (config.gpu.single_sample || config.terrain.water_probe)) {
+    invalid("Probe readback and forced single sampling are capture controls");
   }
   if (config.bench && (!config.output.empty() || config.freeze || config.verify_motion ||
                        config.tick.value_or(0) != 0)) {
@@ -527,6 +547,11 @@ Json Session::report(const Status& status) const {
       {"wetness", config.terrain.wetness},
       {"water", config.terrain.water},
       {"reflections", config.terrain.reflections},
+      {"refraction", config.terrain.refraction},
+      {"absorption", config.terrain.absorption},
+      {"caustics", config.terrain.caustics},
+      {"meniscus", config.terrain.meniscus},
+      {"water_probe", config.terrain.water_probe},
       {"paths", config.terrain.paths},
       {"crossings", config.terrain.crossings},
       {"draw_bridges", config.terrain.bridges},
@@ -626,7 +651,7 @@ Json Session::execute(std::span<char*> args) {
                                config.terrain,
                                {},
                                model},
-                              config.gpu.validation, counter, config.materials);
+                              config.gpu.validation, counter, config.materials, config.return_trip);
     } else {
       offscreen(renderer);
     }

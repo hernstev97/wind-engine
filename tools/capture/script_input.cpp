@@ -158,22 +158,32 @@ Step Script::parse_step(const Json& input) {
     sample.key.erase(0, sample.key.rfind('+') + 1);
     add(sample);
   } else if (name == "drag") {
-    allowed += "points button ";
+    allowed += "points button continuous ";
     const auto& points = input.at("points");
     if (!points.is_array() || points.size() < 2 || points.size() > 256) {
       reject("Expected 2..256 drag points");
     }
     sample.button = integer(input.value("button", Json(1)), 1, 3);
+    const bool continuous = input.value("continuous", false);
+    if (continuous && sample.button == 1) {
+      reject("Continuous drags require a camera button");
+    }
     for (const auto& point : points) {
       if (!point.is_array() || point.size() != 2) {
         reject("Expected [x, y]");
       }
       position(sample, point.at(0), point.at(1));
       sample.kind = Kind::move;
-      add(sample);
-      if (step.samples.size() == 2) {
-        sample.kind = Kind::down;
+      if (continuous && !step.samples.empty()) {
+        // A held camera drag can supply one new position every video frame.
+        // Keep the normal drain frames on button transitions and brush edits.
+        step.samples.push_back(sample);
+      } else {
         add(sample);
+        if (step.samples.size() == 2) {
+          sample.kind = Kind::down;
+          add(sample);
+        }
       }
     }
     sample.kind = Kind::up;

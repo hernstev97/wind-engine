@@ -18,6 +18,25 @@ namespace {
 using namespace wind;
 using namespace placement::test;
 
+void wind_schedule() {
+  nature::WindField wind;
+  constexpr nature::Vec3 probe{2, -9.6, .3};
+  const auto outside = wind.sample(probe).value;
+  require(outside.x == 0 && outside.y == 0, "Default field should be calm");
+  const auto before = calls.load();
+  checked(placement::wind_at(wind, 0));
+  const auto mean = wind.sample(probe).value;
+  checked(placement::wind_at(wind, 120));
+  const auto peak = wind.sample(probe).value;
+  const auto distant = wind.sample({-32, 32, .3}).value;
+  checked(placement::wind_at(wind, 600));
+  const auto repeat = wind.sample(probe).value;
+  require(calls.load() == before && mean.x > mean.y && mean.y > 0 && distant.x == mean.x &&
+              distant.y == mean.y && peak.x > 2 * mean.x && peak.y > 2 * mean.y &&
+              repeat.x == peak.x && repeat.y == peak.y,
+          "Wind seek, direction, spatial falloff or allocation regression");
+}
+
 void scatter(const world::Snapshot& scene, const placement::GrassField& grass) {
   const auto rows = grass.meadow().instances();
   require(rows.size() >= 100000, "Insufficient meadow density");
@@ -233,6 +252,7 @@ int main(int argc, char** argv) {
   } else if (std::string_view(argv[2]) == "anchors") {
     anchors(*world.snapshot());
   } else if (std::string_view(argv[2]) == "controls") {
+    wind_schedule();
     controls(*world.snapshot());
   } else {
     require(argc == 4, "Unknown grass test");

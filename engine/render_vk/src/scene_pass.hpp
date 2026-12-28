@@ -14,12 +14,15 @@ inline constexpr VkExtent2D shadow_extent{2048, 2048};
 inline constexpr VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM;
 inline constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
 inline constexpr VkFormat hdr = VK_FORMAT_R16G16B16A16_SFLOAT;
+inline constexpr float mirror_scale = .84F;
 inline constexpr VkExtent2D sky_extent{384, 128};
 // Direct radiance, ID, base/roughness, shading normal/AO, geometry/shadow, indirect radiance.
 inline constexpr std::array formats{hdr, VK_FORMAT_R32_UINT, rgba8, rgba8, rgba8, hdr};
 inline constexpr VkShaderStageFlags stages = VkShaderStageFlags{VK_SHADER_STAGE_COMPUTE_BIT} |
                                              VK_SHADER_STAGE_VERTEX_BIT |
                                              VK_SHADER_STAGE_FRAGMENT_BIT;
+
+[[nodiscard]] VkRenderingAttachmentInfo attachment(const Image& image);
 
 struct ScenePass final {
   explicit ScenePass(Device& device);
@@ -63,14 +66,28 @@ private:
     std::shared_ptr<const LiveAsset> model;
     std::shared_ptr<Texture> texture;
     std::unique_ptr<GrassBuffers> grass;
-    std::uint32_t draw_count{}, terrain_draws{}, caster_vertices{}, caster_draws{}, ball_draw{};
+    std::uint32_t draw_count{}, caster_vertices{}, caster_draws{}, ball_draw{};
     bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{};
     std::optional<float> mirror_level;
     std::string hash;
   };
   std::unique_ptr<Mesh> mesh_;
   std::unique_ptr<Image> mirror_;
-  bool capture_landscape_{};
+  struct Water {
+    Water(Device& device, VkExtent2D size);
+    void bound(std::span<const Vertex> surface);
+    [[nodiscard]] VkRect2D footprint(const View& view, bool reflected) const;
+    Vec3 low{}, high{};
+    void update(std::uint64_t tick, bool windy) const;
+    void probe();
+    void readback() const;
+    void unpack(Readback& output) const;
+
+    Image direct, indirect, depth, ids;
+    Buffer wind, samples;
+  };
+  std::unique_ptr<Water> water_;
+  bool capture_landscape_{}, capture_water_{};
   struct Materials {
     explicit Materials(Device& device)
         : images{Image(device), Image(device), Image(device), Image(device)} {}
@@ -87,8 +104,9 @@ private:
   VkDescriptorPool pool_{};
   VkDescriptorSet set_{};
   VkPipelineLayout layout_{};
-  VkPipeline shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{},
-      composite_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{}, grass_compact_{};
+  VkPipeline water_pipeline_{}, shade_{}, sun_{}, reflect_{}, cull_{}, sky_pipeline_{},
+      projection_{}, ao_{}, composite_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{},
+      grass_compact_{};
 
   void load_materials();
   void upload_materials() const;
@@ -101,12 +119,13 @@ private:
   void create_descriptors();
   void bind_mesh(const Mesh& mesh) const;
   void pipelines();
-  enum class Pass : std::uint8_t { shadow, reflection, scene, grass, grass_shadow };
+  enum class Pass : std::uint8_t { shadow, reflection, scene, water, grass, grass_shadow };
   void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},
                          std::span<const std::uint32_t> fragment = {}) const;
   void render_reflection(View view);
   void render_depth() const;
-  void render_scene(bool capture, bool gtao) const;
+  void snapshot(VkRect2D area);
+  void render_scene(const View& view, bool capture, bool gtao);
 };
 
 } // namespace wind::render::detail

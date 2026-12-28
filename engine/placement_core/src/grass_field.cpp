@@ -20,6 +20,16 @@ nature::Status breeze(nature::WindField& wind) noexcept {
 }
 } // namespace
 
+nature::Status wind_at(nature::WindField& field, std::uint64_t tick) noexcept {
+  if (auto result = breeze(field); !result) {
+    return result;
+  }
+  for (auto steps = tick % period; steps != 0; --steps) {
+    field.step();
+  }
+  return {};
+}
+
 nature::Status GrassField::build(const world::Snapshot& scene, std::span<const PathSpline> paths,
                                  bool wind) noexcept {
   GrassField next;

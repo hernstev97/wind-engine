@@ -6,6 +6,9 @@
 
 namespace wind::placement {
 
+// Reconstruct the same repeating wind at an arbitrary 60 Hz playback tick.
+[[nodiscard]] nature::Status wind_at(nature::WindField& field, std::uint64_t tick) noexcept;
+
 // One field per playback. A caller seeking several ticks steps every contact,
 // then interpolates the final view into the upload rows only once.
 class GrassField {

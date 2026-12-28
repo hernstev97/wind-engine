@@ -39,6 +39,7 @@ struct Options {
   std::uint64_t cap_bytes{max_local_bytes};
   bool validation{};
   bool test_sync_hazard{};
+  bool single_sample{};
   std::uint32_t image_height{height};
   std::filesystem::path asset_root{".cache/pbr"};
 };
@@ -57,8 +58,9 @@ struct Metrics {
   std::uint32_t visible_draws{}, presented_frames{}, samples{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   double grass_cull_ms{}, grass_draw_ms{};
+  double opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
   bool ball_visible{};
-  // Cull, shadow, reflection, water surface, opaque scene, GTAO, composition.
+  // Cull, shadow, reflection, snapshot + water, scene + resolve, GTAO, composition.
   static constexpr std::uint32_t pass_count = 7;
   std::array<double, pass_count> pass_ms{};
   bool memory_budget_ext{}, validate_sync{};
@@ -71,6 +73,7 @@ struct Effects {
 
 struct TerrainEffects {
   bool triplanar{true}, wetness{true}, water{true}, reflections{true};
+  bool refraction{true}, absorption{true}, caustics{true}, meniscus{true}, water_probe{};
   bool paths{true}, crossings{true}, bridges{true}, bending{true};
   bool grass{}, direct_grass{}, wind{true}, tracks{true}, transmission{true};
 };
@@ -111,7 +114,8 @@ struct TerrainSample {
   std::uint8_t wetness{}, rock{}, reflection{};
 };
 
-// Owned host copies survive the next frame and GPU shutdown. All attachments share one draw.
+// Owned host copies survive the next frame and GPU shutdown. All attachments share one frame and
+// camera.
 struct Readback {
   GrassMetrics grass{};
   std::vector<std::uint32_t> grass_ids, grass_reference, grass_drawn;
@@ -121,6 +125,9 @@ struct Readback {
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry;
   std::vector<std::uint16_t> linear_rgba;
   std::vector<float> depth_m;
+  // Optional opaque sample-zero IDs, nearest-sample depth and packed water diagnostics.
+  std::vector<std::uint32_t> opaque_ids, water_optics;
+  std::vector<float> opaque_depth_m;
   std::vector<TerrainSample> terrain;
   std::vector<std::uint32_t> presented_rgba;
 };
