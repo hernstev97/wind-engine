@@ -14,7 +14,7 @@ struct RigidTransform {
 [[vk::binding(25,0)]] StructuredBuffer<RigidTransform> poses;
 
 struct Command {
-    uint vertexCount; uint instanceCount; uint firstVertex; uint firstInstance;
+    uint indexCount; uint instanceCount; uint firstIndex; int vertexOffset; uint firstInstance;
 };
 [[vk::binding(0,0)]] StructuredBuffer<Bounds> bounds;
 [[vk::binding(1,0)]] RWStructuredBuffer<Command> commands;
@@ -34,7 +34,7 @@ void cullMain(uint index : SV_DispatchThreadID) {
     float2 xy = float2(dot(v, camera.right), dot(v, camera.up));
     bool visible = z + b.radius >= camera.nearClip && z - b.radius <= camera.farClip
         && all(abs(xy) * s <= z + b.radius * sqrt(1 + s * s));
-    Command draw = { b.count, visible ? 1u : 0u, b.first, 0 };
+    Command draw = { b.count, visible ? 1u : 0u, b.first, 0, 0 };
     commands[index] = draw;
 }
 
@@ -80,7 +80,7 @@ float3 positionOf(Vertex v) {
         RigidTransform pose = poses[uint(-v.moving-2)];
         float3 p = v.position;
         if (v.moving == -2) p *= pose.radiusOrBend;
-        else {
+        else if (v.pivot.x > 0) {
             // Fixed ends, zero sag on the released rigid body.
             float u = p.x / v.pivot.x;
             p.z -= max(0,pose.radiusOrBend) * (1-u*u);
@@ -104,7 +104,7 @@ Varying vertexMain(Vertex v) {
     if (v.moving <= -2) {
         RigidTransform pose = poses[uint(-v.moving-2)];
         float3 n = v.normal;
-        if (v.moving < -2) {
+        if (v.moving < -2 && v.pivot.x > 0) {
             n.x -= n.z * 2 * max(0,pose.radiusOrBend) * v.position.x / (v.pivot.x*v.pivot.x);
             if (pose.radiusOrBend < 0) result.id |= 0x80000000u;
         }
@@ -154,6 +154,7 @@ float3 calibrationGrid(float3 p, float3 n) {
 // The main view and the reflected scene share material evaluation, lighting
 // and receiver bias. Only the main view samples the reflection texture.
 [[vk::binding(26,0)]] Texture2D<float4> modelColor;
+[[vk::binding(37,0)]] Texture2D<float4> robotMaps;
 
 // Board-local coordinates rotate with the released piece. Filter the grain
 // at the pixel footprint so the end paint stays legible at a distance.
@@ -219,6 +220,16 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         }
     } else if (input.tangent.w < -2.5) {
         dressedTimber(input,mat);
+    } else if (input.tangent.w > 2.5) {
+        // unit-07 uses vertex normals and two kinds of packed metallic-
+        // roughness texture. The RGB tangent payload carries linear LEDs.
+        if (enabled(256)) {
+            uint maps = uint(round(input.wetnessOrDepth));
+            float3 coat = robotMaps.Sample(linearSampler, input.uv).rgb;
+            if ((maps & 4) != 0) mat.base *= coat.r;
+            if ((maps & 1) != 0) mat.rough *= coat.g;
+            if ((maps & 2) != 0) mat.rough *= coat.b;
+        }
     } else if (input.tangent.w > 1.5) {
         mat.base *= modelColor.Sample(linearSampler, input.uv).rgb;
     } else if (abs(input.tangent.w) > .5) {
@@ -239,6 +250,7 @@ float3 directLight(Varying input, Material mat, float3 n, float3 v, out float sh
     direct *= sunlight[9].rgb;
     // A tangent detail normal must not illuminate the back side of a solid.
     direct *= smoothstep(-.02, .04, dot(n,l));
+    if (input.tangent.w > 2.5 && enabled(128)) direct += input.tangent.xyz;
     return direct + mat.base * input.emission;
 }
 

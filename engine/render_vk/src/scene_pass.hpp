@@ -65,9 +65,12 @@ private:
     std::unique_ptr<Buffer> transfer;
     std::shared_ptr<const LiveAsset> model;
     std::shared_ptr<Texture> texture;
+    std::shared_ptr<const RobotAsset> robot;
+    std::shared_ptr<Texture> robot_maps;
     std::unique_ptr<GrassBuffers> grass;
-    std::uint32_t draw_count{}, caster_vertices{}, caster_draws{}, ball_draw{};
-    bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{};
+    VkDeviceSize index_offset{};
+    std::uint32_t draw_count{}, caster_indices{}, caster_draws{}, ball_draw{};
+    bool water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{}, draw_robot{};
     std::optional<float> mirror_level;
     std::string hash;
   };

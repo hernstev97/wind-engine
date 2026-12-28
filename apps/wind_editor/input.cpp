@@ -40,17 +40,22 @@ SDL_Event inject(const Event& sample) {
     event.type = sample.focused ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
     io.AddFocusEvent(sample.focused);
     break;
-  case Event::Kind::key: {
-    event.type = SDL_EVENT_KEY_DOWN;
+  case Event::Kind::key:
+  case Event::Kind::key_down:
+  case Event::Kind::key_up: {
+    event.type = sample.kind == Event::Kind::key_up ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
     event.key.mod = static_cast<SDL_Keymod>((sample.ctrl ? SDL_KMOD_CTRL : 0) |
                                             (sample.shift ? SDL_KMOD_SHIFT : 0));
     event.key.key = sample.key == "space"    ? SDLK_SPACE
                     : sample.key == "escape" ? SDLK_ESCAPE
+                    : sample.key == "shift"  ? SDLK_LSHIFT
                     : sample.key == "f9"     ? SDLK_F9
                                              : static_cast<SDL_Keycode>(sample.key.at(0));
     const auto key = ImGui_ImplSDL3_KeyEventToImGuiKey(event.key.key, SDL_SCANCODE_UNKNOWN);
-    io.AddKeyEvent(key, true);
-    io.AddKeyEvent(key, false);
+    io.AddKeyEvent(key, event.type == SDL_EVENT_KEY_DOWN);
+    if (sample.kind == Event::Kind::key) {
+      io.AddKeyEvent(key, false);
+    }
     break;
   }
   }
@@ -90,6 +95,39 @@ Input Controls::handle(const SDL_Event& event) {
   if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && (base_ || first_)) {
     cancel();
     return std::exchange(pending_, {});
+  }
+  if (state_.robot && state_.playing && !state_.paused && !state_.closing) {
+    using capture::DriveKey;
+    const auto drive = [&](DriveKey key) {
+      Input out{Action::drive};
+      out.key = key;
+      out.pressed = event.type == SDL_EVENT_KEY_DOWN;
+      return out;
+    };
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+      return drive(DriveKey::reset);
+    }
+    if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && !event.key.repeat &&
+        (event.type == SDL_EVENT_KEY_UP || !(event.key.mod & SDL_KMOD_CTRL))) {
+      switch (event.key.key) {
+      case SDLK_W:
+        return drive(DriveKey::forward);
+      case SDLK_A:
+        return drive(DriveKey::left);
+      case SDLK_S:
+        return drive(DriveKey::back);
+      case SDLK_D:
+        return drive(DriveKey::right);
+      case SDLK_LSHIFT:
+        return drive(DriveKey::sprint);
+      case SDLK_RSHIFT:
+        return drive(DriveKey::sprint_right);
+      case SDLK_SPACE:
+        return event.type == SDL_EVENT_KEY_DOWN ? Input{Action::jump} : Input{};
+      default:
+        break;
+      }
+    }
   }
   if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat) {
     return {};

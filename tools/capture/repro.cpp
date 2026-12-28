@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -50,7 +51,58 @@ Status Session::repro() {
   for (const auto& camera : cameras) {
     data["cameras"].push_back(pose(camera));
   }
-  if (preview.has_ball()) {
+  if (preview.robot()) {
+    if (preview.history().size() != motion_tick) {
+      return {4, "SIMULATION_BUDGET", "Robot replay exceeds ten minutes", {}, {}};
+    }
+    data["robot_inputs"] = robot_inputs();
+    data["robot"] = robot_report();
+    sim::RobotRun run;
+    if (!run.start(*scene, preview.origin(), config.materials.robot->rig, config.materials.movement,
+                   0, config.materials.timber_kg_m3)) {
+      return {3, "REPRO_FAILED", "Could not reproduce robot spawn", {}, {}};
+    }
+    // Bracket the displayed tick. Continue with released controls.
+    float peak = 0;
+    std::size_t peak_tick = 0, contacts = 0;
+    for (std::size_t tick = 0; tick <= motion_tick + 30; ++tick) {
+      const auto key =
+          tick && tick <= motion_tick ? preview.history()[tick - 1] : sim::RobotInput{};
+      if (tick && !run.step(key)) {
+        return {3, "REPRO_FAILED", "Could not reproduce character input", {}, {}};
+      }
+      const auto& pose = run.pose();
+      if (tick + 30 >= motion_tick) {
+        const auto rotation = pose.joints[sim::RobotRig::root].rotation;
+        auto frame = sample({pose.body, rotation, pose.grounded}, run.planks());
+        frame["head_rad"] = pose.head_rad;
+        frame["feet"] = Json::array();
+        for (std::size_t i = 0; i < pose.feet.size(); ++i) {
+          const auto& foot = pose.feet[i];
+          const auto gap = run.sole_gap_mm(i);
+          if (foot.planted && gap) {
+            if (!contacts || std::abs(*gap) > peak) {
+              peak = std::abs(*gap);
+              peak_tick = tick;
+            }
+            ++contacts;
+          }
+          frame["feet"].push_back({{"planted", foot.planted},
+                                   {"gap_mm", gap ? Json(*gap) : Json(nullptr)},
+                                   {"impulse_ns", foot.load.impulse_ns},
+                                   {"plank", foot.plank}});
+        }
+        data["samples"].push_back(std::move(frame));
+      }
+      if (tick == motion_tick && (pose.joints != preview.robot_pose().joints ||
+                                  !std::ranges::equal(run.planks(), preview.planks()))) {
+        return {3, "REPRO_FAILED", "Robot playback diverged", {}, {}};
+      }
+    }
+    data["contacts"] = contacts;
+    data["peak_mm"] = peak;
+    data["peak_tick"] = peak_tick;
+  } else if (preview.has_ball()) {
     if (motion_tick > 36000) {
       return {4, "SIMULATION_BUDGET", "Cannot seek beyond ten minutes", {}, {}};
     }

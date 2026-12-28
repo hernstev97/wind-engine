@@ -143,6 +143,15 @@ Step Script::parse_step(const Json& input) {
     sample.kind = Kind::focus;
     sample.focused = input.at("focused").get<bool>();
     add(sample);
+  } else if (name == "key_down" || name == "key_up") {
+    allowed += "key ";
+    sample.kind = name == "key_down" ? Kind::key_down : Kind::key_up;
+    sample.key = input.at("key").get<std::string>();
+    constexpr std::array<std::string_view, 6> keys{"w", "a", "s", "d", "shift", "space"};
+    if (std::ranges::find(keys, sample.key) == keys.end()) {
+      reject("Unknown movement key");
+    }
+    add(sample);
   } else if (name == "key") {
     allowed += "key ";
     sample.kind = Kind::key;
@@ -157,6 +166,11 @@ Step Script::parse_step(const Json& input) {
     sample.shift = sample.key.starts_with("ctrl+shift+");
     sample.key.erase(0, sample.key.rfind('+') + 1);
     add(sample);
+    if (!sample.ctrl && sample.key == "w") {
+      // A shortcut is a tap. Only an explicit key_down can latch movement.
+      step.samples.back() = sample;
+      step.samples.back().kind = Kind::key_up;
+    }
   } else if (name == "drag") {
     allowed += "points button continuous ";
     const auto& points = input.at("points");

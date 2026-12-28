@@ -34,8 +34,14 @@ enum class Action : std::uint8_t {
   commit,
   cancel,
   save,
-  repro
+  repro,
+  select_ball,
+  select_robot,
+  drive,
+  jump
 };
+
+enum class DriveKey : std::uint8_t { forward, back, left, right, sprint, sprint_right, reset };
 
 struct Input {
   Action action{};
@@ -43,6 +49,8 @@ struct Input {
   render::Camera camera{};
   std::string command{}, base_hash{};
   std::uint32_t revision{};
+  DriveKey key{};
+  bool pressed{};
 };
 
 struct State {
@@ -59,6 +67,7 @@ struct State {
   bool grass{};
   std::size_t roots{};
   float max_depth_mm{};
+  bool robot{};
 };
 
 // Values from the last submitted overlay, for live clients and window QA.

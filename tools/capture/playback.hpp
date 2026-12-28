@@ -1,8 +1,11 @@
 #pragma once
 
+#include "robot_asset.hpp"
+
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 #include <wind/placement/bridge_assembly.hpp>
 #include <wind/placement/grass_field.hpp>
 #include <wind/placement/layout.hpp>
@@ -14,6 +17,9 @@ namespace wind::capture {
 // Overrides belong to the preview, never to the renderer or the saved draft.
 // Zero selects the original launch mass (32 kg on the bridge route).
 struct PreviewMaterials {
+  std::shared_ptr<const RobotModel> robot;
+  std::shared_ptr<const std::vector<sim::RobotInput>> route;
+  sim::Movement movement{};
   float ball_mass_kg{};
   float timber_kg_m3{sim::Box{}.density_kg_m3};
 };
@@ -30,12 +36,34 @@ public:
   }
   [[nodiscard]] world::Status advance(std::uint32_t ticks);
   [[nodiscard]] render::RigidTransform transform() const;
-  [[nodiscard]] bool has_ball() const {
+  [[nodiscard]] bool has_actor() const {
     return id != 0;
+  }
+  [[nodiscard]] bool has_ball() const {
+    return id != 0 && !robot_;
+  }
+  [[nodiscard]] bool robot() const {
+    return bool(robot_);
+  }
+  [[nodiscard]] render::RobotFrame robot_frame() const {
+    return robot_ ? render::RobotFrame{robot_->asset, joints_} : render::RobotFrame{};
+  }
+  [[nodiscard]] const sim::RobotPose& robot_pose() const {
+    return character_.pose();
+  }
+  [[nodiscard]] float sight_fraction(world::Vec3 eye) const {
+    return character_.sight_fraction(eye);
+  }
+  [[nodiscard]] std::span<const sim::RobotInput> history() const {
+    return inputs_;
+  }
+  sim::RobotInput drive{};
+  [[nodiscard]] world::Vec3 origin() const {
+    return spawn_;
   }
 
   [[nodiscard]] std::span<const sim::PlankPose> planks() const {
-    return run_.planks();
+    return robot_ ? character_.planks() : run_.planks();
   }
   [[nodiscard]] std::span<const render::RigidTransform> deck() const {
     return std::span(transforms_).first(planks().size());
@@ -53,7 +81,15 @@ private:
   std::array<render::RigidTransform,
              placement::max_bridges * placement::BridgeAssembly::plank_count>
       transforms_{};
+  [[nodiscard]] world::Status walk(std::uint32_t ticks);
+  void sync_deck();
   sim::BallRun run_;
+  sim::RobotRun character_;
+  std::shared_ptr<const RobotModel> robot_;
+  std::shared_ptr<const std::vector<sim::RobotInput>> route_;
+  std::vector<sim::RobotInput> inputs_;
+  std::array<render::RigidTransform, sim::RobotRig::count> joints_{};
+  world::Vec3 spawn_{};
   bool track_{};
 };
 

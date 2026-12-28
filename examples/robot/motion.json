@@ -1,0 +1,8 @@
+{"schema":1,"planes":true,"events":[
+ {"event":"wait","frames":3,"capture":"start"},
+ {"event":"click","widget":"Play","expect":{"playing":true}},
+ {"event":"key_down","key":"w","expect":{"action":"drive"}},
+ {"event":"wait","frames":10,"capture":"walk"},
+ {"event":"wait","frames":26,"capture":"step"},
+ {"event":"click","widget":"Stopp","capture":"stop","expect":{"playing":false}}
+]}

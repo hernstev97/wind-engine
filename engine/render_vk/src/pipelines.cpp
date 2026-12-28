@@ -65,7 +65,7 @@ constexpr std::array types{buffer,  buffer,       sampled, sampler_type, sampled
                            sampled, storage,      sampled, sampled,      sampled, storage, storage,
                            storage, sampled,      sampled, sampled,      buffer,  sampled, buffer,
                            buffer,  buffer,       buffer,  buffer,       buffer,  sampled, sampled,
-                           sampled, buffer};
+                           sampled, buffer,       sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -183,6 +183,7 @@ void ScenePass::bind_mesh(const Mesh& mesh) const {
   image(34, water_ ? water_->indirect : sky);
   image(35, water_ ? water_->depth : shadow);
   buffers[36] = {water_ ? water_->wind.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  image(37, mesh.robot_maps ? mesh.robot_maps->image : sky);
   vkUpdateDescriptorSets(gpu.handle, writes.size(), writes.data(), 0, nullptr);
 }
 

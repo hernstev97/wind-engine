@@ -58,6 +58,7 @@ static_assert(sizeof(Draw) == 32);
 
 struct Geometry {
   std::vector<Vertex> vertices;
+  std::vector<std::uint32_t> indices;
   std::vector<Draw> draws;
   std::vector<RigidTransform> rest;
   std::uint32_t caster_vertices{}, caster_draws{};

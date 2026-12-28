@@ -62,7 +62,7 @@ struct Buffer final {
 
   enum class Memory : std::uint8_t { upload, readback, host_cached, local };
   void create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory);
-  void upload(std::span<const std::byte> bytes) const;
+  void upload(std::span<const std::byte> bytes, VkDeviceSize offset = 0) const;
   void invalidate() const;
 
   Device& gpu;

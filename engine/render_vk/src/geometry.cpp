@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <numeric>
 #include <set>
 #include <utility>
 #include <wind/placement/bridge_assembly.hpp>
@@ -362,9 +363,10 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
         chunk->positions.size() != chunk->shore.size()) {
       fail(3, "INVALID_MESH", "Missing terrain data");
     }
-    count += 3 * (chunk->triangles.size() + (water ? chunk->water.size() : 0));
+    count += chunk->positions.size() + (water ? 3 * chunk->water.size() : 0);
   }
-  builder.scene.vertices.reserve(count + 8192 * snapshot.placements.size());
+  builder.scene.vertices.reserve(count + 8192 * snapshot.placements.size() +
+                                 (data.robot.asset ? data.robot.asset->vertices.size() : 0));
   for (const auto& chunk : snapshot.chunks) {
     // Fit a sphere to this mesh alone, including vertical relief and overhangs.
     Vec3 low = chunk->positions.front();
@@ -376,15 +378,10 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
     builder.scene.relief |= low.z != 0 || high.z != 0 || !chunk->water.empty();
     const Vec3 center = (low + high) * 0.5F;
     float radius_squared = 0;
-    for (const auto& face : chunk->triangles) {
-      for (auto index : face.indices) {
-        if (index >= chunk->positions.size()) {
-          fail(3, "INVALID_MESH", "Invalid triangle index");
-        }
-        const Vec3 p = chunk->positions[index];
-        builder.add(p, chunk->normals[index], ground, chunk->shore[index].coordinate);
-        radius_squared = std::max(radius_squared, dot(p - center, p - center));
-      }
+    for (std::size_t i = 0; i < chunk->positions.size(); ++i) {
+      const Vec3 p = chunk->positions[i];
+      builder.add(p, chunk->normals[i], ground, chunk->shore[i].coordinate);
+      radius_squared = std::max(radius_squared, dot(p - center, p - center));
     }
     builder.end_draw(center, std::sqrt(radius_squared));
   }
@@ -410,7 +407,9 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       }
       builder.rock(*scan);
     } else if (placement.prefab == "jolt-ball") {
-      builder.material_sphere(.32F, false, false, true);
+      if (!data.robot.asset) {
+        builder.material_sphere(.32F, false, false, true);
+      }
     } else if (placement.prefab == "gray-card") {
       builder.gray_card();
     } else if (const auto roughness = sphere_roughness(placement.prefab); roughness > 0) {
@@ -420,6 +419,32 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
     } else {
       builder.survey_marker(placement.prefab == "beacon");
     }
+  }
+  const auto robot_draw = builder.scene.draws.size();
+  const bool show_robot = data.robot.asset && data.effects.draw_robot;
+  if (show_robot) {
+    // Slot zero holds the culling sphere. All bridges come before the
+    // rigid palette, regardless of command order in the scene.
+    const auto first = 1 + builder.scene.rest.size();
+    for (const auto& v : data.robot.asset->vertices) {
+      if (v.joint >= data.robot.joints.size()) {
+        fail(3, "MISSING_POSE", "Missing robot joint");
+      }
+      const float slot = static_cast<float>(first + v.joint);
+      builder.scene.vertices.push_back({v.vertex.position,
+                                        v.vertex.normal,
+                                        {v.base, v.roughness},
+                                        robot_id,
+                                        {},
+                                        -2.0F - slot,
+                                        v.vertex.uv,
+                                        {v.emission.x, v.emission.y, v.emission.z, 3},
+                                        v.metallic,
+                                        static_cast<float>(v.maps)});
+    }
+    builder.origin = {};
+    builder.end_draw({}, 1.16F);
+    builder.scene.draws.back().transform = 1;
   }
   builder.scene.caster_vertices = builder.first;
   builder.scene.caster_draws = static_cast<std::uint32_t>(builder.scene.draws.size());
@@ -453,6 +478,39 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
       builder.scene.mirror_level.reset();
     }
   }
+  // Preserve the original corner order (including UV seams and flat-shaded
+  // edges) while sharing source vertices across all three camera passes.
+  auto& indices = builder.scene.indices;
+  std::size_t corners = builder.scene.vertices.size();
+  for (const auto& chunk : snapshot.chunks) {
+    corners = corners - chunk->positions.size() + 3 * chunk->triangles.size();
+  }
+  if (show_robot) {
+    corners += data.robot.asset->indices.size();
+  }
+  indices.reserve(corners);
+  for (std::size_t i = 0; i < builder.scene.draws.size(); ++i) {
+    auto& draw = builder.scene.draws[i];
+    const auto base = draw.first;
+    draw.first = static_cast<std::uint32_t>(indices.size());
+    const auto corner = [&](std::uint32_t index) {
+      if (index >= draw.count) {
+        fail(3, "INVALID_MESH", "Invalid triangle index");
+      }
+      indices.push_back(base + index);
+    };
+    if (i < snapshot.chunks.size()) {
+      for (const auto& triangle : snapshot.chunks[i]->triangles) {
+        std::ranges::for_each(triangle.indices, corner);
+      }
+    } else if (show_robot && i == robot_draw) {
+      std::ranges::for_each(data.robot.asset->indices, corner);
+    } else {
+      indices.resize(indices.size() + draw.count);
+      std::iota(indices.begin() + draw.first, indices.end(), base);
+    }
+    draw.count = static_cast<std::uint32_t>(indices.size()) - draw.first;
+  }
   return std::move(builder.scene);
 }
 
@@ -485,7 +543,8 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
                           std::sin(elevation)};
   const unsigned features = (scanned ? 1U : 0U) | (effects.gtao ? 2U : 0U) |
                             (effects.atmosphere ? 4U : 0U) | (effects.normals ? 8U : 0U) |
-                            (effects.agx ? 16U : 0U) | (effects.specular ? 32U : 0U);
+                            (effects.agx ? 16U : 0U) | (effects.specular ? 32U : 0U) |
+                            (effects.robot_lights ? 128U : 0U) | (effects.robot_maps ? 256U : 0U);
   return {camera.eye,
           angle,
           right,

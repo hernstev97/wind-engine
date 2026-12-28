@@ -73,12 +73,12 @@ void Buffer::create(VkDeviceSize size, VkBufferUsageFlags usage, Memory memory) 
   size_bytes = size;
 }
 
-void Buffer::upload(std::span<const std::byte> bytes) const {
-  if (bytes.size() > size_bytes || !mapped) {
+void Buffer::upload(std::span<const std::byte> bytes, VkDeviceSize offset) const {
+  if (offset > size_bytes || bytes.size() > size_bytes - offset || !mapped) {
     fail(3, "BUFFER_SIZE", "Upload exceeds mapped buffer");
   }
-  std::memcpy(mapped, bytes.data(), bytes.size());
-  check(vmaFlushAllocation(gpu.allocator, allocation, 0, bytes.size()), "Flush upload");
+  std::memcpy(static_cast<std::byte*>(mapped) + offset, bytes.data(), bytes.size());
+  check(vmaFlushAllocation(gpu.allocator, allocation, offset, bytes.size()), "Flush upload");
 }
 
 void Buffer::invalidate() const {

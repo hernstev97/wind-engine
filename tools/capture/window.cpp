@@ -65,6 +65,8 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
       // the ImGui backend), then release the machine-wide lock, in that order.
       require(renderer.shutdown());
       lock.reset();
+      held.fill(false);
+      preview.drive = {};
       paused = true;
       ++pause_count;
       notice.clear();
@@ -105,7 +107,14 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
                       : std::chrono::duration<double>(now - previous).count() * 60.0;
       const auto elapsed = static_cast<std::uint32_t>(fraction);
       if (elapsed) {
+        const auto start_position = preview.pose.body.position;
+        if (preview.robot()) {
+          drive_character();
+        }
         require(preview.advance(elapsed));
+        if (preview.robot()) {
+          follow(start_position);
+        }
         motion_tick += elapsed;
         fraction -= elapsed;
       }

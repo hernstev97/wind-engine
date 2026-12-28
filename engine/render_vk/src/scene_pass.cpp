@@ -140,6 +140,7 @@ void ScenePass::init(const Options& options) {
     }
     msaa_depth_.create(depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, extent, samples_);
   }
+  gpu.metrics.shadow_edge = shadow_extent.width;
   gpu.metrics.samples = static_cast<std::uint32_t>(samples_);
   create_descriptors();
   pipelines();
@@ -150,7 +151,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (capture && !staging.handle) {
     staging.create(9 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
-  if (mesh_ && mesh_->model == frame.model && mesh_->hash == frame.snapshot.world_hash &&
+  if (mesh_ && mesh_->model == frame.model && mesh_->robot == frame.robot.asset &&
+      mesh_->hash == frame.snapshot.world_hash && mesh_->draw_robot == frame.effects.draw_robot &&
       mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
       mesh_->paths == frame.terrain.paths && mesh_->crossings == frame.terrain.crossings &&
       mesh_->bridges == frame.terrain.bridges && bool(mesh_->grass) == grass &&
@@ -163,7 +165,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   }
   auto scene = geometry(frame, materials_ ? &materials_->package.rock : nullptr);
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
-      scene.vertices.empty()) {
+      scene.vertices.empty() || scene.indices.empty() || scene.caster_draws == 0) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
@@ -182,8 +184,23 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       next->texture = std::move(texture);
     }
   }
+  next->robot = frame.robot.asset;
+  if (next->robot) {
+    if (mesh_ && mesh_->robot == next->robot) {
+      next->robot_maps = mesh_->robot_maps;
+    } else {
+      auto maps = std::make_shared<Texture>(gpu);
+      maps->transfer = std::make_unique<Buffer>(gpu);
+      upload_buffer(*maps->transfer, next->robot->maps, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+      maps->image.create(rgba8, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         {RobotAsset::map_side, RobotAsset::map_side}, VK_SAMPLE_COUNT_1_BIT,
+                         RobotAsset::mip_count);
+      next->robot_maps = std::move(maps);
+    }
+  }
   next->draw_count = static_cast<std::uint32_t>(scene.draws.size());
   next->relief = scene.relief;
+  next->draw_robot = frame.effects.draw_robot;
   next->water = frame.terrain.water;
   next->paths = frame.terrain.paths;
   next->crossings = frame.terrain.crossings;
@@ -192,26 +209,33 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (next->reflections) {
     next->mirror_level = scene.mirror_level;
   }
-  next->caster_vertices = scene.caster_vertices;
+  const auto& last_caster = scene.draws[scene.caster_draws - 1];
+  next->caster_indices = last_caster.first + last_caster.count;
   next->caster_draws = scene.caster_draws;
   const auto ball = std::ranges::find(scene.draws, 1U, &Draw::transform);
   next->ball_draw = static_cast<std::uint32_t>(ball - scene.draws.begin());
   if (ball != scene.draws.end() || !scene.rest.empty()) {
     next->rest = std::move(scene.rest);
-    next->transforms.resize(1 + next->rest.size());
+    next->transforms.resize(1 + next->rest.size() + (next->robot ? next->robot->joint_count : 0));
     next->poses.create(next->transforms.size() * sizeof(RigidTransform),
                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Memory::upload);
   }
-  // Geometry is immutable across simulation ticks. Fetching the entire
-  // expanded terrain over PCIe for depth, reflection and color each frame
-  // costs far more than one device-local copy when the revision changes.
+  // One revision-local upload for shadow, reflection and scene. The
+  // index range follows the vertices in the same device-local block.
   next->transfer = std::make_unique<Buffer>(gpu);
-  upload_buffer(*next->transfer, scene.vertices, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-  next->vertices.create(next->transfer->size_bytes,
-                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+  const auto vertices = std::as_bytes(std::span(scene.vertices));
+  const auto indices = std::as_bytes(std::span(scene.indices));
+  next->index_offset = vertices.size();
+  next->transfer->create(vertices.size() + indices.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                         Buffer::Memory::upload);
+  next->transfer->upload(vertices);
+  next->transfer->upload(indices, next->index_offset);
+  constexpr VkBufferUsageFlags input =
+      VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+  next->vertices.create(next->transfer->size_bytes, input | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         Buffer::Memory::local);
   upload_buffer(next->bounds, scene.draws, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-  next->commands.create(scene.draws.size() * sizeof(VkDrawIndirectCommand),
+  next->commands.create(scene.draws.size() * sizeof(VkDrawIndexedIndirectCommand),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                         Buffer::Memory::readback);
   if (next->mirror_level && !mirror_) {
@@ -266,7 +290,7 @@ void ScenePass::render_depth() const {
   vkCmdBeginRendering(gpu.cmd, &rendering);
   vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, sun_);
   // Camera-frustum culling would discard off-screen casters.
-  vkCmdDraw(gpu.cmd, mesh_->caster_vertices, 1, 0, 0);
+  vkCmdDrawIndexed(gpu.cmd, mesh_->caster_indices, 1, 0, 0, 0);
   if (mesh_->grass) {
     mesh_->grass->shadows(grass_shadow_);
   }
@@ -296,7 +320,7 @@ void ScenePass::render_reflection(View view) {
   vkCmdBeginRendering(gpu.cmd, &rendering);
   vkCmdBindPipeline(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
   vkCmdSetScissor(gpu.cmd, 0, 1, &region);
-  vkCmdDraw(gpu.cmd, mesh_->caster_vertices, 1, 0, 0);
+  vkCmdDrawIndexed(gpu.cmd, mesh_->caster_indices, 1, 0, 0, 0);
   vkCmdEndRendering(gpu.cmd);
   mirror_->transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
@@ -387,6 +411,12 @@ void ScenePass::record(const Frame& frame, bool capture) {
       }
       mesh_->transforms[slot++] = pose;
     }
+    if (frame.robot.joints.size() != mesh_->transforms.size() - slot) {
+      fail(3, "MISSING_POSE", "Incorrect rigid palette size");
+    }
+    for (const auto& joint : frame.robot.joints) {
+      mesh_->transforms[slot++] = joint;
+    }
     mesh_->poses.upload(std::as_bytes(std::span(mesh_->transforms)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
@@ -398,8 +428,8 @@ void ScenePass::record(const Frame& frame, bool capture) {
     const VkBufferCopy copy{0, 0, mesh_->vertices.size_bytes};
     vkCmdCopyBuffer(gpu.cmd, mesh_->transfer->handle, mesh_->vertices.handle, 1, &copy);
     buffer_barrier(gpu.cmd, mesh_->vertices, VK_PIPELINE_STAGE_2_COPY_BIT,
-                   VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT,
-                   VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
+                   VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
   }
   if (mesh_->texture && mesh_->texture->transfer) {
     auto& texture = *mesh_->texture;
@@ -410,6 +440,22 @@ void ScenePass::record(const Frame& frame, bool capture) {
     vkCmdCopyBufferToImage(gpu.cmd, texture.transfer->handle, texture.image.handle,
                            texture.image.layout, 1, &copy);
     texture.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  if (mesh_->robot_maps && mesh_->robot_maps->transfer) {
+    auto& maps = *mesh_->robot_maps;
+    std::array<VkBufferImageCopy, RobotAsset::mip_count> copies{};
+    VkDeviceSize offset = 0;
+    for (std::uint32_t mip = 0; mip < copies.size(); ++mip) {
+      const auto side = RobotAsset::map_side >> mip;
+      copies[mip].bufferOffset = offset;
+      copies[mip].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
+      copies[mip].imageExtent = {side, side, 1};
+      offset += VkDeviceSize{side} * side * 4;
+    }
+    maps.image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdCopyBufferToImage(gpu.cmd, maps.transfer->handle, maps.image.handle, maps.image.layout,
+                           copies.size(), copies.data());
+    maps.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   upload_materials();
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
@@ -431,6 +477,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
   }
   constexpr VkDeviceSize offset = 0;
   vkCmdBindVertexBuffers(gpu.cmd, 0, 1, &mesh_->vertices.handle, &offset);
+  vkCmdBindIndexBuffer(gpu.cmd, mesh_->vertices.handle, mesh_->index_offset, VK_INDEX_TYPE_UINT32);
   vkCmdBindDescriptorSets(gpu.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set_, 0,
                           nullptr);
   if (frame.shadows) {
@@ -485,6 +532,9 @@ void ScenePass::finish(const Frame& frame, Readback* output) {
   if (mesh_->texture) {
     mesh_->texture->transfer.reset();
   }
+  if (mesh_->robot_maps) {
+    mesh_->robot_maps->transfer.reset();
+  }
   if (materials_) {
     materials_->transfer.reset();
   }
@@ -493,9 +543,9 @@ void ScenePass::finish(const Frame& frame, Readback* output) {
   gpu.metrics.ball_visible = false;
   const auto* bytes = static_cast<const std::byte*>(mesh_->commands.mapped);
   for (std::uint32_t i = 0; i < mesh_->draw_count; ++i) {
-    VkDrawIndirectCommand command{};
+    VkDrawIndexedIndirectCommand command{};
     std::memcpy(&command, bytes + i * sizeof(command), sizeof(command));
-    if (command.instanceCount != 0 && command.vertexCount != 0) {
+    if (command.instanceCount != 0 && command.indexCount != 0) {
       ++gpu.metrics.visible_draws;
       gpu.metrics.ball_visible |= mesh_->ball_draw == i;
     }

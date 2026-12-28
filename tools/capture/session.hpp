@@ -31,7 +31,8 @@ inline constexpr std::uint32_t scene_changed = 1U;
 
 struct Arguments {
   fs::path scene{"examples/calibration/scene.json"};
-  fs::path views, ipc, presets, asset;
+  fs::path views, ipc, presets, asset, movement, route;
+  bool robot{}, fixed_camera{}, custom_views{};
   fs::path output, inputs, shader, script, video;
   render::Options gpu;
   render::Effects effects;
@@ -61,6 +62,11 @@ struct Session {
   Cameras cameras{};
   std::unique_ptr<world::World> world{std::make_unique<world::World>()};
   Cameras presets{}, draft_cameras{};
+  struct ViewState {
+    Cameras cameras, presets;
+    std::size_t selected{};
+  };
+  std::optional<ViewState> prior_view;
   std::unique_ptr<world::World> draft;
   Playback draft_preview, brush_preview;
   std::shared_ptr<const world::Snapshot> brush;
@@ -87,6 +93,14 @@ struct Session {
   void feedback(const Status& status, Issue issue = Issue::input);
   void reserve_id();
   void sync_ui();
+  [[nodiscard]] Status configure_robot();
+  [[nodiscard]] Status select_character(bool robot);
+  [[nodiscard]] Json robot_report() const;
+  [[nodiscard]] Json robot_inputs() const;
+  void drive_character();
+  void follow(world::Vec3 before);
+  void focus_robot();
+  std::array<bool, static_cast<std::size_t>(DriveKey::reset)> held{};
 
   std::array<std::uint64_t, 30> reload_usage{};
   render::Metrics metrics;

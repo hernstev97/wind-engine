@@ -297,7 +297,12 @@ void Controls::placement_tools() {
   draw_text(muted, "PLATZIEREN");
   right_label("E", muted);
   icon(Prop::rock, "Fels");
-  icon(Prop::ball, state_.ball ? "Kugel versetzen" : "Kugel");
+  // Keep the placement action distinct from the stopped character selector.
+  const auto& placed = state_.scene->placements;
+  const bool spawn =
+      std::ranges::find(placed, "jolt-ball", &world::Placement::prefab) != placed.end();
+  icon(Prop::ball, state_.robot ? (spawn ? "Start versetzen" : "Start setzen")
+                                : (spawn ? "Kugel versetzen" : "Kugel setzen"));
   icon(Prop::bridge, "Holzsteg (6 Bohlen)");
   ImGui::Spacing();
   ImGui::Separator();
@@ -539,12 +544,34 @@ void Controls::status() {
   }
   check_panel();
   ImGui::End();
+  if (full && !state_.playing) {
+    ImGui::SetNextWindowPos({435 * scale_, y}, ImGuiCond_Always, {0, 1});
+    ImGui::SetNextWindowSize({151 * scale_, 39 * scale_});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {5 * scale_, 5 * scale_});
+    begin("Spielfigur", flags);
+    ImGui::PopStyleVar();
+    ImGui::BeginDisabled(state_.paused);
+    if (button("Kugel", 59, !state_.robot) && state_.robot) {
+      send(Action::select_ball);
+    }
+    ImGui::SameLine(0, 5 * scale_);
+    if (button("Roboter", 76, state_.robot) && !state_.robot) {
+      send(Action::select_robot);
+    }
+    ImGui::EndDisabled();
+    check_panel();
+    ImGui::End();
+  }
   if (full) {
     ImGui::SetNextWindowPos({946 * scale_, y}, ImGuiCond_Always, {1, 1});
     ImGui::SetNextWindowSize({353 * scale_, 34 * scale_});
     begin("Hinweis", flags);
     if (state_.paused) {
       draw_text(amber, "Standbild   |   Undo und Redo aktiv");
+    } else if (state_.robot && state_.playing && state_.bend_mm > 0) {
+      draw_text(mint, "Roboter   |   Steg %.1f mm", state_.bend_mm);
+    } else if (state_.robot && state_.playing) {
+      draw_text(mint, "WASD · Shift Sprint · Leertaste Sprung");
     } else if (state_.playing && state_.grass && !state_.fractures && state_.bend_mm == 0) {
       draw_text(mint, "%zu Halme   |   Spur max. %.0f mm", state_.roots, state_.max_depth_mm);
     } else if (state_.playing && has_bridge()) {
@@ -561,6 +588,7 @@ void Controls::status() {
       draw_text(mint, "%s gesetzt   |   Strg+Z zurück",
                 prop_ == placement::Prop::bridge ? "Holzsteg"
                 : prop_ == placement::Prop::rock ? "Fels"
+                : state_.robot                   ? "Startpunkt"
                                                  : "Kugel");
     } else if (!state_.notice.empty()) {
       draw_text(mint, "%.*s", static_cast<int>(state_.notice.size()), state_.notice.data());

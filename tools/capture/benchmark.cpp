@@ -53,13 +53,13 @@ float clearance(const world::Placement& deck, world::Vec3 center) {
 
 void active(bool condition) {
   if (!condition) {
-    throw Failure{{3, "INACTIVE_MOTION", "Expected a visible rolling body at 1080p", {}, {}}};
+    throw Failure{{3, "INACTIVE_MOTION", "Expected a visible moving actor at 1080p", {}, {}}};
   }
 }
 } // namespace
 
 Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Frame frame,
-               bool validation, AllocationCounter counter, PreviewMaterials materials,
+               bool validation, AllocationCounter counter, const PreviewMaterials& materials,
                bool return_trip) {
   active(frame.snapshot.playing);
   const auto initial_calls = counter ? counter() : 0U;
@@ -69,12 +69,13 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   // workloads. Prepare colliders up front so no lap seeks or recooks a mesh.
   // The explicit switch gives the bare A/B control the same route as grass.
   const bool meadow = frame.terrain.grass || return_trip;
-  const std::size_t route = meadow ? 2 * lap : lap;
+  const bool robot = bool(materials.robot);
+  const std::size_t route = meadow || robot ? 2 * lap : lap;
   const std::size_t previews_needed = validation ? 1 : 1 + lap * runs / route;
   std::array<Playback, runs + 1> previews;
   for (auto& preview : std::span(previews).first(previews_needed)) {
     checked(preview.load(frame.snapshot, 0, frame.terrain, materials));
-    active(preview.has_ball());
+    active(preview.has_actor());
   }
   const auto id = previews[0].id;
   const auto origin = previews[0].pose.body.position;
@@ -91,7 +92,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   const bool bridge = deck != frame.snapshot.placements.end();
   float min_clearance = std::numeric_limits<float>::max();
   std::array<std::uint64_t, runs + 1> fractures{};
-  std::array<double, runs + 1> sag{}, drop{};
+  std::array<double, runs + 1> sag{}, drop{}, support{};
   const auto initial_z =
       bridge ? previews[0].planks()[placement::weak_plank].body.position.z : 0.0F;
   auto started = Clock::now();
@@ -109,6 +110,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       checked(preview.advance(1));
       const auto sim_ms = ms(begin);
       frame.ball = preview.transform();
+      frame.robot = preview.robot_frame();
       frame.layout = preview.layout.get();
       frame.planks = preview.deck();
       frame.meadow = preview.meadow();
@@ -116,7 +118,16 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       if (bridge) {
         min_clearance = std::min(min_clearance, clearance(*deck, frame.ball.center));
         const auto& beam = preview.planks()[placement::weak_plank];
-        sag[r] = std::max(sag[r], beam.deflection_m * 1000);
+        if (robot) {
+          sag[r] = std::max(sag[r], preview.bend_mm);
+          for (const auto& foot : preview.robot_pose().feet) {
+            if (foot.plank >= 0) {
+              support[r] += foot.load.impulse_ns;
+            }
+          }
+        } else {
+          sag[r] = std::max(sag[r], beam.deflection_m * 1000);
+        }
         drop[r] = std::max(drop[r], static_cast<double>(initial_z - beam.body.position.z));
       }
       render::Readback* probe = nullptr;
@@ -166,14 +177,25 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     active(distance(frame.ball.center, origin) >= 1);
     if (bridge) {
       fractures[r] = preview.planks()[placement::weak_plank].fracture_tick;
-      if (meadow && min_clearance > 0) {
+      if (robot) {
+        active(preview.fractures == 0 && fractures[r] == 0 && drop[r] == 0);
+        if (ticks == route) {
+          active(support[r] > 100 && sag[r] > 0 && frame.ball.center.x > deck->end.x);
+          if (r > 1) {
+            active(sag[r] == sag[1] && support[r] == support[1]);
+          }
+        }
+      } else if (meadow && min_clearance > 0) {
         // The meadow lane runs parallel to the bridge. Its six boards
         // remain unloaded throughout both passes.
         active(preview.fractures == 0 && fractures[r] == 0 && sag[r] == 0 && drop[r] == 0);
       } else {
         active(preview.fractures == 1 && fractures[r] > 0 && sag[r] > 0 && drop[r] > .5);
       }
-      active(fractures[r] == fractures.front() && sag[r] == sag.front() && drop[r] == drop.front());
+      if (!robot) {
+        active(fractures[r] == fractures.front() && sag[r] == sag.front() &&
+               drop[r] == drop.front());
+      }
     }
   }
   const auto elapsed = ms(started);
@@ -192,8 +214,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   Json result{{"width", 1920},
               {"height", 1080},
               {"warmup", lap},
-              {"ball_pixels", {visible, final_visible}},
-              {"changed_ball_pixels", changed},
+              {robot ? "robot_pixels" : "ball_pixels", {visible, final_visible}},
+              {robot ? "changed_robot_pixels" : "changed_ball_pixels", changed},
               {"displacement_m", distance(frame.ball.center, origin)},
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
@@ -224,6 +246,9 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       proof["fracture_ticks"].push_back(fractures[i]);
       proof["sag_mm"].push_back(sag[i]);
       proof["drop_m"].push_back(drop[i]);
+      if (robot) {
+        proof["foot_impulse_ns"].push_back(support[i]);
+      }
     }
     for (std::size_t i = 0; i < placement::BridgeAssembly::plank_count; ++i) {
       const auto stable_id = render::plank_id(*deck, i);
@@ -259,8 +284,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       result["ground_impulse_ns"] = ground_impulse;
     }
     if (meadow) {
-      result["ball_x_m"] = ball_x;
-      result["ball_y_m"] = ball_y;
+      result[robot ? "robot_x_m" : "ball_x_m"] = ball_x;
+      result[robot ? "robot_y_m" : "ball_y_m"] = ball_y;
     }
     result["scene_intervals_ms"] = {
         {"opaque", opaque}, {"snapshot", snapshot}, {"surface", surface}, {"resolve", resolve}};
