@@ -230,6 +230,10 @@ void ScenePass::pipelines() {
 
 VkPipeline ScenePass::compute_pipeline(const char* name,
                                        std::span<const std::uint32_t> code) const {
+  return make_compute(gpu, layout_, name, code);
+}
+VkPipeline make_compute(Device& gpu, VkPipelineLayout layout_, const char* name,
+                        std::span<const std::uint32_t> code) {
   const Shader shader(gpu.handle, code);
   const VkComputePipelineCreateInfo spec{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
                                          .pNext = nullptr,

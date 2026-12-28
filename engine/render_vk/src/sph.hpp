@@ -1,0 +1,57 @@
+#pragma once
+#include "device.hpp"
+#include "geometry.hpp"
+
+#include <wind/nature/overwash.hpp>
+
+namespace wind::render::detail {
+[[nodiscard]] nature::WaterGrid surface_grid(const Frame& frame);
+
+struct SphDomain {
+  using Pair = std::array<float, 2>;
+  using Cell = std::array<float, 4>;
+  std::vector<Pair> seeds;
+  std::vector<Cell> ground;
+  float volume{};
+};
+[[nodiscard]] SphDomain rasterize_water(const Frame& frame, const Geometry& scene);
+
+// Shared by the two flights on one ordered graphics/compute queue. Descriptors
+// are immutable. Old revisions stay alive until their last flight retires.
+class Sph final {
+public:
+  explicit Sph(Device& gpu);
+  ~Sph();
+  Sph(const Sph&) = delete;
+  Sph& operator=(const Sph&) = delete;
+  void init(const Frame& frame, const Geometry& scene);
+  void record(const Frame& frame, Image& image, bool audit);
+  void unpack(Readback& output) const;
+  [[nodiscard]] bool matches(const Frame& frame) const;
+
+private:
+  struct Params {
+    std::uint32_t count{}, stride{};
+    float inverse_radius{};
+    std::uint32_t side{};
+    float radius{}, volume{}, dx{}, dt{};
+    std::uint32_t reset{}, blocks{};
+  } p;
+  Device& device;
+  Buffer seeds, ground, particles, incoming, counts, starts, sums, gather, blurred, film, flow,
+      read;
+  VkDescriptorSetLayout bindings{};
+  VkDescriptorPool pool{};
+  VkDescriptorSet set{};
+  VkPipelineLayout layout{};
+  std::array<VkPipeline, 11> passes{};
+  std::uint32_t steps{}, revision{};
+  std::string hash;
+  nature::Vec2 origin{};
+  double datum{};
+  float sill{};
+  bool audited{};
+  std::optional<std::uint64_t> tick;
+  void descriptors();
+};
+} // namespace wind::render::detail

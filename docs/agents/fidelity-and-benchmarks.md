@@ -28,10 +28,19 @@
 | Shadows | 1.1 ms |
 | Terrain, bridge, rock, sphere/robot & direct lighting | 1.8 ms |
 | Compute grass (wind + persistent trails) | 1.8 ms |
-| Water & sky | 1.0 ms |
+| Static lake & sky (WIND-9) | 1.0 ms |
 | Post-processing (AgX, GTAO) & output | 0.7 ms |
 | Unallocated reserve | 1.0 ms |
 | **Total (direct GPU timestamp)** | **8.0 ms** |
+
+The local particle patch (WIND-24) replaces the static lake. Its alternative
+water P95 limits on the RTX 4070 Ti are **1.2 ms at 64k, 2.0 ms at 128k,
+3.5 ms at 250k**. Charge all substeps, reconstruction, field transfer, opaque
+snapshot and surface shading per frame before taking the percentile. The sky
+lookup is warm. Stone wetness remains in opaque shading. Larger tiers need
+measured slack elsewhere in the scene. The direct 8.0 ms frame limit, native
+1080p at 100 FPS, frame stability and memory gates above still apply to every
+tier. Report AA mode explicitly and keep failed runs. See the [flume protocol](rendercheck.md#particle-overwash-wind-24).
 
 ## Hard VRAM Guard
 
@@ -75,3 +84,23 @@ Run `scripts/wind_doctor.py` after the release build to check the real device,
 heap budget and sync hazard. Use `scripts/acceptance_bundle.py` to freeze the
 [measured end-to-end change](anti-friction-rules.md#end-to-end-proof-for-every-visible-thread)
 and benchmark runs for both reviewers. See the [commands](../../README.md#acceptance-and-review).
+
+### WIND-24 flume measurements
+
+RTX 4070 Ti, native 1920 × 1080 TAA, three alternating launches per tier,
+300 warmup and 1,800 measured frames each. Each column gives the highest
+nearest-rank P95 in ms across the three launches, except minimum mean FPS.
+Stage percentiles are independent. Compute includes the field copy. Water
+adds the opaque snapshot and surface draw before percentile calculation.
+
+| Particles | Hash | Scan/sort | Density | Forces | SDF | Reconstruction | Compute | Water | Frame GPU | FPS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64k | 0.0082 | 0.0154 | 0.0174 | 0.0383 | 0.0061 | 0.0461 | 0.1273 | 0.8305 | 2.1538 | 554.3 |
+| 128k | 0.0113 | 0.0236 | 0.0338 | 0.0734 | 0.0072 | 0.1702 | 0.3135 | 0.7788 | 2.2169 | 547.2 |
+| 250k | 0.0225 | 0.1802 | 0.1946 | 0.2805 | 0.0256 | 0.0790 | 0.6858 | 1.1306 | 2.5452 | 475.7 |
+
+Peak local memory was 363,200,512 bytes. The separate 64k 4× MSAA
+comparison **missed** the water target at 1.394 ms. Keep the two AA paths
+separate. These numbers cover the closed flume with a fixed sun and camera.
+In the 600-tick sweep particle volume drift was zero for all tiers. Maximum
+display-volume discrepancies were 2.07%, 1.83% and 1.21%, respectively.

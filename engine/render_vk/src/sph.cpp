@@ -1,0 +1,276 @@
+#include "sph.hpp"
+
+#include "error.hpp"
+#include "shaders/sphBlocks.hpp"
+#include "shaders/sphBlur.hpp"
+#include "shaders/sphContact.hpp"
+#include "shaders/sphDensity.hpp"
+#include "shaders/sphForce.hpp"
+#include "shaders/sphGather.hpp"
+#include "shaders/sphHash.hpp"
+#include "shaders/sphOffsets.hpp"
+#include "shaders/sphScan.hpp"
+#include "shaders/sphSort.hpp"
+#include "shaders/sphSurface.hpp"
+
+#include <cstring>
+
+namespace wind::render::detail {
+namespace {
+constexpr VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+constexpr auto compute = VK_PIPELINE_BIND_POINT_COMPUTE;
+enum Pass : std::uint8_t {
+  hash_pass,
+  scan,
+  blocks,
+  offsets,
+  sort,
+  density,
+  force,
+  contact,
+  splat,
+  blur,
+  surface
+};
+
+void barrier(VkCommandBuffer cmd) {
+  auto memory = info<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
+  memory.srcStageMask = memory.dstStageMask =
+      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+  memory.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+  memory.dstAccessMask =
+      memory.srcAccessMask | VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT;
+  auto dependency = info<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+  dependency.memoryBarrierCount = 1;
+  dependency.pMemoryBarriers = &memory;
+  vkCmdPipelineBarrier2(cmd, &dependency);
+}
+} // namespace
+
+Sph::Sph(Device& gpu)
+    : device(gpu), seeds(gpu), ground(gpu), particles(gpu), incoming(gpu), counts(gpu), starts(gpu),
+      sums(gpu), gather(gpu), blurred(gpu), film(gpu), flow(gpu), read(gpu) {}
+Sph::~Sph() {
+  for (auto pipeline : passes) {
+    vkDestroyPipeline(device.handle, pipeline, nullptr);
+  }
+  vkDestroyPipelineLayout(device.handle, layout, nullptr);
+  vkDestroyDescriptorPool(device.handle, pool, nullptr);
+  vkDestroyDescriptorSetLayout(device.handle, bindings, nullptr);
+}
+
+void Sph::descriptors() {
+  const std::array buffers{&seeds, &ground, &particles, &incoming, &counts, &starts,
+                           &sums,  &gather, &blurred,   &film,     &flow};
+  constexpr auto type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  std::array<VkDescriptorSetLayoutBinding, buffers.size()> slots{};
+  for (std::uint32_t i = 0; i < buffers.size(); ++i) {
+    slots[i] = {i, type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+  }
+  auto spec =
+      info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+  spec.bindingCount = slots.size();
+  spec.pBindings = slots.data();
+  check(vkCreateDescriptorSetLayout(device.handle, &spec, nullptr, &bindings), "SPH bindings");
+  VkDescriptorPoolSize size{type, slots.size()};
+  auto pool_info = info<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
+  pool_info.maxSets = pool_info.poolSizeCount = 1;
+  pool_info.pPoolSizes = &size;
+  check(vkCreateDescriptorPool(device.handle, &pool_info, nullptr, &pool), "SPH pool");
+  auto alloc = info<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+  alloc.descriptorPool = pool;
+  alloc.descriptorSetCount = 1;
+  alloc.pSetLayouts = &bindings;
+  check(vkAllocateDescriptorSets(device.handle, &alloc, &set), "SPH set");
+  for (std::uint32_t i = 0; i < buffers.size(); ++i) {
+    const VkDescriptorBufferInfo buffer{buffers[i]->handle, 0, VK_WHOLE_SIZE};
+    auto write = info<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+    write.dstSet = set;
+    write.dstBinding = i;
+    write.descriptorCount = 1;
+    write.descriptorType = type;
+    write.pBufferInfo = &buffer;
+    vkUpdateDescriptorSets(device.handle, 1, &write, 0, nullptr);
+  }
+  auto pipeline = info<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+  pipeline.setLayoutCount = pipeline.pushConstantRangeCount = 1;
+  pipeline.pSetLayouts = &bindings;
+  const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Params)};
+  pipeline.pPushConstantRanges = &range;
+  check(vkCreatePipelineLayout(device.handle, &pipeline, nullptr, &layout), "SPH layout");
+}
+
+bool Sph::matches(const Frame& frame) const {
+  const auto& g = frame.overwash->grid;
+  return hash == frame.snapshot.world_hash && revision == frame.snapshot.revision &&
+         p.count == static_cast<std::uint32_t>(frame.water_tier) && p.side == 3 * g.rows - 2 &&
+         origin.x == g.origin_m.x && origin.y == g.origin_m.y &&
+         p.dx == static_cast<float>(g.cell_m / 3) && datum == frame.overwash->datum_m &&
+         sill == frame.water_sill_m;
+}
+
+void Sph::init(const Frame& frame, const Geometry& scene) {
+  hash = frame.snapshot.world_hash;
+  revision = frame.snapshot.revision;
+  origin = frame.overwash->grid.origin_m;
+  datum = frame.overwash->datum_m;
+  sill = frame.water_sill_m;
+  const auto data = rasterize_water(frame, scene);
+  const auto g = surface_grid(frame);
+  p.count = static_cast<std::uint32_t>(frame.water_tier);
+  p.side = static_cast<std::uint32_t>(g.rows);
+  p.dx = static_cast<float>(g.cell_m);
+  p.radius = p.count == 250000 ? .045F : p.count == 128000 ? .062F : .084F;
+  p.volume = data.volume;
+  p.stride =
+      4 + static_cast<std::uint32_t>(std::ceil(static_cast<float>(p.side) * p.dx / p.radius));
+  p.blocks = (p.stride * p.stride + 255) / 256;
+  if (p.blocks > 256) {
+    fail(2, "INVALID_OVERWASH", "Patch exceeds scan capacity");
+  }
+  p.inverse_radius = 1.F / p.radius;
+  const auto bins = p.blocks * 256;
+  steps = p.count == 250000 ? 3U : 2U;
+  p.dt = 1.F / (60.F * static_cast<float>(steps));
+  const auto upload = [](Buffer& buffer, const auto& values) {
+    auto bytes = std::as_bytes(std::span(values));
+    buffer.create(bytes.size(), storage, Buffer::Memory::upload);
+    buffer.upload(bytes);
+  };
+  upload(seeds, data.seeds);
+  upload(ground, data.ground);
+  constexpr auto local = Buffer::Memory::local;
+  constexpr auto probe = storage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  particles.create(VkDeviceSize{p.count} * 40, probe, local);
+  incoming.create(VkDeviceSize{p.count} * 32, storage, local);
+  counts.create(VkDeviceSize{bins} * 4, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
+  starts.create(VkDeviceSize{bins} * 4, storage, local);
+  sums.create(VkDeviceSize{256} * 4, storage | VK_BUFFER_USAGE_TRANSFER_DST_BIT, local);
+  const auto cells = VkDeviceSize{p.side} * p.side;
+  gather.create(cells * 16, storage, local);
+  blurred.create(cells * 16, storage, local);
+  film.create(cells * 16, probe, local);
+  flow.create(cells * 16, probe, local);
+  descriptors();
+  passes[0] = make_compute(device, layout, "sphHash", spirv::sphHash);
+  passes[1] = make_compute(device, layout, "sphScan", spirv::sphScan);
+  passes[2] = make_compute(device, layout, "sphBlocks", spirv::sphBlocks);
+  passes[3] = make_compute(device, layout, "sphOffsets", spirv::sphOffsets);
+  passes[4] = make_compute(device, layout, "sphSort", spirv::sphSort);
+  passes[5] = make_compute(device, layout, "sphDensity", spirv::sphDensity);
+  passes[6] = make_compute(device, layout, "sphForce", spirv::sphForce);
+  passes[7] = make_compute(device, layout, "sphContact", spirv::sphContact);
+  passes[8] = make_compute(device, layout, "sphGather", spirv::sphGather);
+  passes[9] = make_compute(device, layout, "sphBlur", spirv::sphBlur);
+  passes[10] = make_compute(device, layout, "sphSurface", spirv::sphSurface);
+}
+
+void Sph::record(const Frame& frame, Image& image, bool audit) {
+  const auto cmd = device.cmd();
+  auto& flight = device.flights[device.index];
+  auto stamp = [&](std::uint32_t stage) {
+    if (!flight.profile) {
+      return;
+    }
+    flight.sph_stages.at(flight.sph_queries) = stage;
+    vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, device.times(),
+                         15 + flight.sph_queries++);
+  };
+  auto dispatch = [&](Pass pass, std::uint32_t groups) {
+    vkCmdBindPipeline(cmd, compute, passes[pass]);
+    vkCmdDispatch(cmd, groups, 1, 1);
+    barrier(cmd);
+  };
+  const auto groups = (p.count + 127) / 128;
+  auto rebuild = [&] {
+    vkCmdFillBuffer(cmd, counts.handle, 0, VK_WHOLE_SIZE, 0);
+    barrier(cmd);
+    dispatch(hash_pass, (p.count + 255) / 256);
+    stamp(0);
+    dispatch(scan, p.blocks);
+    dispatch(blocks, 1);
+    dispatch(offsets, p.blocks);
+    dispatch(sort, (p.count + 255) / 256);
+    stamp(1);
+    dispatch(density, groups);
+    stamp(2);
+  };
+  if ((!tick && frame.motion_tick > 1) ||
+      (tick && frame.motion_tick > 1 && frame.motion_tick != *tick &&
+       frame.motion_tick != *tick + 1)) {
+    fail(2, "INVALID_OVERWASH", "Submit consecutive particle ticks");
+  }
+  barrier(cmd);
+  vkCmdBindDescriptorSets(cmd, compute, layout, 0, 1, &set, 0, nullptr);
+  const auto push = [&](std::uint32_t reset) {
+    p.reset = reset;
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(p), &p);
+  };
+  const auto reconstruct = [&] {
+    const auto tiles = (p.side * p.side + 127) / 128;
+    dispatch(splat, tiles);
+    dispatch(blur, tiles);
+    dispatch(surface, tiles);
+    stamp(5);
+  };
+  if (!tick || frame.motion_tick < *tick) {
+    push(1);
+    vkCmdFillBuffer(cmd, sums.handle, 0, VK_WHOLE_SIZE, 0);
+    rebuild();
+    reconstruct();
+    tick = 0;
+  }
+  if (*tick != frame.motion_tick) {
+    push(0);
+    for (std::uint32_t s = 0; s < steps; ++s) {
+      dispatch(force, groups);
+      stamp(3);
+      dispatch(contact, groups);
+      stamp(4);
+      rebuild();
+    }
+    reconstruct();
+    tick = frame.motion_tick;
+  }
+  VkBufferImageCopy copy{};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageExtent = {p.side, p.side, 1};
+  image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  vkCmdCopyBufferToImage(cmd, film.handle, image.handle, image.layout, 1, &copy);
+  image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  audited = audit;
+  if (audit) {
+    if (!read.handle) {
+      read.create(particles.size_bytes + film.size_bytes + flow.size_bytes,
+                  VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+    }
+    VkDeviceSize offset = 0;
+    for (const auto* src : {&particles, &film, &flow}) {
+      const VkBufferCopy region{0, offset, src->size_bytes};
+      vkCmdCopyBuffer(cmd, src->handle, read.handle, 1, &region);
+      offset += src->size_bytes;
+    }
+    buffer_barrier(cmd, read, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+  }
+}
+
+void Sph::unpack(Readback& output) const {
+  if (!audited) {
+    return;
+  }
+  read.invalidate();
+  output.particle_volume_m3 = p.volume;
+  const auto* data = static_cast<const std::byte*>(read.mapped);
+  output.columns.resize(std::size_t{5} * p.count);
+  output.shore.resize(std::size_t{p.side} * p.side);
+  output.flow.resize(std::size_t{p.side} * p.side);
+  std::memcpy(output.columns.data(), data, particles.size_bytes);
+  std::memcpy(output.shore.data(), data + particles.size_bytes, film.size_bytes);
+  // The draw consumes signed clearance. The hydraulic probe reports depth.
+  for (auto& c : output.shore) {
+    c[1] = std::max(c[1], 0.F);
+  }
+  std::memcpy(output.flow.data(), data + particles.size_bytes + film.size_bytes, flow.size_bytes);
+}
+} // namespace wind::render::detail

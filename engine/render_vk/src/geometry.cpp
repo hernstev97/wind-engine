@@ -1,6 +1,7 @@
 #include "geometry.hpp"
 
 #include "error.hpp"
+#include "sph.hpp"
 
 #include <algorithm>
 #include <array>
@@ -518,7 +519,7 @@ Geometry geometry(const Frame& data, const assets::Scan* scan) {
     draw.count = static_cast<std::uint32_t>(indices.size()) - draw.first;
   }
   if (data.overwash && data.terrain.water) {
-    const auto& g = data.overwash->grid;
+    const auto g = surface_grid(data);
     const auto first = static_cast<std::uint32_t>(indices.size());
     builder.id = water_id;
     builder.origin = {};
@@ -566,7 +567,8 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
       (frame_data.terrain.wetness ? 4U : 0U) | (frame_data.terrain.refraction ? 32U : 0U) |
       (frame_data.terrain.absorption ? 64U : 0U) | (frame_data.terrain.caustics ? 128U : 0U) |
       (frame_data.terrain.meniscus ? 256U : 0U) | (frame_data.terrain.water ? 512U : 0U) |
-      (frame_data.overwash && frame_data.terrain.water ? 1024U : 0U);
+      (frame_data.overwash && frame_data.terrain.water ? 1024U : 0U) |
+      (frame_data.water_tier != WaterTier::off ? 2048U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};

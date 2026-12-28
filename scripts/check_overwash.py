@@ -10,8 +10,13 @@ from setup_deps import require
 from wind_eyes import crop_edge, png, sheet, xray
 
 H, W = 1080, 1920
-N, DX = 80, .12
-Y, X = (np.indices((N, N)) - (N-1)/2) * DX
+
+
+def lattice(side):
+    require(side in (80, 238), "unknown overwash resolution")
+    spacing = 9.48 / (side - 1)
+    y, x = (np.indices((side, side)) - (side-1)/2) * spacing
+    return spacing, x, y
 
 
 class Shot:
@@ -25,7 +30,9 @@ class Shot:
         require(report["samples"] == 1 and not report["wind"] and not report["meniscus"], "wrong capture mode")
         self.ids = np.fromfile(self.path/"id.u32.bin", "<u4").reshape(H, W)
         self.depth = np.fromfile(self.path/"depth.f32.bin", "<f4").reshape(H, W)
-        self.field = np.fromfile(path/"field.f32", "<f4").reshape(N, N, 4)
+        count = (path/"field.f32").stat().st_size
+        side = 238 if count == 238**2 * 16 else 80
+        self.field = np.fromfile(path/"field.f32", "<f4").reshape(side, side, 4)
         self.eye = np.array(self.pose["eye_m"])
         f = np.array(self.pose["target_m"]) - self.eye
         self.f = f / np.linalg.norm(f)
@@ -48,6 +55,8 @@ class Shot:
 def projection(view, field):
     # Project CPU triangles before looking at GPU depth. Sample interior
     # pixel centres, intersect their rays with the full precision planes.
+    N = len(field)
+    DX, X, Y = lattice(N)
     bed, d = field[:, :, 0], field[:, :, 1]
     vertices = np.stack((X, Y, bed+d), axis=-1).reshape(-1, 3)
     a = np.arange(N*N).reshape(N, N)[:-1, :-1].ravel()
@@ -105,11 +114,14 @@ def displaced(root):
     return dict(rise_m=rise, shield_pixels=int(hollow.sum()), wet_terrain_pixels=int(np.count_nonzero(film)))
 
 
-def check(root):
+def check(root, *, particles=False):
     meta = json.loads((root/"report.json").read_text())
+    N = 238 if particles else 80
+    DX, X, Y = lattice(N)
+    require(meta["side"] == N and abs(meta["spacing_m"]-DX) < 1e-8, "wrong surface scale")
     physics = meta["physics"]
     require(meta["validation"] and not any(meta[k] for k in ("errors", "warnings", "sync")), "validation")
-    require(physics["ticks"] == 600 and physics["negative"] == 0 and physics["cfl"] <= .24000001
+    require(physics["ticks"] == 600 and physics["negative"] == 0 and physics["cfl"] <= (.82001 if particles else .24000001)
             and physics["relative_error"] <= 1e-6, "closed basin")
     history = np.memmap(root/"history.f32", "<f4", "r", shape=(601, N, N, 4))
     shield = np.hypot(X-2.8, Y+1.6) < .55
@@ -130,7 +142,7 @@ def check(root):
     require(crown.sum() > 5 and not history[:, crown, 3].any(), "physical summit contact")
     high = y[summit], x[summit]
     coverage = np.fromfile(root/"ever-covered-or-wet.u8", "u1").reshape(H, W)
-    require(not coverage[high].any() and meta["frames"] == 613, "summit hit during sweep")
+    require(not coverage[high].any() and meta["frames"] == (650 if particles else 613), "summit hit during sweep")
     require(summit.sum() >= 100 and all((s.ids[high] == 6).all() and not s.channel("wetness")[high].any()
                                         for s in shots), "covered or wet summit")
     shoulder = (points[:, 2] > .05) & (points[:, 2] < .28) & (points[:, 1] > -.15)
@@ -186,11 +198,11 @@ def check(root):
                 shield_cells=int(shield.sum()), shield_wet=0, edit=displaced(root))
 
 
-def timings(root, proof):
+def timings(root, proof, *, samples_per_pixel=4):
     data = json.loads((root/"report.json").read_text())
     require(data["binary"] == proof["binary"] and data["device"] == proof["device"]
             and data["frames"] == 2100 and data["budget_checks"] >= 2100
-            and data["mode"] == "benchmark" and data["samples"] == 4
+            and data["mode"] == "benchmark" and data["samples"] == samples_per_pixel
             and not data["validation"] and not any(data[k] for k in ("errors", "warnings", "sync"))
             and (data["width"], data["height"]) == (W, H),
             "mismatched or incomplete run")

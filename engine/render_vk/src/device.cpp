@@ -355,8 +355,15 @@ void Device::retire() const {
   } else {
     check(status, "Poll frame fence");
   }
+  if (!current().profile) {
+    metrics.gpu_ms = metrics.field_upload_ms = metrics.snapshot_ms = metrics.surface_ms = 0;
+    metrics.opaque_ms = metrics.resolve_ms = metrics.resolve_display_ms = 0;
+    metrics.sph_ms = {};
+    metrics.pass_ms = {};
+    return;
+  }
   std::array<std::uint64_t, query_count> stamps{};
-  const auto queries = current().time_grass ? query_count - 1 : Metrics::pass_count + 4;
+  const auto queries = current().time_grass ? 14U : Metrics::pass_count + 4;
   check(vkGetQueryPoolResults(handle, current().times, 0, queries, sizeof(stamps), stamps.data(),
                               sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
         "Read timestamps");
@@ -372,6 +379,17 @@ void Device::retire() const {
                                 sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
           "Read field timestamp");
     metrics.field_upload_ms = ms(0, 14);
+  }
+  metrics.sph_ms = {};
+  if (current().sph_queries) {
+    check(vkGetQueryPoolResults(handle, current().times, 15, current().sph_queries,
+                                sizeof(stamps) - 15 * sizeof(stamps[0]), &stamps[15],
+                                sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
+          "Read particle timestamps");
+    for (std::uint32_t i = 0; i < current().sph_queries; ++i) {
+      metrics.sph_ms[current().sph_stages[i]] += ms(i ? 14 + i : 0, 15 + i);
+    }
+    metrics.sph_ms.back() += ms(14 + current().sph_queries, 14);
   }
   metrics.resolve_display_ms = ms(10, 7);
   for (std::size_t i = 0; i < metrics.pass_ms.size(); ++i) {

@@ -44,7 +44,9 @@ struct Device final {
     VkFence fence{};
     VkSemaphore available{};
     VkQueryPool times{};
-    bool time_grass{}, time_field{};
+    std::array<std::uint32_t, 22> sph_stages{};
+    std::uint32_t sph_queries{};
+    bool time_grass{}, time_field{}, profile{true};
   };
   std::array<Flight, flight_count> flights{};
   std::uint32_t index{};
@@ -57,7 +59,7 @@ struct Device final {
   [[nodiscard]] VkQueryPool times() const {
     return current().times;
   }
-  static constexpr std::uint32_t query_count = Metrics::pass_count + 8;
+  static constexpr std::uint32_t query_count = 15 + 22;
   std::uint32_t timestamp_bits{};
   Budget budget;
 
@@ -66,6 +68,9 @@ private:
   void pick_device();
   void create_device();
 };
+
+[[nodiscard]] VkPipeline make_compute(Device& gpu, VkPipelineLayout layout, const char* name,
+                                      std::span<const std::uint32_t> code);
 
 struct Buffer final {
   explicit Buffer(Device& device) : gpu(device) {}

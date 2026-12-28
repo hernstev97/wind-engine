@@ -96,3 +96,18 @@ recedes, the shelf is still dark and glossy. The tip stays dry. The
 magnified `loupe_sheet.png` shows the same patch as it dries. Darker grey
 in the roughness channel means a smoother reflection. This example uses a
 closed basin. Lakes in the editor still use their original level and mirror.
+
+## Watch a wave cross a rock
+
+Run this after the graphics build to save three views without opening a window.
+
+```sh
+build/release/bin/rendercheck overwash --headless views runs/rock-wave --water-particles 250k --water-aa taa
+```
+
+Open `runs/rock-wave/views/view-0/rgb.png`. The wave divides around the
+stone, crosses its low shoulder and leaves a dark film that fades as it
+dries. Choose `64k`, `128k` or `250k` to change the number of moving
+water particles. The experiment covers a fixed area around the rock.
+The [full check](../agents/rendercheck.md#particle-overwash-wind-24)
+also records flow arrows, close-ups and the dry summit test.
