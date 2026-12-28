@@ -114,15 +114,20 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         float4 old = history[at];
         bool edge = surfaceClass(objectId[l]) != kind || surfaceClass(objectId[r]) != kind ||
                     surfaceClass(objectId[b]) != kind || surfaceClass(objectId[t]) != kind;
+        // The axial samples already belong to the slope estimate. Complete
+        // the footprint with just the four missing corners, in raster order.
+        float3 taps[9] = {
+            current[int2(l.x,b.y)].rgb,bottom,current[int2(r.x,b.y)].rgb,
+            left,color,right,
+            current[int2(l.x,t.y)].rgb,top,current[int2(r.x,t.y)].rgb
+        };
         float3 lo = toYCoCg(color), hi = lo;
         float3 spatial = 0;
-        [unroll] for (int j=-1; j<=1; ++j) {
-            [unroll] for (int i=-1; i<=1; ++i) {
-                float3 sample = toYCoCg(current[clamp(p+int2(i,j),0,last)].rgb);
-                spatial += sample;
-                lo = min(lo,sample);
-                hi = max(hi,sample);
-            }
+        [unroll] for (int i=0; i<9; ++i) {
+            float3 sample = toYCoCg(taps[i]);
+            spatial += sample;
+            lo = min(lo,sample);
+            hi = max(hi,sample);
         }
         float3 clipped = max(0,fromYCoCg(clamp(toYCoCg(old.rgb),lo,hi)));
         bool boundary = edge || liquid != (old.a == liquidTag);
@@ -157,13 +162,18 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                     float limit = max(glint,smoothstep(.22,.62,variation));
                     float3 fine = centre*clamp(.82*contrast,-.22,.22);
                     detail += lerp(fine,.32*(min(mean,centre*2)-centre),limit);
+                } else if (exposed) {
+                    // Adjacent pixels can still contain the departing
+                    // droplet. Neither its box average nor its history is
+                    // a sample of the newly exposed rock.
+                    detail = 0;
                 } else if (spray || old.a==sprayTag) {
                     // A translucent fragment can straddle a rock silhouette.
                     // Estimate its coverage from the current footprint. Do
                     // not feed any departed droplet into exposed rock.
                     float3 mean = max(0,fromYCoCg(spatial/9));
                     float3 filtered = coverageMix(color,mean,.75);
-                    detail = (exposed ? filtered : .5*(filtered+old.rgb))-color;
+                    detail = .5*(filtered+old.rgb)-color;
                 }
             }
         }
