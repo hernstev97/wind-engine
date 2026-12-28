@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "commands": [
+    {"schema":1,"id":"touch","op":"place","prefab":"dielectric-50","position_mm":[75,-256,94]},
+    {"schema":1,"id":"raised","op":"place","prefab":"dielectric-50","position_mm":[-950,-400,1000]}
+  ]
+}

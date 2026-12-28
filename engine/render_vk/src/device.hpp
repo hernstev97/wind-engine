@@ -47,7 +47,7 @@ struct Device final {
     VkQueryPool times{};
     std::array<std::uint32_t, 22> sph_stages{};
     std::uint32_t sph_queries{};
-    bool time_gi{}, time_grass{}, time_field{}, profile{true};
+    bool time_contacts{}, time_gi{}, time_grass{}, time_field{}, profile{true};
   };
   std::array<Flight, flight_count> flights{};
   std::uint32_t index{};
@@ -61,7 +61,8 @@ struct Device final {
     return current().times;
   }
   static constexpr std::uint32_t gi_end = 15 + 22;
-  static constexpr std::uint32_t query_count = gi_end + 1;
+  static constexpr std::uint32_t contact_end = gi_end + 1;
+  static constexpr std::uint32_t query_count = contact_end + 1;
   std::uint32_t timestamp_bits{};
   Budget budget;
 

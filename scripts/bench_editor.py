@@ -188,7 +188,12 @@ def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
     check(gi.shape == (1800,) and np.isfinite(gi).all() and
           (np.all(gi > 0) if report["gi"] else np.all(gi == 0)) and
           p95(gi) == metrics["gi_p95_ms"] <= 1.2, "Invalid or over-budget GI timing")
-    check(np.allclose(np.sum(list(passes.values()), axis=0) + gi, metrics["gpu_ms"], rtol=0, atol=1e-8),
+    contacts = np.asarray(metrics["contact_ms"])
+    check(contacts.shape == gi.shape and np.isfinite(contacts).all() and
+          (np.all(contacts > 0) if report["contact_shadows"] else np.all(contacts == 0)),
+          "Invalid contact timing")
+    check(p95(contacts + passes["shadows"]) <= 1.2, "Exceeded combined shadow budget")
+    check(np.allclose(np.sum(list(passes.values()), axis=0) + gi + contacts, metrics["gpu_ms"], rtol=0, atol=1e-8),
           "GPU timestamps do not account for the entire frame")
     for name, first, second in (("water", "reflection", "water"), ("main_view", "water", "scene"),
                                 ("post", "gtao", "composite")):

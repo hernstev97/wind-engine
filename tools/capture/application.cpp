@@ -139,6 +139,12 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
           static_cast<float>(amount);
     } else if (key == "--no-taa") {
       config.effects.taa = false;
+    } else if (key == "--no-pcss") {
+      config.effects.pcss = false;
+    } else if (key == "--no-csm") {
+      config.effects.csm = false;
+    } else if (key == "--no-contact-shadows") {
+      config.effects.contacts = false;
     } else if (key == "--no-gi") {
       config.effects.gi = false;
     } else if (key == "--no-gtao") {
@@ -151,12 +157,16 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.effects.agx = false;
     } else if (key == "--no-specular") {
       config.effects.specular = false;
-    } else if (key == "--sun-deg") {
+    } else if (key == "--sun-deg" || (!editor && key == "--orbit-sun-to")) {
       const auto degrees = number(value(), 89);
       if (degrees == 0) {
         invalid("Expected solar elevation of 1..89 degrees");
       }
-      config.effects.sun_elevation_deg = static_cast<float>(degrees);
+      if (key == "--orbit-sun-to") {
+        config.orbit_sun = static_cast<float>(degrees);
+      } else {
+        config.effects.sun_elevation_deg = static_cast<float>(degrees);
+      }
     } else if (key == "--live-asset") {
       config.asset = value();
     } else if (key == "--asset-root") {
@@ -291,6 +301,9 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   }
   if (config.bench && config.gpu.quality != render::Quality::native) {
     invalid("Benchmark requires native quality");
+  }
+  if (config.orbit_sun && !config.sequence) {
+    invalid("Solar orbit requires --sequence");
   }
   if (config.sequence && (config.bench || config.verify_motion || config.views.empty() ||
                           config.terrain.water_probe || config.freeze)) {
@@ -615,6 +628,9 @@ Json Session::report(const Status& status) const {
       {"shadows", config.shadows},
       {"gtao", config.effects.gtao},
       {"gi", config.effects.gi},
+      {"shadow_cascades", config.shadows ? (config.effects.csm ? 3 : 1) : 0},
+      {"contact_shadows", config.shadows && config.effects.contacts},
+      {"pcss", config.shadows && config.effects.csm && config.effects.pcss},
       {"taa", config.effects.taa},
       {"taa_frames", metrics.taa_frames},
       {"taa_resets", metrics.taa_resets},
@@ -736,6 +752,7 @@ Json Session::execute(std::span<char*> args) {
     } else if (config.sequence) {
       series.emplace(config.output);
       const auto from = cameras[0], to = cameras[1];
+      const float sun = config.effects.sun_elevation_deg;
       if (from.vertical_fov_deg != to.vertical_fov_deg) {
         invalid("Sequence endpoints must use the same field of view");
       }
@@ -747,6 +764,17 @@ Json Session::execute(std::span<char*> args) {
         };
         cameras[0].eye = interpolate(from.eye, to.eye);
         cameras[0].target = interpolate(from.target, to.target);
+        if (config.orbit_sun) {
+          const auto f = static_cast<float>(i) / static_cast<float>(config.sequence - 1);
+          const world::Vec3 a{from.eye.x - from.target.x, from.eye.y - from.target.y, 0};
+          const world::Vec3 b{to.eye.x - to.target.x, to.eye.y - to.target.y, 0};
+          const float angle =
+              std::atan2(a.y, a.x) + f * std::atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
+          const float radius = std::lerp(std::hypot(a.x, a.y), std::hypot(b.x, b.y), f);
+          cameras[0].eye.x = cameras[0].target.x + std::cos(angle) * radius;
+          cameras[0].eye.y = cameras[0].target.y + std::sin(angle) * radius;
+          config.effects.sun_elevation_deg = std::lerp(sun, *config.orbit_sun, f);
+        }
         if (i && world->snapshot()->playing) {
           require(preview.advance(1));
           ++motion_tick;
@@ -754,6 +782,7 @@ Json Session::execute(std::span<char*> args) {
         capture(renderer, 0, Capture::scene);
         const auto folder = series->path() / ("view-" + std::to_string(i));
         samples.push_back(write_sample(folder, shots.back(), motion_tick));
+        samples.back()["sun_elevation_deg"] = config.effects.sun_elevation_deg;
         shots.clear();
       }
     } else if (config.bench) {

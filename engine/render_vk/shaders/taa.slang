@@ -213,9 +213,14 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
             prevZ = dot(p,camera.z);
             float2 oldUV = .5 + .5 * float2(dot(p,camera.x),dot(p,camera.y)) / max(prevZ,camera.nearClip);
             float2 border = .5 / float2(imageSize());
-            inside = prevZ > camera.nearClip && all(oldUV >= 3*border) && all(oldUV < 1-3*border);
+            inside = prevZ > camera.nearClip && all(oldUV >= 0) && all(oldUV < 1);
             float2 safe = clamp(oldUV,border,1-border);
-            old = historyAt(safe);
+            // The outer Catmull-Rom taps would wrap on this sampler. Use
+            // the clamped central bilinear footprint there, still rejecting
+            // disocclusions and coordinates outside the previous frame.
+            if (any(safe < 3*border) || any(safe >= 1-3*border))
+                old = history.SampleLevel(linearSampler,safe,0);
+            else old = historyAt(safe);
             tag = history[int2(safe*float2(imageSize()))].a;
         }
         float3 mean = 0, moment = 0;

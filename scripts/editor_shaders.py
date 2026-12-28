@@ -27,6 +27,7 @@ ENTRIES = (
     ("taaMain", "compute", "taa.slang"),
     ("giMain", "compute", "composite.slang"),
     ("giResolve", "compute", "composite.slang"),
+    ("contactMain", "compute", "composite.slang"),
 )
 SOURCES = ("srgb.slang", "view.slang", "sky_hillaire.slang", "shadow_pcf.slang", "pbr_metallic_roughness.slang",
            "landscape.slang", "water.slang", "gtao.slang", "tonemap_agx.slang", "scene.slang", "composite.slang",

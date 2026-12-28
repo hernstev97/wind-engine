@@ -215,6 +215,9 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   };
   scalar("gtao.png", image.lighting);
   scalar("shadow.png", image.geometry);
+  if (!image.contacts.empty()) {
+    scalar("contact.png", image.contacts);
+  }
   hashes["hdr.rgba16f.bin"] =
       write_bytes(folder / "hdr.rgba16f.bin", std::as_bytes(std::span(image.linear_rgba)));
   hashes["depth.f32.bin"] =
@@ -295,6 +298,8 @@ Json write_view(const fs::path& folder, const Shot& shot) {
           {"gtao_pixels", occluded},
           {"gi_pixels", image.gi_pixels},
           {"shadow_pixels", shadowed},
+          {"contact_pixels",
+           std::ranges::count_if(image.contacts, [](auto v) { return (v >> 24U) < 255U; })},
           {"sky_pixels", sky_pixels},
           {"mapped_normal_pixels", normal_pixels},
           {"hdr_highlight_pixels", highlights},

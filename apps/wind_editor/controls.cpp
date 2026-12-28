@@ -405,7 +405,7 @@ void Controls::tools() {
                     : panel_ == Panel::path     ? 257
                     : panel_ == Panel::place    ? 257
                     : panel_ == Panel::camera   ? 176
-                    : panel_ == Panel::lighting ? 178
+                    : panel_ == Panel::lighting ? 242
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
   ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
@@ -452,6 +452,16 @@ void Controls::tools() {
     if (checkbox("Schatten", shadows)) {
       send(Action::toggle_shadows);
     }
+    ImGui::BeginDisabled(!shadows);
+    bool csm = state_.csm;
+    bool contacts = state_.contacts;
+    if (checkbox("Weiche Kaskaden", csm)) {
+      send(Action::toggle_csm);
+    }
+    if (checkbox("Kontaktschatten", contacts)) {
+      send(Action::toggle_contacts);
+    }
+    ImGui::EndDisabled();
     if (checkbox("GTAO", ao)) {
       send(Action::toggle_gtao);
     }
