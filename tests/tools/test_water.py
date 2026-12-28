@@ -23,9 +23,14 @@ class RapidsTemporal(unittest.TestCase):
     def test_silhouette_reversals_above_black(self):
         frames = np.full((22, 3, 4, 4), 27, dtype=np.uint8)
         frames[1::2, 1, 2, :3] = 77
-        self.assertEqual(black_reversals(frames[:-1])["peak_turns_50"], 19)
+        with self.assertRaisesRegex(ValueError, "30 Hz"):
+            black_reversals(frames[:-1])
+        # Split the bursts with a held sample so the sustained 30 Hz
+        # rejection cannot mask the independent aggregate threshold.
+        bursts = np.concatenate((frames[:11], frames[:13]))
+        self.assertEqual(black_reversals(bursts[:-1])["peak_turns_50"], 19)
         with self.assertRaisesRegex(ValueError, "silhouette reversal"):
-            black_reversals(frames)
+            black_reversals(bursts)
         frames[1::2, 1, 2, :3] = 76
         self.assertEqual(black_reversals(frames)["peak_turns_50"], 0)
         frames[11:] = 255
