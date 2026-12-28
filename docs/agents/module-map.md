@@ -1,7 +1,7 @@
 # Module map
 
-Start with [AGENTS.md](../../AGENTS.md). This map covers the build graph at
-`0ad1066`, additions since `bb0e7c8` and the offline review tools. The
+Start with [AGENTS.md](../../AGENTS.md). This map covers the build graph,
+headless operation (WIND-10), compute grass (WIND-6) and offline review tools. The
 [architecture laws](architecture-laws.md) also cover planned systems.
 Run commands below from the repository root.
 
@@ -13,9 +13,9 @@ Dependencies are direct CMake links. Keep external SDK types out of public heade
 | Target | Headers or entry point | Dependencies and responsibility |
 | --- | --- | --- |
 | [`world_core`](../../engine/world_core/include/wind/world) | `world/world.hpp`, `world/terrain.hpp` | Private nlohmann/json. Owns transactions, snapshots, chunk meshes, queries and atomic scene saves. |
-| [`sim_core`](../../engine/sim_core/include/wind/sim) | `sim/simulation.hpp`, `sim/ball.hpp` | Public `world_core`, private Jolt and optional static physics extension. Terrain bodies, spheres, handles, 60 Hz ball preview and independent contact checks. |
+| [`sim_core`](../../engine/sim_core/include/wind/sim) | `sim/simulation.hpp`, `sim/ball.hpp` | Public `world_core`, private Jolt, `placement_core` and optional static physics extension. Terrain bodies, spheres, handles, 60 Hz ball preview and independent contact checks. |
 | [`nature_sim`](../../engine/nature_sim/include/wind/nature) | `nature/types.hpp`, `nature/wind_field.hpp`, `nature/meadow.hpp`, `nature/surface_loads.hpp`, `nature/bridge.hpp` | No linked engine or vendor library. Wind schedules, springs, tracks, beam response and break events. |
-| [`placement_core`](../../engine/placement_core/include/wind/placement) | `placement/path_spline.hpp`, `placement/prop_placer.hpp`, `placement/bridge_assembly.hpp`, [`placement/meadow_packer.hpp`](../../engine/placement_core/include/wind/placement/meadow_packer.hpp) | Public `world_core` and `nature_sim`. Project paths, place props, route loads to six supports, pack and cull grass. Only the Jolt integration test links the physics SDK directly. |
+| [`placement_core`](../../engine/placement_core/include/wind/placement) | `placement/path_spline.hpp`, `placement/prop_placer.hpp`, `placement/bridge_assembly.hpp`, [`placement/meadow_packer.hpp`](../../engine/placement_core/include/wind/placement/meadow_packer.hpp), `placement/grass_field.hpp` | Public `world_core` and `nature_sim`. Project paths, place props, route loads to six supports, pack and cull grass. Placement tests can link Jolt directly. The library stays independent of the physics SDK. |
 | [`replay_core`](../../engine/replay_core/include/wind/replay) | `replay/status.hpp`, `replay/save_package.hpp`, `replay/replay_tape.hpp`, `replay/camera_sync.hpp` | Public `sim_core`, private `wind_json`. Versioned saves, prepared input playback and three synchronized camera poses. The host steps physics. |
 | [`worldctl`](../../tools/worldctl/main.cpp) | CLI, `live.hpp` and `live.cpp` | `world_core` and nlohmann/json. `replay` applies commands through `World` without stepping Jolt. The optional [IPC client](command-protocol.md#live-editor-commands) uses the header-only socket path helper. |
 
@@ -47,6 +47,18 @@ integer millimeters in JSON, simulate in meters, use Z up and the XY ground plan
   `meadow_scene.hpp`, `meadow_packer_tests.cpp`, `meadow_replay.py`,
   `meadow_allocations.cpp` and `meadow_bench.cpp`. The fixture packs 106,120
   instances and selects 44,036 roots. See the [layout and lifetime rules](../../engine/placement_core/README.md#grass-upload-and-cpu-visibility).
+- [`placement_core/src/grass_field.cpp`](../../engine/placement_core/src/grass_field.cpp)
+  owns a 256 × 256 `Meadow`, a `WindField` gust schedule and the packer.
+  [`BallRun::advance_tracked`](../../engine/sim_core/src/ball.cpp) reports the
+  post-solve terrain impulse and contact point each tick. `Playback` passes
+  that load to `GrassField::step` even when it batches several ticks before
+  one `pack`. Free flight ends the sweep. Plank reactions stay on the bridge.
+- [`nature_sim/src/track_history.cpp`](../../engine/nature_sim/src/track_history.cpp)
+  holds the pressure history. With `MeadowConfig::accumulate_tracks` enabled,
+  `Meadow::read()` exposes cumulative depth directly. The external
+  `placement::GrassTrackHistory` alias still accepts consecutive raw fields.
+  [`grass_field_tests`](../../tests/placement/grass_field.cpp) checks every
+  anchor, the return pass, allocation count, deck masks and edge coordinates.
 
 ## Full build only
 
@@ -55,9 +67,9 @@ integer millimeters in JSON, simulate in meters, use Z up and the XY ground plan
 | [`wind_assets`](../../engine/assets/scan.hpp) | `scan.hpp` | Public `world_core`, private `wind_json` and `wind_sha256`. Verify sources, mesh and cooked textures. |
 | [`wind_import`](../../tools/wind_import/main.cpp) | CLI | `wind_assets`, fastgltf, MikkTSpace and `wind_json`. Offline static glTF import. No GPU at runtime. |
 | [`platform_pc`](../../engine/platform_pc/include/wind/platform) | `gpu_lock.hpp`, `channel.hpp`, `socket_path.hpp`, `watcher.hpp` | No linked engine library. Exclusive machine-wide lock, local IPC and inotify watches. |
-| [`render_vk`](../../engine/render_vk/include/wind/render) | `wind/render/renderer.hpp`, `wind/render/asset.hpp` | Public `world_core` and `platform_pc`, private VMA and `wind_assets`. Slang shaders, Vulkan scene passes, live model data, presentation and readback. |
+| [`render_vk`](../../engine/render_vk/include/wind/render) | `wind/render/renderer.hpp`, `wind/render/asset.hpp` | Public `world_core` and `platform_pc`, private `placement_core`, VMA and `wind_assets`. Slang shaders, Vulkan scene passes, live model data, presentation and readback. |
 | [`wind_live_assets`](../../tools/capture/asset.cpp) | `tools/capture/asset.hpp` | Public `world_core`, private `wind_assets`, LodePNG, `wind_json` and fastgltf. Loads one static glTF generation on a worker without creating device objects. |
-| [`wind_capture`](../../tools/capture) | `application.hpp` for clients, `session.hpp` for implementation | Public `render_vk`, private `sim_core`, `wind_assets`, `wind_live_assets`, LodePNG and nlohmann/json. Shares scene loading, playback, reload and capture between clients. |
+| [`wind_capture`](../../tools/capture) | `application.hpp` for clients, `session.hpp` for implementation | Public `render_vk` and `placement_core`, private `sim_core`, `wind_assets`, `wind_live_assets`, LodePNG and nlohmann/json. Shares scene loading, playback, reload and capture between clients. |
 | [`rendercheck`](../../tools/rendercheck/main.cpp) | CLI | `wind_capture`. Three offscreen views of one tick. Requires a GPU even without a window. |
 | [`wind_editor`](../../apps/wind_editor/main.cpp) | Interactive and headless entry point | `wind_capture`, volk, Dear ImGui with SDL3 and nlohmann/json. Interactive terrain, lake, camera, lighting and playback controls. |
 
@@ -73,11 +85,15 @@ covers the vendor targets and offline setup.
 | [`engine/platform_pc/src`](../../engine/platform_pc/src) | `channel.cpp` polls local clients at frame boundaries. `watcher.cpp` watches directories so atomic file replacements still trigger reload. |
 | [`tools/capture`](../../tools/capture) | `session.hpp` shares state. `document.cpp` handles drafts, IPC and saves. `window.cpp` handles the event loop and GPU pause. `playback.hpp` and `playback.cpp` advance the ball. `repro.cpp` records F9 inputs and poses. `benchmark.hpp` and `benchmark.cpp` collect frame timings. `output.cpp` writes synchronized attachments. |
 | [`tools/capture/script.cpp`](../../tools/capture/script.cpp) | `script_input.cpp` validates and advances the event stream. `script.cpp` records the resulting actions, visible revisions, layouts and images. `video.cpp` streams the composited pixels to FFmpeg. |
-| [`tools/capture/reload.cpp`](../../tools/capture/reload.cpp) | Validates new scenes and swaps shader and asset generations. `scripts/editor_shaders.py` checks all nine shader entries in directory mode. `scripts/editor_asset.py` generates the static marker. [`tests/render`](../../tests/render) uses `asset_probe.cpp` and `assets.py` for loader tests. |
+| [`tools/capture/reload.cpp`](../../tools/capture/reload.cpp) | Validates new scenes and swaps shader and asset generations. `scripts/editor_shaders.py` checks all fourteen shader entries in directory mode. `scripts/editor_asset.py` generates the static marker. [`tests/render`](../../tests/render) uses `asset_probe.cpp` and `assets.py` for loader tests. |
+| [`engine/render_vk/src/grass.cpp`](../../engine/render_vk/src/grass.cpp) | Owns the scheduled upload, direct reference, indirect commands, storage barriers and ID readback. `scene_pass.cpp` places grass in the shadow and main passes. `device.cpp` splits out both timestamp intervals. |
+| [`engine/render_vk/shaders/grass_cull.slang`](../../engine/render_vk/shaders/grass_cull.slang) | `grassCull` classifies rows into masks. `grassCompact` scatters stable indices and writes two indirect draws. `grass_shape.slang` shares leaf positions between diagnostics, shadow and main views. `grass.slang` applies sky, PCF, transmission and the shared brush ring. |
+| [`examples/grass`](../../examples/grass) | `views.json` fixes the landscape, gust and backlight cameras. `film.json` and `events.json` record both passes and reset. `edits.json` exercises rejected and committed edits, history, playback and the grass switch. |
 | [`engine/render_vk/shaders/landscape.slang`](../../engine/render_vk/shaders/landscape.slang) | Triplanar terrain, wetness, depth tint and reflections. A later pass will add transmission from the bed, absorption and refraction. `tests/render/cone.json` and `cone_views.json` isolate steep projections. |
 | [`examples/terrain`](../../examples/terrain) | `hill_and_lake.json`, `raise_island.json`, `views.json` and `joins.json` exercise the four-chunk junction. [Terrain reference](../reference/terrain.md), [diagram](../reference/terrain.svg) and [WIND-3 window pair](../../reports/wind-3/README.md). |
 | [`examples/editor`](../../examples/editor) | `scene.json`, `bank.json`, `basin.json`, `island.json`, `model.json` and `play.json` supply commands and inputs. `views.json` and `finish-views.json` fix the cameras. [WIND-4 controls and window pair](../../reports/wind-4/README.md). |
 | [`scripts/verify_editor.py`](../../scripts/verify_editor.py) | `editor_window.py` drives the native offscreen editor by default. `editor_design.py`, `editor_ipc.py` and `editor_reload.py` exercise edits, live history and recovery. `editor_clip.py` records both routes and reload. `bench_editor.py` measures live edits, cold starts and 1080p gameplay. `check_editor_evidence.py` reads back saved results. |
+| [`scripts/verify_grass.py`](../../scripts/verify_grass.py) | Runs native offscreen controls. `grass_evidence.py` checks IDs, metric bend, grid depth, world heights and decoded video. `grass_bench.py` measures live edits, cold starts and alternating 1080p runs. |
 | [`scripts/verify_headless.py`](../../scripts/verify_headless.py) | Replays [scripted edits](../../examples/headless), measures motion and checks negative cases. `editor_layout.py` rechecks clipping and live event receipts. [`headless_window.py`](../../scripts/headless_window.py) audits the host and isolates real SDL tests such as `swapchain_smoke.py`. |
 
 The WIND-3 and WIND-4 report directories each contain `window-before.png`
@@ -150,10 +166,12 @@ Run [the CPU gate](anti-friction-rules.md#cpu-iteration) before handoff.
 | CPU | `scripts/check_build.py`, `check_cpu.py`, `check_headers.py`, `test_setup_deps.py`, `test_physics_option.py` | CTest contracts for compile lines, links, standalone headers, dependency tampering and the optional extension. `bench_rebuild.py` measures 30 private edits in a disposable tree. |
 | Offline files | `python3 scripts/inspect_diff.py a.png b.png --montage --out runs/diff` | Pixel differences and heatmaps. `--timings report.json` can run alone. See [formats and thresholds](fidelity-and-benchmarks.md#offline-diagnostics). |
 | Offline files | [`scripts/preflight_visual.py`](../../scripts/preflight_visual.py) | [Required 30-second check](anti-friction-rules.md#30-second-visual-preflight) of target pixels, changes and panel text before long runs. |
+| Offline files | [`scripts/check_grass_evidence.py`](../../scripts/check_grass_evidence.py) | Recompute WIND-6 counts, track heights, edit and video measurements and GPU budgets. Optionally require matching embedded binaries and active desktop observers. |
 | Offline files | `scripts/acceptance_bundle.py --verify BUNDLE --sha256 PIN`, `--compare OLD NEW` or `--handoff BUNDLE --sha256 PIN` | Verify a frozen manifest, compare two snapshots or print a verified Markdown handoff. |
 | Full build, offline | `scripts/test_import.py`, `test_scan.py`, `setup_pbr.py --verify-only` | Validate import failures, mesh readback and the cached package. `render_reference.py` creates independent CPU Cycles references. |
 | Exclusive GPU | `scripts/wind_doctor.py`, `verify_gpu.py`, `bench_capture.py`, `verify_pbr.py` | Device, memory, validation hazard, movement, timing and matched image checks. |
 | Exclusive GPU | `scripts/verify_terrain.py`, `scripts/verify_editor.py` | Terrain, brush, ball, IPC, reload and timing runs. `scripts/terrain_pixels.py` supplies offline geometry and image checks. |
+| Exclusive GPU | `scripts/verify_headless.py`, `scripts/verify_bridge.py`, `scripts/verify_grass.py --bench` | Native editor scripts, window audits, track and contact checks. [Grass command and artifacts](rendercheck.md#compute-grass). |
 | Exclusive GPU | `scripts/acceptance_bundle.py --label LABEL [--resume]` and `scripts/test_acceptance.py` | [Create or resume a snapshot](anti-friction-rules.md#resume-and-handoff) or exercise tamper controls and the live doctor. |
 
 For GPU work, close competing clients first. Contention must return

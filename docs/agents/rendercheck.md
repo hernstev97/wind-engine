@@ -77,7 +77,7 @@ Use [the bridge script](../../examples/headless/bridge.json) through
   The optional top-level `panel_width` and `panel_height` override tool-panel
   dimensions in 540p design units for right and bottom edge negative tests.
 - `rgb.png` includes the controls. Top-level `"planes":true` adds matching
-  scene `id.u32.bin` and `depth.f32.bin` before UI composition. Requesting
+  `scene.png`, `id.u32.bin` and `depth.f32.bin` before UI composition. Requesting
   these planes preserves the brush ring in RGB. Depth and IDs stay unchanged.
   The frozen background during GPU pause excludes the ring.
   Each named capture and the last frame have a report. `--video FILE.mp4` pipes all
@@ -164,7 +164,7 @@ example directly at 1280 × 720. Save writes to the open file. Use `--height`
 540, 720 or 1080 for interaction. Legacy swapchain file captures require 960 × 540.
 
 The interactive window watches the scene and Slang sources. A shader
-directory passed to `--watch-shader` reloads all nine entries from one
+directory passed to `--watch-shader` reloads all fourteen entries from one
 generation, including changes to shared includes. Each module must pass
 SPIR-V validation and reflection. `--live-asset DIR` loads a static glTF,
 buffer and PNG together. See the [editor report](../../reports/wind-4/README.md)
@@ -215,6 +215,73 @@ Toggle `--no-triplanar`, `--no-wetness`, `--no-water` and `--no-reflections`
 independently to compare the same poses. The XY-only control keeps the rock
 material so the projection can be tested independently of its color.
 
+## Compute grass
+
+Use the [meadow scene](../../examples/grass) for WIND-6. Both programs
+accept `--grass` (compute and indirect draw) or `--direct-grass` (CPU
+frustum selection and direct instancing). The reference uses the same
+root upload and graphics pipeline. `--no-wind`, `--no-transmission` and
+`--no-tracks` isolate the three effects. The last switch keeps the Jolt
+contacts and omits the pressure input to the meadow. `--no-crossings`
+hides authoring markers in the film. The benchmark keeps the markers.
+
+```sh
+python3 -B scripts/verify_grass.py --out runs/grass-pilot --preflight
+python3 -B scripts/verify_grass.py --out runs/grass-proof --bench
+python3 -B scripts/check_grass_evidence.py runs/grass-proof --bin build/release/bin --desktop
+```
+
+Each invocation needs a fresh directory. The default runs the live tests,
+including the film, without timing the three gameplay pairs. It uses
+`wind_editor --headless --script`, native IPC and offscreen `rendercheck`.
+On a desktop the parent observer writes `desktop.json`. Build the full
+Release preset with testing enabled for the separate heap probe.
+The third command reads the proof without graphics access. For a frozen
+snapshot use its `evidence` and `bin` directories. Omit `--desktop` on a
+host without an active X11 and KWin desktop. The pilot recompiles and
+reflects all five grass entry points and checks for the exact SPIR-V bytes
+in the editor, capture tool and allocation probe.
+
+The pilot compares every direct and indirect attachment at the same tick.
+It also turns the camera to empty sky, looks at distant roots and returns
+to the original pose. Sparse IDs identify plants. The main and near lists
+share these IDs, so adding leaves cannot inflate the count. The capture
+stores the following little-endian arrays alongside the scene planes.
+
+| File | Contents |
+| --- | --- |
+| `grass.std430.bin` | All [64-byte rows](../../engine/placement_core/README.md#grass-upload-and-cpu-visibility) in ascending root order |
+| `grass-cpu.u32.bin`, `grass-draw.u32.bin` | CPU oracle and actual primary draw IDs before depth testing |
+| `tillers-cpu.u32.bin`, `tillers-draw.u32.bin` | Corresponding subset for the extra shoots within 20 m |
+| `grass-id.u32.bin` | Per-pixel root ID at MSAA sample zero, zero elsewhere. Count unique nonzero values for `sampled` |
+| `grass-tips.f32.bin` | For each nonempty indirect primary draw, world tip XYZ and horizontal wind excursion in meters from the shared vertex function |
+| `meadow-depth.f32.bin` | Editor only. Row-major contact depth in meters. The capture report records tick, origin, cell size and dimensions |
+
+`wind/close` and `calm/close` isolate tip motion. `film/near` and
+`near-calm/wide` give the same comparison at the benchmark camera.
+`tracks/{control,first,second,reset}` holds the camera fixed in still air.
+The ball has moved away from the center at ticks 240 and 500. The verifier
+interpolates field depths back to roots and reconstructs visible heights
+from D32 distances. It compares an adjacent undisturbed strip and two
+matched `unmarked` captures. `diff/deeper/heatmap.png` shows the RGB change.
+`film/window.mp4` contains 313 composited 1080p frames at 30 fps. The
+offline checks decode the clip, match eight captures and track the ball
+in both directions. A separate CPU replay compares the full 64-byte rows
+at ticks 0, 240 and 500 with the editor captures, with a different packing
+schedule. It also checks every anchor and normal using a terrain ray.
+See `playback.log` and `cpu_replay` in `grass.json`.
+
+`gameplay/0-A.json` and `0-B.json` validate a full 600-tick route with
+synchronization validation enabled. Timed runs 1–3 alternate GTAO on and
+off. Each process warms up for 300 frames, then measures three complete
+600-tick runs. Raw positions and impulses cover both passes. Compute
+classification and compaction precede shadow rendering. The grass P95
+uses the sum of `grass_cull` and `grass_draw` for each frame. Upload,
+shadow casters and attachment resolves are charged to the upload, shadow
+and scene intervals respectively. The verifier also tests upload plus
+all culling against the 0.6 ms budget and checks the sum of all nine
+intervals against the direct GPU timestamp.
+
 ## Output
 
 Each invocation emits one JSON object. See [exit codes](command-protocol.md).
@@ -237,7 +304,7 @@ Every `view-0`, `view-1` and `view-2` contains the following files, each
 | `hdr.rgba16f.bin` | Little-endian scene-linear Rec.709 RGB and coverage, four half floats per pixel before display mapping |
 | `depth.f32.bin` | Little-endian Float32, linear camera-forward distance in meters, zero for background |
 | `depth.png` | Logarithmic false color from 1 to 16 m for calibration. Linear scale from 0.4 to 1.6 times the camera target distance for terrain. |
-| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, 2 water, stable placement IDs with bit 31 set on moving parts |
+| `id.u32.bin` | Little-endian UInt32, 0 background, 1 terrain, 2 water, 5 grass, stable placement IDs with bit 31 set on moving parts |
 | `id.png` | False colors derived from IDs. Use the integer plane for picking. |
 | `albedo.png`, `roughness.png` | sRGB base color and linear perceptual roughness |
 | `normal.png` | World-space shading normal after mapping, encoded as 0.5 N + 0.5 |
