@@ -89,9 +89,16 @@ private:
     Image direct, indirect, depth, ids;
     Buffer wind, samples;
   };
+  struct Mirror {
+    Mirror(Device& device, VkExtent2D size) : color(device), depth(device) {
+      color.create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, size);
+      depth.create(depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, size);
+    }
+    Image color, depth;
+  };
   struct Resources {
     std::unique_ptr<Mesh> mesh;
-    std::unique_ptr<Image> mirror;
+    std::unique_ptr<Mirror> mirror;
     std::unique_ptr<Water> water;
     VkDescriptorSet descriptors{};
     std::unique_ptr<Buffer> material_upload;
