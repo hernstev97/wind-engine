@@ -43,6 +43,12 @@ A second thread can run an independent instance with the same inputs.
   biological clock. Marks below 1 µm clear. The grid samples cell centres,
   so choose spacing fine enough to resolve the footprint. Capacity is
   1,048,576 cells and 32 sweeps per tick.
+- Set `MeadowConfig::accumulate_tracks` for repeated crossings. The field
+  keeps the raw peak for contact detection and compresses the remaining
+  standing height on re-entry. Both `read().depth_m` and the spring's drag
+  limit use the accumulated depth. A held pressure keeps one baseline.
+  Leave the flag off for the original peak response or an external
+  `GrassTrackHistory` mask. Applying that mask twice is rejected.
 - Each plank is an independent, simply supported rectangular beam. For
   width b and thickness h, `I = b h³ / 12`. Reactions balance the uniform
   line load `w = pressure * b` and up to 16 point forces. The shear zero

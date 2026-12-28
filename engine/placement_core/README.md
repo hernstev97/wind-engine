@@ -87,7 +87,15 @@ to copy before the next update. Each row below occupies 16 bytes.
 | 32 | `vec2 bend_m` (horizontal tip displacement), `vec2 lay` (interpolated direction) |
 | 48 | `float trample_depth_m`, `uint variation_seed`, `uint instance_id`, `uint reserved` (zero) |
 
-For cumulative tracks, reset `GrassTrackHistory` with the field config.
+[`GrassField`](include/wind/placement/grass_field.hpp) uses a 256 × 256
+meadow with `accumulate_tracks` enabled. Its `step` accepts a terrain
+contact in meters and a post-solve impulse in N·s. A missing contact ends
+the sweep. The 0.458 m disk is the intersection of the 0.5 m sphere with
+a 0.3 m canopy. The pressure curve reaches half depth at 1,200 Pa.
+The renderer uses a 290 mm path margin and also masks oriented bridge
+decks without paths. Call `pack` after the last tick of a frame.
+
+For an external mask on a raw field, reset `GrassTrackHistory` with the field config.
 After each successful meadow step, call `history.step(field.read())` once
 and pass the successful result's view to the packer. The raw meadow keeps
 the strongest contact. The optional mask recognizes a refreshed peak when
@@ -96,7 +104,8 @@ peak of depth `p` compresses the remaining standing fraction, yielding
 `d + p * (1 - d / height)` for recovered prior depth `d`. A held load keeps
 one baseline. A weaker pass that never exceeds the recovering peak is
 indistinguishable from recovery. Recovery uses the meadow's 1:1 biological
-clock. This visual mask leaves the underlying wind and contact solver intact.
+clock. The standalone mask leaves the raw wind and contact solver intact.
+With the built-in mode, the compressed height also limits the spring target.
 
 Allocate one `uint32_t` per accepted root. Compare sorted compute IDs with
 the first `visible_count` entries from `GrassFrustumCuller::cull`. IDs are

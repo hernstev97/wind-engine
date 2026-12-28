@@ -1,7 +1,7 @@
 # What works today
 
-Wind Engine is in Phase 0. This page describes `0ad1066`. The editor,
-CPU grass pipeline and character assets are ready for integration.
+Wind Engine is in Phase 0. The terrain editor, physics, bridge and meadow
+now run together in the [grass scene](../../examples/grass/scene.json).
 
 ## Editor v1
 
@@ -19,9 +19,41 @@ releases the GPU. You can still undo and redo over the frozen image.
 The [WIND-4 benchmark](../../scripts/bench_editor.py) averaged **457.3 FPS**
 with GTAO at native 1920 × 1080 and 4× MSAA. The three runs measured
 449.7, 457.0 and 465.1 FPS over 1,800 frames each after 300 warmup frames.
-These results cover the rolling-ball scene. The full meadow and bridge
-still need a combined gameplay measurement. The [editor report](../../reports/wind-4/README.md)
+These results cover the original rolling-ball scene. The [editor report](../../reports/wind-4/README.md)
 also tracks an open Linux host-memory finding during graphics shutdown.
+
+**WIND-10** runs the editor with the same controls and renderer on an offscreen
+target. The [scripted workflow](../agents/rendercheck.md) records the final
+image with the HUD, checks label bounds and sends frames directly to FFmpeg.
+The host observer checks for desktop windows on X11 and KWin. The separate
+swapchain smoke test uses an isolated headless compositor.
+
+## Rolling through the meadow
+
+**WIND-6** adds **Gras** under **Licht** in the stopped editor. Enable it
+with the checkbox or `--grass`. Grass stays off by default for existing scenes.
+Try the following from the repository root after a full release build. Use a
+fresh output directory for each recording.
+
+```sh
+build/release/bin/wind_editor examples/grass/scene.json --views examples/grass/film.json \
+  --grass --no-crossings --height 1080 --headless --script examples/grass/events.json \
+  --out runs/meadow-film --video runs/meadow-film/window.mp4
+```
+
+In **Play**, gusts cross the field while a Jolt sphere rolls between two hills.
+The camera returns to the same strip after each pass. The second pass lays
+the grass lower. **Stopp** restores the original field and camera. Try raising
+the ground, painting water or adding a path in the draft. Undo and redo rebuild
+the roots for that revision.
+
+The 64 × 64 m scene has **102,331** rooted plants. Each plant has a curved
+main blade and smaller shoots. The close camera resolves over **27,000**
+distinct roots after depth testing at tick 90. The [meadow checks](../../scripts/verify_grass.py)
+compare wind with calm air and measure the height of the track and an
+untouched strip. Add `--bench` to measure the full 1080p scene with the
+six-plank bridge, 4× MSAA, sun shadows and GTAO. See the [capture guide](../agents/rendercheck.md#compute-grass)
+for the controls and raw measurements.
 
 ## Worlds and simulation
 
@@ -33,12 +65,12 @@ also tracks an open Linux host-memory finding during graphics shutdown.
 | `placement_core` | Fit curved path strips to terrain triangles, mark water crossings, exclude vegetation from paths and check prop slope, water and spacing. Route contacts to individual bridge planks and retire broken supports. | [Placement guide](../../engine/placement_core/README.md) and [Jolt support test](../../tests/placement/jolt.cpp) |
 | `replay_core` | Save a world with body samples, trail depths and fractures. Read version 1 saves, write version 2, replay timed inputs and export three camera poses for one tick. | [Save and replay guide](../../engine/replay_core/README.md) and [process tests](../../tests/replay/contracts.py) |
 
-**WIND-6 on the CPU.** The [grass packer](../../engine/placement_core/README.md#grass-upload-and-cpu-visibility)
+The [grass packer](../../engine/placement_core/README.md#grass-upload-and-cpu-visibility)
 anchors plants to triangles and excludes paths, steep slopes and flooded soil.
 Of 112,896 candidates in the [test scene](../../tests/placement/meadow_scene.hpp),
 106,120 survive. The reference culler selects 44,036 roots for the test camera.
-These are instance counts. Rendering, occlusion and visible bending still need
-GPU checks. The default wind simulation has its own grid of 100,000 cells.
+These numbers belong to the separate CPU fixture. The playable scene uses
+256 × 256 wind and pressure cells at 0.25 m spacing for the full terrain.
 
 A saved body sample records position, velocity and activity. To reproduce
 Jolt's internal contact state, replay the original setup and inputs.
@@ -83,5 +115,5 @@ None of these commands starts a graphics
 client. See the [tool guide](../agents/module-map.md#checks-and-evidence) for
 inputs, dependencies and the separate GPU checks.
 
-The [next milestones](roadmap.md) connect paths, placement, grass, the robot
-and physics in one playable scene. The five-minute usability test is still open.
+The [roadmap](roadmap.md) also calls for the robot in the playable scene.
+The five-minute usability test is still open.
