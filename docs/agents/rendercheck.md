@@ -998,11 +998,18 @@ camera, resolution and solar elevation.
 * `--no-contact-shadows` isolates the map contribution. `--no-shadows`
   disables both. `--no-gi` independently disables indirect illumination.
 
-Three 2048² D32 tiles share a horizontal atlas. The far projection retains
+Three 2048² D32 tiles share a horizontal atlas. By default the far projection retains
 the world footprint. The inner radii are capped at 4.5 and 15 m, or 48%
 and 80% of the far radius on small scenes. Each projection snaps in its
 own light-space texels. Receivers blend visibility from 70% to 90% of
 each inner radius, using distance from the main eye even in reflections.
+For static, dry terrain viewed from above, all receivers may be beyond
+the first split and inside a 3.3 m sphere around the eye's ground point.
+In that case the unused near tile covers the world for off-screen probes.
+The middle and far tiles cover radii of 3.5 and 5 m at the ground point.
+The second blend still runs from 10.5 to 13.5 m. The fit requires all
+four padded frustum corners to fit over the full mesh height range.
+
 The blocker search compares 13 raw depths to the receiver plane. Mean
 light-space separation drives a 24-tap comparison disk with a world-anchored
 blue-noise rotation and a small TAA phase. Grass and indirect probes use
@@ -1036,9 +1043,13 @@ centres (3.6 and 12 m), bound the range of half-strip means below two
 8-bit levels, gradient within four levels per pixel and width within three
 pixels. A 17-frame TAA sequence samples the centre at 12 m. A second
 181-frame sequence moves from 10.2 to 14.7 m across the entire blend.
-Reproject two ground strips, checking receiver IDs and shadow contrast
+Reproject two ground strips with the TAA jitter, checking IDs and contrast
 throughout. Adjacent frames must differ by less than three levels on
 average and 32 at peak, with over 20 cm lateral travel beyond 13.5 m.
+Require less than six levels of mean left-right difference on the raised
+shadow and zero pixels below 245 in the 24 ground rows directly above
+the grounded sphere. A separate 121-frame 36° sweep keeps the robot,
+rock and meadow visible through the same blend at normal field of view.
 Contact pairs require matching geometry, GTAO and shadow maps,
 changes directly below both planted soles and three stone silhouettes, and
 an independently reprojected depth hit for every attenuated pixel. These

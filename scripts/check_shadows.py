@@ -56,15 +56,30 @@ def crossing(folder, indices, split):
     return dict(radius_m=split, heights=heights, range=delta, profiles=samples)
 
 
+def jitter(frame, base):
+    # The shadow plane precedes temporal reconstruction. Match the renderer's
+    # 16 moving phases, signed 1/256-pixel offsets and unjittered first frame.
+    if not frame:
+        return 0
+    phase = (frame-1) % 16 + 1
+    weight, value = 1, 0
+    while phase:
+        weight /= base
+        value += weight*(phase % base)
+        phase //= base
+    return round((value-.5)*128)/256
+
+
 def far_sweep(folder):
     report = read(folder)
     views = report["views"]
-    check(report["taa"] and report["taa_frames"] == 180 and len(views) == 181 and
+    check(report["taa"] and report["taa_resets"] == 1 and report["taa_frames"] == 180 and len(views) == 181 and
           report["shadow_cascades"] == 3 and report["pcss"], "Incomplete far sweep")
     # Track both shadow flanks on the same ground strips as the eye moves.
     u, v = np.meshgrid(np.r_[-390:-110:2, 110:390:2]*.001, np.arange(20, 62, 2)*.001)
     ground = np.stack([-.6*u+.8*v, .8*u+.6*v, np.zeros_like(u)], axis=2)
     samples, distances, lateral = [], [], []
+    halo, asymmetry = [], []
     for i, view in enumerate(views):
         camera = view["camera_pose"]
         eye = np.asarray(camera["eye_m"])
@@ -76,8 +91,8 @@ def far_sweep(folder):
         distances.append(np.linalg.norm(relative, axis=2))
         lateral.append(eye @ right)
         scale = 270/np.tan(np.deg2rad(camera["vertical_fov_deg"]*.5))/(relative @ forward)
-        x = 479.5 + (relative @ right)*scale
-        y = 269.5 + (relative @ np.cross(forward, right))*scale
+        x = 479.5 + jitter(i, 2) + (relative @ right)*scale
+        y = 269.5 + jitter(i, 3) + (relative @ np.cross(forward, right))*scale
         check(x.min() >= 0 and x.max() < 959 and y.min() >= 0 and y.max() < 539, "Clipped sweep")
         path = folder/f"view-{i}"
         ids = np.fromfile(path/"id.u32.bin", "<u4").reshape(540, 960)
@@ -89,6 +104,15 @@ def far_sweep(folder):
                 values += shadow[b, a]*(1-abs(x-a))*(1-abs(y-b))
         check(all(side.min() < 70 and side.max() > 240 for side in np.hsplit(values, 2)),
               "Missing far shadow")
+        # Mirror the elevated sphere's projected flanks about u = 250 mm.
+        raised = values[:, u[0] >= .112]
+        asymmetry.append(float(abs(raised-raised[:, ::-1]).mean()))
+        # Ground directly above the grounded silhouette faces the sun.
+        rows, cols = np.nonzero(ids == report["object_ids"]["touch"])
+        check(rows.size > 0 and rows.min() >= 24, "Missing grounded sphere")
+        band = np.s_[rows.min()-24:rows.min(), cols.min():cols.max()+1]
+        check(np.all(ids[band] == 1), "Obstructed sunward ground")
+        halo.append(int((shadow[band] < 245).sum()))
         samples.append(values)
     far = np.flatnonzero(np.min(distances, axis=(1, 2)) >= 13.5)
     check(distances[0].max() < 10.5 and distances[-1].min() > 14.6 and
@@ -98,7 +122,29 @@ def far_sweep(folder):
     means = delta.mean(axis=(1, 2))
     check(means.max() < 3 and delta.max() < 32 and
           len({v["hashes"]["shadow.png"] for v in views}) == len(views), "Far shadow jump or freeze")
-    return dict(far_frames=len(far), peak=float(delta.max()), mean_steps=means.tolist())
+    check(max(asymmetry) < 6 and max(halo) == 0,
+          f"Distorted far shadow: asymmetry {max(asymmetry)}, halo pixels {max(halo)}")
+    return dict(far_frames=len(far), peak=float(delta.max()), mean_steps=means.tolist(),
+                max_asymmetry=max(asymmetry), halo_pixels=max(halo))
+
+
+def distance_sweep(folder):
+    report = read(folder)
+    views = report["views"]
+    check(len(views) == 121 and report["taa_frames"] == 120 and report["pcss"] and
+          report["shadow_cascades"] == 3, "Incomplete gameplay sweep")
+    feet = np.array([foot["point_m"] for foot in report["robot"]["feet"]])
+    distances = []
+    for i, view in enumerate(views):
+        camera = view["camera_pose"]
+        distances.append(np.linalg.norm(feet-camera["eye_m"], axis=1))
+        ids = np.fromfile(folder/f"view-{i}/id.u32.bin", "<u4")
+        check(camera["vertical_fov_deg"] == 36 and view["grass"]["drawn"] > 0 and
+              (ids == 7).sum() > 500 and (ids == report["object_ids"]["granite"]).sum() > 500,
+              f"Missing robot, rock or grass at frame {i}")
+    check(max(distances[0]) < 10.5 and min(distances[-1]) > 13.5 and
+          np.all(np.diff(distances, axis=0) > 0), "Incomplete gameplay crossing")
+    return dict(frames=len(views), start_m=distances[0].tolist(), end_m=distances[-1].tolist())
 
 
 def slab(folder, contact, camera, sun):
@@ -167,7 +213,7 @@ def paired(on, off, index, component, boxes=()):
 
 def measure(root):
     test, fixed = root/"test", root/"fixed"
-    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "sweep", "far",
+    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "sweep", "far", "distance",
                  "feet", "feet-off", "grass", "still"):
         data = read(root/name)
         live_metrics(data, True)
@@ -215,7 +261,8 @@ def measure(root):
     active = int((blades & (contacts < 255)).sum())
     check(active > 100, "No grass contacts")
     return dict(profiles=sharp, negative=uniform, splits=splits, dynamic_split=dynamic,
-                far_sweep=far_sweep(root/"far"), static_frames=len(still),
+                far_sweep=far_sweep(root/"far"), distance=distance_sweep(root/"distance"),
+                static_frames=len(still),
                 grass=active, rock=paired(root/"after", root/"pcss", 0, on["object_ids"]["granite"]),
                 feet=paired(root/"feet", root/"feet-off", 2, 7,
                             [(235, 700, 760, 980), (865, 700, 1320, 980)]),
