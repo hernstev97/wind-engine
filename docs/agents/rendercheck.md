@@ -190,7 +190,7 @@ or **Roboter** while stopped. See [unit-07](robot.md) for movement controls,
 the optional `--movement-spec` file and a scripted crossing.
 
 The interactive window watches the scene and Slang sources. A shader
-directory passed to `--watch-shader` reloads all fifteen entries from one
+directory passed to `--watch-shader` reloads all 25 entries from one
 generation, including changes to shared includes. Each module must pass
 SPIR-V validation and reflection. `--live-asset DIR` loads a static glTF,
 buffer and PNG together. See the [editor report](../../reports/wind-4/README.md)
@@ -1076,7 +1076,8 @@ the original WIND-2 reference. The contact isolation check in
 `verify_shadows.py` keeps the volume, fixes exposure and disables bloom.
 
 `--horizon` opts into two distant relief bands (ID 11) and a 4,096 m far
-plane in capture and editor. These are rendered reference geometry.
+plane in capture and editor. These are rendered reference meshes with
+two-dimensional ridged relief and distance-filtered rock shading.
 They do not change simulation, terrain queries or streaming. Rapids
 activates them for the atmosphere modes and benchmark. Existing
 calibration cameras keep their original clipping distance.
@@ -1084,8 +1085,12 @@ calibration cameras keep their original clipping distance.
 The 160 × 90 × 48 RGBA16F volume stores cumulative radiance and
 transmittance on logarithmic forward-depth boundaries. It integrates
 Hillaire sunlight and sky, height falloff, Henyey–Greenstein scattering
-and filtered cascade visibility. The cloud field is stationary in world
-space. Its projected transmission modulates direct sunlight on solids,
+and filtered cascade visibility. Four stratified samples per interval
+resolve narrow gaps under overhangs inside 24 m. Extinction ramps up
+between 3.9 and 6.8 m. Uncovered sky sees only the local 6.2 m layer
+in front of its atmospheric sky integral. The cloud field is stationary
+in world space and fades in at 8–24 m from the eye. Its projected
+transmission modulates direct sunlight on solids,
 grass, probes, the water surface and spray. The refracted bed already
 contains this modulation. Sky and emissive light remain independent.
 Composition samples the volume at the current pixel's depth before
@@ -1144,7 +1149,17 @@ for mode in atmosphere-pair atmosphere-test atmosphere; do
   audit "$mode" "$tool" rapids --headless "$mode" "runs/$mode" || exit $?
 done
 audit direct "$tool" rapids --headless atmosphere-pair runs/direct --no-gi
-python3 -B scripts/check_atmosphere.py --pair runs/atmosphere-pair --direct runs/direct --test runs/atmosphere-test --out runs/air.json
+mkdir -p runs/near
+for control in off on no-clouds; do
+  flags=()
+  if [[ $control == off ]]; then flags+=(--no-fog --no-bloom); fi
+  if [[ $control == no-clouds ]]; then flags+=(--no-clouds); fi
+  audit "near-$control" "$tool" capture examples/robot/scene.json --views examples/shadows/orbit.json \
+    --grass --character robot --quality native --tick 0 --validate --no-auto-exposure \
+    "${flags[@]}" --out "runs/near/$control" || exit $?
+done
+python3 -B scripts/check_atmosphere.py --pair runs/atmosphere-pair --direct runs/direct \
+  --test runs/atmosphere-test --near runs/near --out runs/air.json
 mkdir -p runs/visor
 for pose in still pan; do
   python3 - "$pose" <<'PY'
@@ -1183,13 +1198,24 @@ cmp runs/editor/fixed/scene.png runs/editor/restored/scene.png
   With GI both enabled and disabled, require exactly zero difference
   outside the droplets before bloom in each spray-only control. Each pair uses
   its own frozen particles since parallel splat sums can vary by launch.
+  In view 1, `no-volume-shadows` removes only the CSM term inside the
+  air. Check for zero HDR leakage below 3 m, a visible difference over
+  5–24 m and less variation along projected sunlight than across it.
+  Also check the canyon seam and cloud response on water beyond 10 m.
+  The three separate near views require at least 95% of the original
+  linear contrast and 90% displayed contrast within 5 m on unit-07,
+  grass and terrain. Cloud toggles must shift mean HDR by less than 1% at
+  that distance.
 * `atmosphere-test` records 64 frames per run, first held and then
   moving 1 mm/frame. The on/off comparison holds particles fixed.
   The live run advances particles and metering. In `taa.u8` and
   `live-taa.u8`, bits 0–2 store the current class, 3–5 the point-sampled
   previous class (7 if unavailable) and bit 6 the reuse decision. Require
   at least 95% distant reuse in every frame and zero history acceptance
-  on arrival or departure of spray. The final three 60-frame holds
+  on arrival or departure of spray. On the held camera, require continuous
+  coverage at overlapping ridges where jitter changes depth by over 500 m.
+  Each consecutive RGB8 step there must stay within eight levels.
+  The final three 60-frame holds
   measure monotone dark–sky–dark exposure at fixed geometry.
 * A firefly is a pixel with (R + 2G + B)/4 above 180 in displayed RGB8,
   exceeding all eight spatial neighbours and both adjacent frames by
@@ -1197,7 +1223,8 @@ cmp runs/editor/fixed/scene.png runs/editor/restored/scene.png
   illuminated visor including its bezel. Require positive detections in
   the paired water control. A paused, static robot resets TAA each frame.
   The moving visor sequence requires 31 reuses in 32 frames.
-* `atmosphere` writes 480 consecutive native RGBA8 frames at 60 Hz
+* `atmosphere` settles metering for 240 frames under the arch before
+  writing 480 consecutive native RGBA8 frames at 60 Hz
   in `frames.rgba` plus camera, motion and metering data in `report.json`.
   Check the same firefly limit across every pixel in the 478 interior frames.
   Inspect the encoded film and matched crops in addition to the counters.

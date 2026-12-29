@@ -349,41 +349,84 @@ struct Builder {
   }
 };
 
-// Distant, non-interactive scenery. A closed radial strip gives both ranges
-// true parallax, occlusion and depth without reading a simulation heightfield.
+// Smooth deterministic lattice in the horizontal plane. Sample the same
+// field across the azimuth seam, including on the two sides of a summit.
+float relief_noise(float x, float y) {
+  const auto knot = [](int i, int j) {
+    auto h = static_cast<unsigned>(i) * 0x9e3779b9U + static_cast<unsigned>(j) * 0x85ebca6bU;
+    h = (h ^ (h >> 16U)) * 0x7feb352dU;
+    h = (h ^ (h >> 15U)) * 0x846ca68bU;
+    return float((h ^ (h >> 16U)) & 65535U) / 32767.5F - 1;
+  };
+  const auto fade = [](float t) { return t * t * (3 - 2 * t); };
+  const auto i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(y));
+  const auto u = fade(x - float(i)), v = fade(y - float(j));
+  return std::lerp(std::lerp(knot(i, j), knot(i + 1, j), u),
+                   std::lerp(knot(i, j + 1), knot(i + 1, j + 1), u), v);
+}
+
+// Distant non-interactive scenery. A broad watershed meanders between
+// radial samples. Rotated ridged octaves carve branching gullies into its
+// flanks. The two ranges have independent divides and exposed rock faces.
+Vec3 mountain_point(float a, float t, bool far) {
+  const float r = (far ? 2220.F : 1090.F) * (1 + .49F * t);
+  float x = r * std::cos(a), y = r * std::sin(a);
+  const float scale = far ? 1.75F : 1.F;
+  float u = x / (310 * scale), v = y / (310 * scale);
+  const float massif = relief_noise(u * .79F + 4.4F, v * .79F - 3.1F);
+  const float divide = .64F + .15F * relief_noise(u + 8, v - 3);
+  const float slope = t - divide;
+  const float apron = slope < 0 ? 1.12F * slope * slope : .74F * slope * slope;
+  u += .25F * relief_noise(u * 1.8F, v * 1.8F);
+  v += .29F * relief_noise(u * 1.9F + 3, v * 1.9F - 4);
+  float folds = 0, amplitude = .094F;
+  for (int octave = 0; octave < 5; ++octave) {
+    const float ridge = 1 - std::abs(relief_noise(u, v));
+    folds += amplitude * (ridge * ridge - .47F);
+    amplitude *= .51F * (.54F + .46F * ridge);
+    const float next = 1.73F * u - 1.11F * v;
+    v = 1.11F * u + 1.73F * v + 11;
+    u = next - 7;
+  }
+  const float elevation = (far ? .162F : .068F) + .071F * massif + folds - apron;
+  return {x, y, r * elevation};
+}
+
 std::vector<std::uint32_t> mountain_ranges(Builder& builder) {
-  constexpr unsigned sectors = 1024, bands = 24;
+  constexpr unsigned sectors = 1792, bands = 40;
   std::vector<std::uint32_t> corners;
+  corners.reserve(std::size_t{12} * sectors * bands);
   builder.id = 11;
   builder.origin = {};
   builder.moving = false;
-  builder.first = static_cast<unsigned>(builder.scene.vertices.size());
+  auto& vertices = builder.scene.vertices;
+  builder.first = static_cast<unsigned>(vertices.size());
+  vertices.reserve(vertices.size() + std::size_t{2} * sectors * (bands + 1));
   for (const bool far : {false, true}) {
-    const auto offset = static_cast<unsigned>(builder.scene.vertices.size()) - builder.first;
-    const auto point = [far](float a, float t) {
-      const auto ridge = a + (far ? 1.71F : 0.F) + .051F * std::sin(7 * a + 3 * t);
-      const float peaks =
-          .125F + .040F * std::sin(6 * ridge + 2 * t) + .024F * std::cos(16 * ridge - 4 * t) +
-          .012F * std::cos(37 * ridge + 6 * t) + .006F * std::sin(73 * ridge - 12 * t) +
-          .0026F * std::sin(173 * ridge + 21 * t) + .001F * std::sin(353 * ridge - 37 * t);
-      const float r = (far ? 2240.F : 1090.F) * (1 + .46F * t + .043F * std::sin(11 * a));
-      const float z = (far ? 1.53F : .84F) * peaks * std::sin(1.59F * t) - .56F * (1 - t) * (1 - t);
-      return Vec3{r * std::cos(a), r * std::sin(a), z * r};
-    };
+    const auto first = static_cast<unsigned>(vertices.size());
+    const auto offset = first - builder.first;
     for (unsigned j = 0; j <= bands; ++j) {
-      const float t = static_cast<float>(j) / bands;
       for (unsigned i = 0; i < sectors; ++i) {
-        const float a = tau * static_cast<float>(i) / sectors;
-        const auto p = point(a, t);
-        const auto n = unit(cross(point(a, t + .005F) - point(a, t - .005F),
-                                  point(a + .002F, t) - point(a - .002F, t)));
-        builder.add(p, n, {{.045F, .070F, .050F}, .92F});
+        const auto p = mountain_point(tau * float(i) / sectors, float(j) / bands, far);
+        builder.add(p, z_axis, {{.045F, .070F, .050F}, .92F});
         if (j != 0) {
           const auto left = offset + (j - 1) * sectors + i;
           const auto right = offset + (j - 1) * sectors + (i + 1) % sectors;
           corners.insert(corners.end(),
                          {left, left + sectors, right, right, left + sectors, right + sectors});
         }
+      }
+    }
+    // Centred differences follow the actual, nonuniform surface.
+    for (unsigned j = 0; j <= bands; ++j) {
+      const auto row = first + j * sectors;
+      for (unsigned i = 0; i < sectors; ++i) {
+        const auto k = row + i;
+        const auto radial = vertices[j < bands ? k + sectors : k].position -
+                            vertices[j > 0 ? k - sectors : k].position;
+        const auto lateral = vertices[row + (i + 1) % sectors].position -
+                             vertices[row + (i + sectors - 1) % sectors].position;
+        vertices[k].normal = unit(cross(radial, lateral));
       }
     }
   }
@@ -686,7 +729,8 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
       (!frame_data.river_rocks.empty() ? 1048576U : 0U) | (effects.fog ? 1U << 21U : 0U) |
       (effects.fog && effects.clouds ? 1U << 22U : 0U) | (effects.bloom ? 1U << 23U : 0U) |
       (effects.auto_exposure ? 1U << 24U : 0U) |
-      (effects.fog && effects.spray_light ? 1U << 25U : 0U) | (effects.horizon ? 1U << 26U : 0U);
+      (effects.fog && effects.spray_light ? 1U << 25U : 0U) | (effects.horizon ? 1U << 26U : 0U) |
+      (effects.fog && effects.volume_shadows ? 1U << 28U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};

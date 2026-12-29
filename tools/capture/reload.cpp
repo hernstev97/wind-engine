@@ -77,7 +77,7 @@ ShaderResult compile(const fs::path& source) {
   off_t cursor = 0;
   while (cursor < size) {
     Header header{};
-    if (result.modules.size() >= 24 ||
+    if (result.modules.size() >= render::ShaderModule::generation_size ||
         pread(output.descriptor, &header, sizeof(header), cursor) != sizeof(header) ||
         header.name[23] != '\0' || header.bytes == 0 || header.bytes % 4 != 0) {
       return failure;

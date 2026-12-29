@@ -175,7 +175,7 @@ struct Reach {
         };
         auto a = pt(x, y), b = pt(x + spacing, y), c = pt(x + spacing, y + spacing),
              d = pt(x, y + spacing);
-        if (i == 0 && step && stones) {
+        if (i == 0 && step && stones && !valley) {
           // Share the bed edge exactly. A fixed-height skirt leaves a crack
           // below the inlet when the pebble relief rises above its edge.
           const world::Vec3 west_a{-4.76F, a.y, -.16F}, west_d{-4.76F, d.y, -.16F};
@@ -206,7 +206,7 @@ struct Reach {
         if (i >= -40 && i < 40 && j >= -40 && j < 40) {
           continue;
         }
-        auto cliff = [step, stones, valley](int u, int v) {
+        auto cliff = [step, stones, valley, &bed](int u, int v) {
           double x = u * .119, y = v * .119;
           double d = std::max(std::abs(x), std::abs(y)) - 4.76;
           double z = std::min(4., 1.4 * d) + .46 * std::sin(2 * x + 3 * y) +
@@ -238,7 +238,24 @@ struct Reach {
             const double w = std::clamp(2. - std::abs(y) * 2 / width, 0., 1.);
             z *= 1 - (x < 0 ? .92 : .52) * w * w * (3 - 2 * w) * std::min(1., d);
           }
-          return world::Vec3{float(x), float(y), float(z + (x > 0 && step ? -3 : 0))};
+          z += x > 0 && step ? -3 : 0;
+          if (valley && d < 1.65) {
+            // Join the canyon to the actual edge vertices of the hydraulic
+            // patch. Each side has 79 cells and a split at the lip. Fade
+            // the small difference in spacing into the outer apron.
+            const auto edge = [](int cell) {
+              return cell == 0 ? 0. : std::copysign((std::abs(cell) - .5) * spacing, cell);
+            };
+            const auto sx = edge(u), sy = edge(v);
+            const auto bx = std::clamp(sx, -4.74, 4.74), by = std::clamp(sy, -4.74, 4.74);
+            const double rim = v == 0 ? .5 * (bed(bx, -.06) + bed(bx, .06)) : bed(bx, by);
+            const double t = std::max(0., d / 1.65);
+            const double w = t * t * (3 - 2 * t);
+            x = std::lerp(sx, x, w);
+            y = std::lerp(sy, y, w);
+            z = std::lerp(rim, z, w);
+          }
+          return world::Vec3{float(x), float(y), float(z)};
         };
         auto a = cliff(i, j), b = cliff(i + 1, j), c = cliff(i + 1, j + 1), d = cliff(i, j + 1);
         double nx = (a.z - b.z + d.z - c.z) / .238, ny = (a.z - d.z + b.z - c.z) / .238;
@@ -246,15 +263,17 @@ struct Reach {
         quad(0, {a, b, c, d}, {float(nx / length), float(ny / length), float(1 / length)});
       }
     }
-    for (int i = -40; i < 40; ++i) {
-      auto a = .119F * float(i), b = a + .119F;
-      if (!(stones && step)) {
-        quad(0, {{{-4.75F, a, -2}, {-4.75F, b, -2}, {-4.75F, b, 1.25F}, {-4.75F, a, 1.25F}}},
-             {1, 0, 0});
-      }
-      for (float y : {-4.75F, 4.75F}) {
-        quad(0, {{{a, y, -5}, {b, y, -5}, {b, y, 1.85F}, {a, y, 1.85F}}},
-             {0, y > 0 ? -1.F : 1.F, 0});
+    if (!valley) {
+      for (int i = -40; i < 40; ++i) {
+        auto a = .119F * float(i), b = a + .119F;
+        if (!(stones && step)) {
+          quad(0, {{{-4.75F, a, -2}, {-4.75F, b, -2}, {-4.75F, b, 1.25F}, {-4.75F, a, 1.25F}}},
+               {1, 0, 0});
+        }
+        for (float y : {-4.75F, 4.75F}) {
+          quad(0, {{{a, y, -5}, {b, y, -5}, {b, y, 1.85F}, {a, y, 1.85F}}},
+               {0, y > 0 ? -1.F : 1.F, 0});
+        }
       }
     }
     if (wall) {
@@ -297,6 +316,7 @@ struct Trial {
             {"spray_light", light.fog && light.spray_light},
             {"bloom", light.bloom},
             {"auto_exposure", light.auto_exposure},
+            {"volume_shadows", light.fog && light.volume_shadows},
             {"horizon", light.horizon}};
   }
   void draw(const Reach& reach, render::Rapids effects, unsigned tick, render::Camera camera,
@@ -445,16 +465,20 @@ struct Trial {
     still(stream, falls, 150, "before", vista, true);
     light = fixed;
     still(stream, falls, 150, "after", vista, true);
-    const auto isolate = [&](const char* name, bool render::Effects::* flag) {
+    const auto isolate = [&](const char* name, bool render::Effects::* flag,
+                             bool all_views = false) {
       light.*flag = false;
-      still(stream, falls, 150, name, vista);
+      still(stream, falls, 150, name, vista, all_views);
       light = fixed;
     };
     isolate("no-fog", &render::Effects::fog);
-    isolate("no-clouds", &render::Effects::clouds);
+    isolate("no-clouds", &render::Effects::clouds, true);
     isolate("no-bloom", &render::Effects::bloom);
     isolate("no-spray-light", &render::Effects::spray_light);
     still(stream, falls, 150, "repeat", vista);
+    // Keep material shading and transmission fixed. Only remove the CSM
+    // shadow term inside the air column for the light-shaft comparison.
+    isolate("no-volume-shadows", &render::Effects::volume_shadows, true);
     // Aim through the impact plume at both clear sky and solid receivers.
     constexpr render::Camera beneath{{2.83F, -.58F, -2.25F}, {1.67F, -.42F, -1.37F}, 87};
     still(stream, falls, 150, "beneath", beneath);
@@ -478,9 +502,12 @@ struct Trial {
     // Reset and prime both TAA paths identically before recording the first
     // Halton period. The held and panning halves share continuous history.
     draw(stream, falls, 150, base, nullptr, false, false);
-    for (unsigned i = 0; i < 16; ++i) {
+    // Settle the meter under the arch before starting the dolly.
+    const auto warmup = film ? 240U : 16U;
+    for (unsigned i = 0; i < warmup; ++i) {
       draw(stream, falls, 150, base, nullptr, true, false);
     }
+    report["warmup"][name] = warmup;
     const auto accumulated = m.taa_frames;
     for (unsigned i = 0; i < (film ? 480U : 64U); ++i) {
       auto camera = film ? travel(float(i) / 479) : vista;

@@ -104,7 +104,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     uint kind = surfaceClass(id);
     bool resolved = enabled(4096) && !enabled(8192);
     if (enabled(1024) && enabled(4096) && enabled(8192) &&
-        (spray || liquid || kind == 1 || kind == 6 || id == 0)) {
+        (spray || liquid || kind == 1 || kind == 6 || kind == 11 || id == 0)) {
         // At a fixed camera the unjittered footprint is exactly one texel.
         // A silhouette can alternate between water and rock every frame.
         // Keep both contributors, but never moving object history.
@@ -181,12 +181,13 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                         // Seed history with the current footprint too. A
                         // lone jittered specular sample would otherwise
                         // survive release even if removed at display.
-                        // Keep true mixed silhouettes on the coverage path.
-                        if (kind == 6 && all(neighbours == 6 || neighbours == 10)) {
+                        // Never pull neighbouring foam into exposed rock.
+                        if (kind == 6) {
                             float4 weights = float4(neighbours == 6);
                             float3 local = weights.x*left + weights.y*right +
                                            weights.z*bottom + weights.w*top;
                             color = (local+color)/(1+dot(weights,float4(1)));
+                            filtered = color;
                         }
                         detail = filtered-color;
                     } else detail = .5*(filtered+old.rgb)-color;

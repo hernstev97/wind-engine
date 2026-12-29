@@ -157,9 +157,93 @@ def spread(ids, source, delta):
     return result
 
 
+def near_materials(root, binary):
+    controls = ("off", "on", "no-clouds")
+    baseline = read(root/"off")
+    for mode in controls:
+        report = read(root/mode)
+        check(report["hashes"]["binary"] == binary and report["validate_sync"] and
+              report["sync_errors"] == report["validation_errors"] == report["validation_warnings"] == 0
+              and report["motion_tick"] == 0 and report["character"] == "robot" and
+              report["world_hash"] == baseline["world_hash"] and not report["auto_exposure"] and
+              report["bloom"] == report["fog"] == (mode != "off") and report["clouds"] == (mode == "on")
+              and len(report["views"]) == 3, "Invalid near control")
+        for i, row in enumerate(report["views"]):
+            check(row["exposure"] == 1 and row["camera_pose"] == baseline["views"][i]["camera_pose"],
+                  "Near camera or exposure changed")
+            for plane in ("id.u32.bin", "depth.f32.bin", "grass-id.u32.bin"):
+                check(sha(root/mode/f"view-{i}"/plane) == sha(root/"off"/f"view-{i}"/plane),
+                      "Near geometry changed")
+    result = []
+    for i in range(3):
+        off, on, clear = (root/name/f"view-{i}" for name in controls)
+        ids = np.fromfile(on/"id.u32.bin", "<u4").reshape(SIZE)
+        depth = np.fromfile(on/"depth.f32.bin", "<f4").reshape(SIZE)
+        src, dst, unshadowed = (luma(hdr(p)) for p in (off, on, clear))
+        before, after = luma(rgb(off)), luma(rgb(on))
+        row = {}
+        for material, code in (("unit-07", 7), ("grass", 5), ("terrain", 1)):
+            mask = (ids == code) & (depth > 0) & (depth < 5)
+            check(mask.sum() > 1000 and unshadowed[mask].mean() > 0, f"Missing near {material}")
+            cloud = float(dst[mask].mean(dtype=float) / unshadowed[mask].mean(dtype=float))
+            linear = gradient(dst, mask) / gradient(src, mask)
+            displayed = gradient(after, mask) / gradient(before, mask)
+            check(abs(cloud-1) < .01 and .95 <= linear <= 1.05 and .9 <= displayed <= 1.05,
+                  f"Lost near contrast or cloud attenuation on {material}")
+            row[material] = dict(pixels=int(mask.sum()), cloud_ratio=cloud,
+                                 contrast_hdr=linear, contrast_display=displayed)
+        result.append(row)
+    return result
+
+
+def shafts(depth, delta, display, direction):
+    # Compare along the projected light axis and across it, ignoring
+    # discontinuities where a pair of samples sees different receivers.
+    valley = (depth >= 5) & (depth < 24)
+    near = (depth > 0) & (depth < 3)
+    check(near.any() and not delta[near].any() and np.all(delta >= 0),
+          "Volume shadows leaked or added energy")
+    count = int((display[valley] > 5).sum())
+    check(count > 50000 and np.percentile(display[valley], 99) > 8, "Missing visible shafts")
+
+    def variation(x, y):
+        offset = (y, x)
+        mask = valley & (abs(depth - np.roll(depth, offset, (0, 1))) < 1) & (delta > .005)
+        mask[:30] = mask[-30:] = False
+        mask[:, :30] = mask[:, -30:] = False
+        check(mask.sum() > 10000, "Insufficient shaft support")
+        return float(abs(display - np.roll(display, offset, (0, 1)))[mask].mean())
+
+    dx, dy = np.rint(30 * direction / np.linalg.norm(direction)).astype(int)
+    along, across = variation(dx, dy), variation(dy, -dx)
+    check(along < .85 * across, "Missing directional structure")
+    return dict(pixels=count, along=along, across=across, p99=float(np.percentile(display[valley], 99)))
+
+
+def arch(ids, depth, pose, elevation, delta, display):
+    eye = np.array(pose["eye_m"])
+    forward = np.array(pose["target_m"]) - eye
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, [0, 0, 1])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    angle = np.deg2rad(elevation)
+    sun = np.array([-.8 * np.cos(angle), -.6 * np.cos(angle), np.sin(angle)])
+    direction = np.array([-right @ sun, up @ sun])
+    # Detect a flat skirt sticking through the left bank of the canyon.
+    h, w = depth.shape
+    scale = np.tan(np.deg2rad(pose["vertical_fov_deg"] * .5)) * 2/h
+    y = (np.arange(w) + .5 - w/2)*right[1] + (h/2 - .5 - np.arange(h)[:, None])*up[1]
+    bank = eye[1] + depth * (forward[1] + y*scale)
+    skirt = int(np.count_nonzero((ids == 6) & (abs(bank + 4.75) < .002)))
+    check(skirt < 500, "Planar canyon wall protrudes through the bank")
+    return dict(skirt_pixels=skirt, **shafts(depth, delta, display, direction))
+
+
 def controls(root, capture):
     after = read(root / "after")
-    names = ("before", "after", "no-fog", "no-clouds", "no-bloom", "no-spray-light", "repeat")
+    names = ("before", "after", "no-fog", "no-clouds", "no-bloom", "no-spray-light",
+             "no-volume-shadows", "repeat")
     for name in names:
         folder = root / name
         report = read(folder)
@@ -168,8 +252,10 @@ def controls(root, capture):
               report["hashes"]["binary"] == capture["binary"] and report["motion_tick"] == 150 and
               not report["auto_exposure"] and report["fog"] == fog and report["bloom"] == bloom and
               report["clouds"] == (fog and name != "no-clouds") and
+              report["volume_shadows"] == (fog and name != "no-volume-shadows") and
               report["spray_light"] == (fog and name != "no-spray-light"), f"Invalid control {name}")
-        check(len(report["views"]) == (3 if name in ("before", "after") else 1), "Incomplete views")
+        triple = name in ("before", "after", "no-clouds", "no-volume-shadows")
+        check(len(report["views"]) == (3 if triple else 1), "Incomplete views")
         for i, row in enumerate(report["views"]):
             check(row["camera_pose"] == after["views"][i]["camera_pose"] and
                   row["exposure"] == 1 and row["exposure_samples"] == 0 and
@@ -197,7 +283,16 @@ def controls(root, capture):
             shadow = clouds(ids, depth, luma(hdr(folders["no-clouds"]) - linear))
             glow = spread(ids, luma(linear), luma(displayed - rgb(folders["no-bloom"])))
             check(np.array_equal(hdr(off), hdr(folders["no-fog"])), "Unmatched fog input")
-    return dict(views=views, fixed_exposure_repeat=True, spray=scattering, clouds=shadow, bloom=glow)
+        if index == 1:
+            control = root/"no-volume-shadows"/"view-1"
+            beams = arch(ids, depth, after["views"][index]["camera_pose"], capture["sun_elevation_deg"],
+                         luma(hdr(control)-linear), luma(rgb(control)-displayed))
+            water = (ids == 2) & (depth > 10)
+            gain = luma(hdr(root/"no-clouds"/"view-1")-linear)[water]
+            check(gain.size > 1000 and gain.mean() > .0001, "No cloud response on distant water")
+            shadow["water_mean"] = float(gain.mean())
+    return dict(views=views, fixed_exposure_repeat=True, spray=scattering, clouds=shadow,
+                bloom=glow, arch=beams)
 
 
 def exposure(values):
@@ -259,7 +354,7 @@ def direct_spray(root, reference):
     return spray(ids, hdr(a)-hdr(b), rgb(a)-rgb(b))
 
 
-def measure(pair, test, direct):
+def measure(pair, test, direct, near):
     capture, sequence = read(pair), read(test)
     for run, mode in ((capture, "atmosphere-pair"), (sequence, "atmosphere-test")):
         check(run["mode"] == mode and run["validation"] and run["samples"] == 1 and
@@ -273,6 +368,7 @@ def measure(pair, test, direct):
           r["camera_pose"] == data[60 * (i // 60 % 2)]["camera_pose"] for i, r in enumerate(data)) and
           data[0]["camera_pose"] != data[60]["camera_pose"], "Invalid exposure trajectory")
     return dict(binary=capture["binary"], direct=direct_spray(direct, capture), **controls(pair, capture),
+                foreground=near_materials(near, capture["binary"]),
                 spray_over_sky=beneath(pair, capture), direct_over_sky=beneath(direct, read(direct)),
                 exposure=exposure(np.array([r["exposure"] for r in data])),
                 live=motion(test, sequence, read(pair/"after")["views"][0]["camera_pose"]))
@@ -280,9 +376,9 @@ def measure(pair, test, direct):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("pair", "test", "direct", "out"):
+    for arg in ("pair", "test", "direct", "near", "out"):
         parser.add_argument("--"+arg, type=Path, required=True)
     args = parser.parse_args()
-    result = measure(args.pair, args.test, args.direct)
+    result = measure(args.pair, args.test, args.direct, args.near)
     save(args.out, result)
     print(json.dumps(result, indent=2, allow_nan=False))

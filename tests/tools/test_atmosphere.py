@@ -7,10 +7,23 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from check_atmosphere import against_sky, clouds, exposure, layers, spray, spread
+from check_atmosphere import against_sky, clouds, exposure, layers, shafts, spray, spread
 
 
 class Atmosphere(unittest.TestCase):
+    def test_light_shafts_require_direction_and_depth(self):
+        depth = np.full((300, 300), 10.)
+        depth[:4] = 2
+        y, x = np.indices(depth.shape)
+        pattern = 10 + 3*np.cos((4*x - 3*y)*.02)
+        delta = np.where(depth > 5, pattern*.001, 0)
+        sun = np.array([3., 4.])
+        self.assertLess(shafts(depth, delta, pattern, sun)["along"], .01)
+        with self.assertRaisesRegex(RuntimeError, "directional"):
+            shafts(depth, delta, np.full_like(pattern, 10), sun)
+        with self.assertRaisesRegex(RuntimeError, "leaked"):
+            shafts(depth, delta+.001, pattern, sun)
+
     def test_depth_layers_and_foreground(self):
         depth = np.repeat([[2., 1200., 2400.]], 32, axis=1).repeat(32, axis=0)
         ids = np.where(depth < 5, 6, 11)

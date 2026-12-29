@@ -145,7 +145,9 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         }
         hdr += indirect.rgb * diffuse + bounce;
         if (enabled(64)) {
-            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * geometryBuffer[at].a * contact
+            float cloud = cloudSun(camera.eye + rayAt(int2(at))*distanceAt(int2(at)));
+            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight))
+                         * geometryBuffer[at].a * contact * cloud
                          + skyIrradiance(n) * diffuse + pi*bounce);
             debugLighting[at] = float4(srgb(light/12),ao);
         }
@@ -155,6 +157,7 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         float4 air = volumeAt(at,distanceAt(int2(at)));
         hdr = hdr*air.a+coverage*air.rgb;
     }
+    float3 sky = 0;
     if (terrainEnabled(1) && enabled(4) && !terrainEnabled(1u<<26)) {
         // The finite patch ends before the geometric horizon. Fade its outer
         // apron into horizon radiance from the same sky LUT, in linear light.
@@ -165,9 +168,18 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
             float3 air = lerp(upperSky(float3(ray.xy,0)), sunlight[10].rgb,
                               .55 * smoothstep(0, .35, -direction.z));
             hdr = lerp(hdr, coverage * air, haze);
-            if (coverage < 1) hdr += (1-coverage) * (ray.z > 0 ? atmosphere(direction) : air);
+            if (coverage < 1) sky = ray.z > 0 ? atmosphere(direction) : air;
         }
-    } else if (coverage < 1) hdr += (1-coverage) * atmosphere(normalize(ray));
+    } else if (coverage < 1) sky = atmosphere(normalize(ray));
+    if (coverage < 1) {
+        // Hillaire already represents the long path to space. Only pass
+        // uncovered rays through the immediate, shadowed aerosol layer.
+        if (terrainEnabled(1u<<21)) {
+            float4 localAir = volumeAt(at,6.2/length(ray));
+            sky = sky*localAir.a+localAir.rgb;
+        }
+        hdr += (1-coverage)*sky;
+    }
     hdr = spray.rgb+(1-spray.a)*hdr;
     coverage += (1-coverage)*spray.a;
     bool deferred = enabled(512) || terrainEnabled((1u<<23)|(1u<<24));
