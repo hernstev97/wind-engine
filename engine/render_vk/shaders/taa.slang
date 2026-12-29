@@ -7,6 +7,8 @@ struct Reprojection {
 uint2 imageSize() { return uint2(camera.packedSize >> 16, camera.packedSize & 0xffff); }
 bool enabled(uint flag) { return (camera.features & flag) != 0; }
 
+#include "immersion.slang"
+
 [[vk::binding(13,0)]] Texture2D<float> depthBuffer;
 [[vk::binding(8,0)]] SamplerState linearSampler;
 [[vk::binding(63,0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> lensInput;
@@ -103,7 +105,16 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     uint prior = 7; // No usable history coordinate.
     bool accepted = false;
     bool resolved = enabled(4096) && !enabled(8192);
-    if (enabled(1024) && enabled(4096) && enabled(8192) &&
+    bool wet = nearHeight(at)<0;
+    bool eyeWet = immersion[0].y<0;
+    bool guard = immersion[0].z>0;
+    uint medium = (uint(wet)<<7) | (uint(guard)<<8) | (uint(eyeWet)<<9);
+    // Discard both the feedback and the extra two-frame display filter.
+    // The guard covers the clipped interface on entry and on departure.
+    bool reset = guard || (enabled(1024) && ((previousClass[at]^medium)&896u)!=0);
+    if (reset) {
+        tagOut = movingTag;
+    } else if (enabled(1024) && enabled(4096) && enabled(8192) &&
         (spray || liquid || kind == 1 || kind == 6 || kind == 11 || id == 0)) {
         // At a fixed camera the unjittered footprint is exactly one texel.
         // A silhouette can alternate between water and rock every frame.
@@ -281,6 +292,6 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     nextHistory[at] = float4(color,z);
     // A synchronized readback can audit the exact reprojection decision.
     // Upper bits are diagnostics and must never propagate into classification.
-    nextClass[at] = tagOut | (prior<<3) | (accepted ? 64 : 0);
+    nextClass[at] = medium | tagOut | (prior<<3) | (accepted ? 64 : 0);
     lensInput[at] = float4(clamp(color+detail,0,65504),1);
 }

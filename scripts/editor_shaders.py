@@ -43,7 +43,7 @@ ENTRIES = (
     ("reduceDepth", "compute", "hiz.slang"),
 )
 SOURCES = ("cliff.slang", "clusters.slang", "cluster_cull.slang", "hiz.slang",
-           "srgb.slang", "view.slang", "sky_hillaire.slang", "shadow_pcf.slang", "pbr_metallic_roughness.slang",
+           "immersion.slang", "srgb.slang", "view.slang", "sky_hillaire.slang", "shadow_pcf.slang", "pbr_metallic_roughness.slang",
            "landscape.slang", "water.slang", "gtao.slang", "tonemap_agx.slang", "scene.slang", "composite.slang",
            "grass.slang", "surface_output.slang", "grass_cull.slang", "grass_instance.slang",
            "grass_shape.slang", "taa.slang", "gi.slang", "atmosphere.slang", "optics.slang", "scattering.slang", "display.slang")

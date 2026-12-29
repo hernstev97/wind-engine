@@ -222,3 +222,40 @@ and the maxima were 4.962 ms GPU P95, 5.307 ms frame P99, 0.141 ms fog,
 0.572/0.821 ms post P50/P95, 0.737 ms atlas plus contacts, 0.336 ms GI,
 1.516 ms opaque and 1.581 ms scene. The 1.8 ms opaque/scene regression
 limit applies to those three existing workloads.
+
+## WIND-19 underwater acceptance
+
+Run the [underwater controls](rendercheck.md#underwater-optics) before
+timing. Require the flat transition within 0.5° of asin(1/1.333), sky
+at 47°, no air transmission from 50°, and a reflected rock that vanishes
+when either the model or the mirror is removed. Reconstruct incidence
+from the packed wave normals and reject a fixed window. Compare linear
+HDR at known path lengths with zero, one and two traversals. The single
+traversal must fit both the stone and the interface with per-channel RMS
+error below 0.001 and at least tenfold separation from both controls.
+
+The 480-frame dive must cross twice, have no empty rows, and keep the
+projected waterline and held RGB edge within one pixel. Require zero
+accepted history in the guard, active TAA elsewhere, and exact agreement
+with the no-TAA control across the wet side plus eight air rows. Report
+any one-code deviations farther into the dry region. Check the 250k
+upper and lower pools, air below the datum and dry grid exterior separately.
+
+```bash
+python3 -B scripts/bench_underwater.py --out runs/underwater
+python3 -B scripts/bench_underwater.py --check runs/underwater
+python3 -B scripts/bench_atmosphere.py --out runs/regression
+python3 -B scripts/bench_atmosphere.py --check runs/regression
+```
+
+The lake route uses a submerged moving 537 kg sphere, a scanned boulder
+and an upward camera. The pilot must resolve both transmission and
+reflected geometry. Run sync validation separately from three independent
+1,800-frame launches per workload. Keep 1080p TAA, 100 FPS minimum,
+GPU P95 at most 8 ms and frame P99 at most 16.67 ms. In milliseconds,
+the P95 ceilings are 0.8 for fog, 1.1 for post (also P50 ≤0.700),
+1.2 each for atlas plus contacts and GI, 1.8 each for opaque and scene,
+and 1.0 for lake water or 3.5 for rapids. Charge reflection and field
+upload to water. Require zero steady heap calls, ≤4 GiB peak VRAM
+and ≥1 GiB headroom. Keep the original three full, three rapids and
+three meadow starts independent of the underwater starts.

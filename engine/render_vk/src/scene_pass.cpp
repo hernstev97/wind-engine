@@ -511,7 +511,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   next->bridges = frame.terrain.bridges;
   next->reflections = frame.terrain.reflections;
   if (next->reflections) {
-    next->mirror_level = scene.mirror_level;
+    next->mirror_level =
+        field ? std::optional{static_cast<float>(field->datum_m)} : scene.mirror_level;
   }
   const auto& last_caster = scene.draws[scene.caster_draws - 1];
   next->caster_indices = last_caster.first + last_caster.count;
@@ -566,6 +567,10 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   next->vertices.create(next->transfer->size_bytes, input | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         Buffer::Memory::local);
   upload_buffer(next->bounds, scene.draws, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  // Two float4s for the local water plane and one indexed mirror command.
+  next->medium.create(32 + sizeof(VkDrawIndexedIndirectCommand),
+                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                      Buffer::Memory::upload);
   next->commands.create(scene.draws.size() * sizeof(VkDrawIndexedIndirectCommand),
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                         Buffer::Memory::readback);
@@ -673,6 +678,7 @@ void ScenePass::render_reflection(View view) {
   rendering.pDepthAttachment = &z;
   const auto region = water_->footprint(view, true);
   view.shadows |= view.shadows ? 8U : 0U;
+  view.terrain_flags |= 1U << 31U; // Mirror projection only.
   view.eye.z = 2.0F * view.mirror_level - view.eye.z;
   view.up.z = -view.up.z;
   view.scale_x *= mirror_scale;
@@ -682,7 +688,14 @@ void ScenePass::render_reflection(View view) {
   vkCmdBeginRendering(gpu.cmd(), &rendering);
   vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
   vkCmdSetScissor(gpu.cmd(), 0, 1, &region);
-  vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
+  if (mesh_->field) {
+    // The local particle level only exists on the GPU. Skip the entire
+    // river mirror draw above the water without reading it back to the CPU.
+    vkCmdDrawIndexedIndirect(gpu.cmd(), mesh_->medium.handle, 32, 1,
+                             sizeof(VkDrawIndexedIndirectCommand));
+  } else {
+    vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
+  }
   if (mesh_->cliffs) {
     mesh_->cliffs->draw(layout_, cliff_mirror_, mesh_->vertices, mesh_->index_offset, true);
   }
@@ -870,7 +883,10 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
     // At rest MSAA already resolves subpixel coverage. Moving a static
     // silhouette across sample zero would alternate foreground/background
     // depth and reject its own history every Halton cycle.
-    if (camera_motion || samples_ == VK_SAMPLE_COUNT_1_BIT) {
+    const bool split = (view.terrain_flags & (1U << 31U)) &&
+                       std::abs(view.eye.z - view.mirror_level) <=
+                           near_m * (1.F + 1.F / view.scale_x + 1.F / view.scale_y);
+    if (!split && (camera_motion || samples_ == VK_SAMPLE_COUNT_1_BIT)) {
       view.features |= (jitter(phase, 2) << 16U) | (jitter(phase, 3) << 24U);
     }
     ++gpu.metrics.taa_frames;
@@ -895,6 +911,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if (water_) {
     if (!mesh_->field) {
       water_->update(frame.motion_tick, frame.terrain.wind);
+      if (const auto level = water_->lake_at_eye(frame)) {
+        view.terrain_flags |= 1U << 31U; // A lake triangle is available to cullMain.
+        view.mirror_level = *level;
+      }
     }
     if (capture_water_) {
       water_->probe();
@@ -1080,6 +1100,16 @@ void ScenePass::record(const Frame& frame, bool capture) {
                             samples_ == VK_SAMPLE_COUNT_1_BIT);
   }
   dispatch(cull_, (mesh_->draw_count + 63) / 64, 1);
+  buffer_barrier(gpu.cmd(), mesh_->medium, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                 VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                 VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
+                 VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                     VK_ACCESS_2_HOST_READ_BIT);
+  const bool local_lake = (view.terrain_flags & (1U << 31U)) != 0;
+  view.terrain_flags &= ~(1U << 31U);
+  vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
   buffer_barrier(gpu.cmd(), mesh_->commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                  VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_HOST_BIT,
@@ -1103,7 +1133,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
   shadow.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 2);
   if (mesh_->mirror_level) {
-    view.mirror_level = *mesh_->mirror_level;
+    if (!local_lake) {
+      view.mirror_level = *mesh_->mirror_level;
+    }
     view.terrain_flags |= 8U;
     viewport(gpu.cmd(), mirror_extent);
     render_reflection(view);
@@ -1135,7 +1167,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     read_optics(frame.effects);
     captured_ = frame.effects;
     captured_.taa = history_.valid;
-    if (captured_.taa && captured_.horizon) {
+    if (captured_.taa) {
       auto& decisions = frames_[gpu.index].classes;
       decisions.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
       decisions.copy_to(staging, 12 * plane_bytes);
@@ -1213,13 +1245,18 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   output->rows = extent.height;
   staging.invalidate();
   output->far_clip = captured_.horizon ? horizon_m : far_m;
+  mesh_->medium.invalidate();
+  const auto* medium = static_cast<const float*>(mesh_->medium.mapped);
+  output->water_level_m = medium[3] > 0 ? std::optional{medium[0]} : std::nullopt;
+  output->taa_classes.clear();
   output->taa_decisions.clear();
-  if (captured_.taa && captured_.horizon) {
+  if (captured_.taa) {
     const auto* tags = static_cast<const std::uint32_t*>(staging.mapped) + 3 * plane_bytes;
     output->taa_decisions.resize(plane_bytes / sizeof(std::uint32_t));
+    output->taa_classes.assign(tags, tags + output->taa_decisions.size());
     std::ranges::transform(std::span(tags, output->taa_decisions.size()),
                            output->taa_decisions.begin(),
-                           [](auto v) { return static_cast<std::uint8_t>(v); });
+                           [](auto v) { return static_cast<std::uint8_t>(v & 127U); });
   }
   meter_readback.invalidate();
   // Count dispatched levels only when their terminal samples reached

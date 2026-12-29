@@ -159,6 +159,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.effects.meshlet_debug = true;
     } else if (key == "--film" && !editor) {
       config.film = true;
+    } else if (key == "--dive" && !editor) {
+      config.dive = true;
     } else if (key == "--no-fog") {
       config.effects.fog = false;
     } else if (key == "--no-clouds") {
@@ -314,8 +316,15 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   } else if (!config.effects.hiz || !config.effects.meshlets || config.effects.meshlet_debug) {
     invalid("Meshlet diagnostics require --valley");
   }
-  if (config.film && (!config.valley || !config.sequence || config.orbit_sun)) {
-    invalid("Film requires --valley and --sequence without a solar orbit");
+  if (config.dive) {
+    if (config.valley || config.sequence != 480 || config.orbit_sun) {
+      invalid("Dive requires --sequence 480 without a valley or solar orbit");
+    }
+    if (config.views.empty()) {
+      config.views = "examples/water/dive.json";
+    }
+  } else if (config.film && (!config.valley || !config.sequence || config.orbit_sun)) {
+    invalid("Film requires --valley or --dive and --sequence without a solar orbit");
   }
   if ((!config.effects.draw_robot && (config.bench || config.verify_motion)) ||
       (!config.robot && (!config.effects.robot_maps || !config.effects.robot_lights ||
@@ -482,6 +491,55 @@ Cameras load_cameras(const fs::path& path) {
     }
   }
   return views;
+}
+
+// Three calibrated poses. Keep the same renderer and 60 Hz simulation through
+// both crossings. The shorter film pause leaves more time for the ascent.
+render::Camera dive_camera(const Cameras& poses, std::uint64_t frame, bool film) {
+  constexpr std::array<unsigned, 7> path{0, 1, 1, 2, 2, 1, 0};
+  const auto times = film ? std::array{0U, 102U, 137U, 265U, 287U, 397U, 479U}
+                          : std::array{0U, 60U, 299U, 367U, 381U, 438U, 479U};
+  std::size_t k = 0;
+  while (frame > times[k + 1]) {
+    ++k;
+  }
+  const float t =
+      static_cast<float>(frame - times[k]) / static_cast<float>(times[k + 1] - times[k]);
+  const auto mix = [f = t * t * (3 - 2 * t)](world::Vec3 a, world::Vec3 b) {
+    return world::Vec3{std::lerp(a.x, b.x, f), std::lerp(a.y, b.y, f), std::lerp(a.z, b.z, f)};
+  };
+  const auto& a = poses[path[k]];
+  const auto& b = poses[path[k + 1]];
+  return {mix(a.eye, b.eye), mix(a.target, b.target), a.vertical_fov_deg, a.metric_grid};
+}
+
+void dive_sample(Json& row, const render::Readback& image, bool taa) {
+  const auto pixels = std::span(image.rgba);
+  row["rgba_sha256"] =
+      assets::digest({reinterpret_cast<const char*>(pixels.data()), pixels.size_bytes()});
+  row["water_pixels"] = std::ranges::count(image.ids, render::water_id);
+  if (!image.water_level_m || (taa && image.taa_classes.size() != pixels.size())) {
+    throw Failure{{3, "MISSING_DIVE_DATA", "Missing local water level or TAA classes", {}, {}}};
+  }
+  if (!taa) {
+    return;
+  }
+  // Count every GPU decision before reducing the image. With no camera roll
+  // a planar interface predicts the same medium for every column of a row.
+  std::vector<unsigned> wet(image.rows);
+  unsigned accepted = 0, guarded = 0, submerged = 0;
+  for (std::size_t y = 0; y < image.rows; ++y) {
+    for (const auto tags : std::span(image.taa_classes).subspan(y * image.cols, image.cols)) {
+      accepted += (tags >> 6U) & 1U;
+      wet[y] += (tags >> 7U) & 1U;
+      guarded += (tags >> 8U) & 1U;
+      submerged += (tags >> 9U) & 1U;
+    }
+  }
+  row["wet_per_row"] = std::move(wet);
+  row["accepted_pixels"] = accepted;
+  row["guarded_pixels"] = guarded;
+  row["submerged_pixels"] = submerged;
 }
 
 } // namespace
@@ -862,11 +920,13 @@ Json Session::execute(std::span<char*> args) {
       series.emplace(config.output);
       const auto from = cameras[0], to = cameras[1];
       const float sun = config.effects.sun_elevation_deg;
-      if (from.vertical_fov_deg != to.vertical_fov_deg) {
+      if (from.vertical_fov_deg != to.vertical_fov_deg ||
+          (config.dive && cameras[2].vertical_fov_deg != from.vertical_fov_deg)) {
         invalid("Sequence endpoints must use the same field of view");
       }
       std::ofstream film;
-      if (config.film) {
+      const bool record = config.film || config.dive;
+      if (record) {
         film.open(series->path() / "frames.rgba", std::ios::binary);
       }
       for (std::uint64_t i = 0; i < config.sequence; ++i) {
@@ -877,7 +937,9 @@ Json Session::execute(std::span<char*> args) {
         };
         cameras[0].eye = interpolate(from.eye, to.eye);
         cameras[0].target = interpolate(from.target, to.target);
-        if (config.film) {
+        if (config.dive) {
+          cameras[0] = dive_camera(presets, i, config.film);
+        } else if (config.film) {
           // A quadratic dolly around the promontory. View 3 supplies the control point.
           const auto arc = [&](world::Vec3 a, world::Vec3 b, world::Vec3 control) {
             return interpolate(interpolate(a, control), interpolate(control, b));
@@ -902,14 +964,17 @@ Json Session::execute(std::span<char*> args) {
         }
         // A camera move over a paused world still advances the 60 Hz exposure clock.
         capture(renderer, 0, Capture::scene, i ? 1.F / 60.F : 0.F);
-        if (config.film) {
+        if (record) {
           const auto bytes = std::as_bytes(std::span(shots.back().image.rgba));
           if (!film.write(reinterpret_cast<const char*>(bytes.data()),
                           static_cast<std::streamsize>(bytes.size()))) {
-            throw Failure{{5, "WRITE_FAILED", "Valley film frame", {}, {}}};
+            throw Failure{{5, "WRITE_FAILED", "Film frame", {}, {}}};
           }
           film_hash.update(bytes);
           samples.push_back(film_sample(shots.back(), motion_tick));
+          if (config.dive) {
+            dive_sample(samples.back(), shots.back().image, config.effects.taa);
+          }
         } else {
           const auto folder = series->path() / ("view-" + std::to_string(i));
           samples.push_back(write_sample(folder, shots.back(), motion_tick));
@@ -917,10 +982,10 @@ Json Session::execute(std::span<char*> args) {
         samples.back()["sun_elevation_deg"] = config.effects.sun_elevation_deg;
         shots.clear();
       }
-      if (config.film) {
+      if (record) {
         film.close();
         if (!film) {
-          throw Failure{{5, "WRITE_FAILED", "Valley film close", {}, {}}};
+          throw Failure{{5, "WRITE_FAILED", "Film close", {}, {}}};
         }
       }
     } else if (config.bench) {
@@ -946,7 +1011,7 @@ Json Session::execute(std::span<char*> args) {
     auto data = report({});
     data["views"] = std::move(samples);
     data["hashes"]["binary"] = binary_hash();
-    if (config.film) {
+    if (config.film || config.dive) {
       data["hashes"]["frames.rgba"] = film_hash.result();
       data["film_fps"] = 60;
     }

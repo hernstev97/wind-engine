@@ -71,8 +71,9 @@ private:
 
   struct Mesh {
     explicit Mesh(Device& device)
-        : vertices(device), bounds(device), commands(device), poses(device), probes(device) {}
-    Buffer vertices, bounds, commands, poses, probes;
+        : vertices(device), bounds(device), commands(device), medium(device), poses(device),
+          probes(device) {}
+    Buffer vertices, bounds, commands, medium, poses, probes;
     std::unique_ptr<Image> bounce, irradiance;
     std::vector<RigidTransform> rest, transforms;
     std::unique_ptr<Buffer> transfer;
@@ -101,6 +102,7 @@ private:
     [[nodiscard]] VkRect2D footprint(const View& view, bool reflected) const;
     Vec3 low{}, high{};
     void update(std::uint64_t tick, bool windy) const;
+    [[nodiscard]] std::optional<float> lake_at_eye(const Frame& frame) const;
     void upload_field(const nature::OverwashView& state, Mesh& mesh);
     void upload_waves(const Frame& frame, Mesh& mesh);
     std::uint32_t airborne{};

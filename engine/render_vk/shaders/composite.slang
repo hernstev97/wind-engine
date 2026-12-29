@@ -83,10 +83,13 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     if (any(at >= imageSize())) return;
     // Each invocation reads its own temporary values before overwriting
     // either output. Do not mix the receiver's sky or fog into the spray.
+    float nearZ = nearHeight(at);
+    float eyeZ = immersion[0].y;
+    bool wet = nearZ < 0;
     float4 spray = 0;
     if (terrainEnabled(1u<<27)) {
         spray = sceneRadiance[at];
-        if (spray.a>0 && terrainEnabled(1u<<21)) {
+        if (spray.a>0 && !wet && terrainEnabled(1u<<21)) {
             uint4 bytes = uint4(round(debugLighting[at]*255));
             float z = asfloat(bytes.x|(bytes.y<<8)|(bytes.z<<16)|(bytes.w<<24));
             float4 air = volumeAt(at,z);
@@ -154,12 +157,14 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         }
     }
     float3 ray = rayAt(int2(at));
-    if (terrainEnabled(1u<<21) && coverage > 0) {
+    if (!wet && terrainEnabled(1u<<21) && coverage > 0) {
         float4 air = volumeAt(at,distanceAt(int2(at)));
         hdr = hdr*air.a+coverage*air.rgb;
     }
     float3 sky = 0;
-    if (terrainEnabled(1) && enabled(4) && !terrainEnabled(1u<<26)) {
+    if (wet) {
+        sky = waterScatter();
+    } else if (terrainEnabled(1) && enabled(4) && !terrainEnabled(1u<<26)) {
         // The finite patch ends before the geometric horizon. Fade its outer
         // apron into horizon radiance from the same sky LUT, in linear light.
         float2 p = camera.eye.xy + ray.xy * distanceAt(int2(at));
@@ -175,11 +180,21 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     if (coverage < 1) {
         // Hillaire already represents the long path to space. Only pass
         // uncovered rays through the immediate, shadowed aerosol layer.
-        if (terrainEnabled(1u<<21)) {
+        if (!wet && terrainEnabled(1u<<21)) {
             float4 localAir = volumeAt(at,6.2/length(ray));
             sky = sky*localAir.a+localAir.rgb;
         }
         hdr += (1-coverage)*sky;
+    }
+    if (wet || eyeZ<0) {
+        // If the interface clipped against the near plane, integrate just
+        // the submerged interval. D32 is forward depth, not ray distance.
+        float z = wet ? distanceAt(int2(at)) : 0;
+        if (wet != (eyeZ<0)) {
+            float crossing = camera.nearClip*eyeZ/(eyeZ-nearZ);
+            z = wet ? z-crossing : crossing;
+        }
+        hdr = waterPath(hdr,max(0,z)*length(ray));
     }
     // This thread owns the pixel. Publish the transient class only once
     // the receiver's material, wet film, contacts and GI have been applied.

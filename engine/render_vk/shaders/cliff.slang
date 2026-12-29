@@ -40,7 +40,7 @@ Cliff cliffVertex(Corner v, uint tag : SV_VulkanInstanceID) {
     o.instance = tag&1023;
     o.tag = (tag & ~1023u) | p.layer;
     o.fade = lodCoordinate(p);
-    float3 rel = o.world-camera.eye;
+    float3 rel = o.world-(terrainEnabled(1u<<31) ? mirrorEye() : camera.eye);
     float z = dot(rel,camera.forward);
     o.position = float4(dot(rel,camera.right)*camera.scaleX,-dot(rel,camera.up)*camera.scaleY,
                         camera.farClip*(z-camera.nearClip)/(camera.farClip-camera.nearClip),z);
@@ -106,7 +106,12 @@ Output cliffPixel(Cliff input) {
 
 [shader("fragment")]
 float4 cliffMirror(Cliff input) : SV_Target0 {
-    if (input.world.z < camera.mirrorLevel) discard;
+    bool submerged = immersion[0].y < 0;
+    if (submerged ? input.world.z>immersion[0].x : input.world.z<camera.mirrorLevel) discard;
     Output o = shadeCliff(input);
-    return float4(o.direct.rgb+o.indirect.rgb*o.normals.w,1);
+    float3 shaded = o.direct.rgb+o.indirect.rgb*o.normals.w;
+    if (!submerged) return float4(shaded,1);
+    float3 delta = mirrorEye()-input.world;
+    float column = max(0,immersion[0].x-input.world.z);
+    return float4(waterPath(shaded,column/max(.0001,normalize(delta).z)),length(delta));
 }

@@ -141,3 +141,15 @@ float3 atmosphere(float3 ray) {
     float disk = 1 - smoothstep(r - edge, r + edge, angle);
     return horizon(ray) + disk * min(sunlight[9].rgb / (pi*r*r), 65000);
 }
+
+// Asymptotic single-scatter radiance in the water column. Keep this term
+// independent of the reflected radiance and of the traversed distance.
+float3 waterScatter() {
+    float3 light = skyIrradiance(float3(0,0,1))+sunlight[9].rgb*saturate(camera.towardLight.z)*.74;
+    return lerp(float3(.017,.062,.088),float3(.099,.112,.095),immersion[1].w)*light/pi;
+}
+
+float3 waterPath(float3 radiance, float metres) {
+    float3 T = exp(-waterExtinction(immersion[1].w)*metres);
+    return radiance*T+waterScatter()*(1-T);
+}

@@ -89,7 +89,7 @@ constexpr std::array types{
     buffer,  sampled, buffer,  sampled,      storage,      sampled, sampled, sampled, buffer,
     sampled, sampled, buffer,  storage,      sampled,      storage, sampled, storage, sampled,
     sampled, storage, storage, sampled,      sampler_type, storage, sampled, buffer,  buffer,
-    storage, sampled, storage};
+    storage, sampled, storage, buffer,       buffer};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -111,8 +111,8 @@ void ScenePass::create_descriptors() {
     if (i == 44) {
       access = VK_SHADER_STAGE_VERTEX_BIT;
     }
-    if (i == 43 || i == 36) {
-      access = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    if (i == 43 || i == 36 || i == 67) {
+      access = stages;
     }
     spec[i] = {i, types[i], (i == 45 || i == 46) ? material_slots : 1U, access, nullptr};
   }
@@ -183,6 +183,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
       write.pImageInfo = &images[i];
     }
   }
+  buffers[66] = buffers[67] = {mesh.medium.handle, 0, VK_WHOLE_SIZE};
   buffers[0] = {mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[25] = {mesh.poses.handle ? mesh.poses.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[1] = {mesh.commands.handle, 0, VK_WHOLE_SIZE};

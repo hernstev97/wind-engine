@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "generator": 2,
+  "seed": 511,
+  "commands": [
+    {"schema":1,"id":"ridge","op":"terrain.stroke","center_mm":[-4700,10600],"trail_mm":[[1800,12700],[7700,9650]],"radius_mm":5500,"delta_mm":3600,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"pond","op":"lake","center_mm":[0,0],"radius_mm":7500,"depth_mm":3800,"water_level_mm":-400,"wet_band_mm":440,"falloff":"smooth"},
+    {"schema":1,"id":"submerged","op":"place","prefab":"boulder_01","position_mm":[2650,-600,-2990]},
+    {"schema":1,"id":"ball","op":"place","prefab":"jolt-ball","position_mm":[0,0,-1050]}
+  ]
+}

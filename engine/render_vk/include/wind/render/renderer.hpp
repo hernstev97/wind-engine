@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -209,6 +210,8 @@ struct Readback {
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry, contacts;
   std::vector<std::uint16_t> linear_rgba;
   std::vector<std::uint8_t> taa_decisions; // current class, previous class and reuse bit
+  std::vector<std::uint32_t> taa_classes;  // Full per-pixel history decision including immersion.
+  std::optional<float> water_level_m;      // Local free surface over a wet column at the eye.
   std::vector<float> depth_m;
   // Optional opaque sample-zero IDs, nearest-sample depth and packed water diagnostics.
   std::vector<std::uint32_t> opaque_ids, water_optics;
