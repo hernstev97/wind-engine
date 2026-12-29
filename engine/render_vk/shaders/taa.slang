@@ -189,7 +189,11 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                     float3 mean = max(0,fromYCoCg(spatial/9));
                     float3 filtered = coverageMix(color,mean,.75);
                     bool revealRock = exposed && kind == 6;
-                    bool coverRock = spray && tag == stableTag && any(neighbours == 6);
+                    // Repeated spray samples can still straddle the very
+                    // same rock silhouette. Dropping the solid contribution
+                    // on the second sample makes the jitter pattern visible.
+                    bool coverRock = spray && any(neighbours == 6) &&
+                                     (tag == stableTag || tag == sprayTag);
                     if (revealRock || coverRock) {
                         // Resolve the same solid footprint on both sides of
                         // a spray/rock transition. A single bright tap across
@@ -206,10 +210,9 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                             color = rock;
                             detail = 0;
                         } else {
-                            // A newly covered subpixel gets one of the two
-                            // temporal samples. Limit the older tap to the
-                            // rock, even when it previously shared a jet.
-                            float3 base = min(old.rgb,rock);
+                            // Only a solid history tap can supply the base.
+                            // Otherwise estimate it from current rock taps.
+                            float3 base = tag == stableTag ? min(old.rgb,rock) : rock;
                             detail = coverageMix(filtered,base,.75)-color;
                         }
                     } else if (exposed) detail = filtered-color;

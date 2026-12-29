@@ -190,7 +190,11 @@ bool supportedSheet(int2 c, int2 along) {
     uint center = indexOf(c);
     int2 across = along.yx;
     float bed = ground[center].x;
-    float drop = bed-min(ground[indexOf(c-across)].x,ground[indexOf(c+across)].x);
+    // A two-level reach flows across the common face towards +X.
+    // The upstream side of an ascending bank is not a second spillway,
+    // even if the trajectory kernel still overlaps a falling column.
+    float downstream = ground[indexOf(c+across)].x;
+    float drop = bed-(option(16) ? downstream : min(ground[indexOf(c-across)].x,downstream));
     if (drop<=1.5*p.dx) return false;
     float volume = 0, flight = 0;
     [unroll] for (int j=-5; j<=5; ++j) {
