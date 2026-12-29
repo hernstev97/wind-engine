@@ -91,6 +91,7 @@ struct Effects {
   bool robot_lights{true}, robot_maps{true}, draw_robot{true}, taa{true}, gi{true};
   bool csm{true}, contacts{true}, pcss{true};
   bool fog{true}, clouds{true}, bloom{true}, auto_exposure{true}, spray_light{true}, horizon{};
+  bool volume_shadows{true};
 };
 
 struct TerrainEffects {
@@ -224,6 +225,7 @@ inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 
 struct ShaderModule {
+  static constexpr std::size_t generation_size = 25;
   std::string entry, signature;
   std::vector<std::uint32_t> code;
 };

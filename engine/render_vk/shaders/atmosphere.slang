@@ -21,7 +21,7 @@ void fogMain(uint2 at : SV_DispatchThreadID) {
     float mu = dot(ray/rayLength,camera.towardLight);
     float3 sun = sunlight[9].rgb;
     float3 ambient = enabled(4) ? max(0,sunlight[0].rgb*(.282095/pi)) : 0;
-    float3 blue = ambient*float3(.46,.79,1.27)+sun*betaR*(3*(1+mu*mu)/(16*pi))*7;
+    float3 blue = ambient*float3(.46,.79,1.27)+sun*betaR*(3*(1+mu*mu)/(16*pi))*8.5;
     float3 mie = sun*phaseHG(mu,.59);
     float transmission = 1;
     float3 inscatter = 0;
@@ -34,12 +34,23 @@ void fogMain(uint2 at : SV_DispatchThreadID) {
         float3 p = camera.eye+ray*mid;
         float ds = (end-last)*rayLength;
         float low = exp2(-max(p.z,0)*.20);
-        float mist = .0038*low*exp2(-mid*.022);
+        // The lowest layer is denser above moving water. Limit the
+        // extinction within arm's reach independently of world position.
+        float mist = low*(.003*exp2(-mid*.045) +
+                          (terrainEnabled(1024) ? .026*exp2(-mid*.20) : 0));
         float aerial = .00046*exp2(-max(p.z,0)*.0015);
-        float extinction = (mist+aerial)*smoothstep(1.0,5.0,mid*rayLength);
-        float visibility = mid < 64 ? coarseVisibility(p) : 1;
+        float extinction = (mist+aerial)*smoothstep(3.9,6.8,mid*rayLength);
+        float visibility = 1;
+        if (terrainEnabled(1u<<28) && mid<64) {
+            // Fixed quadrature through the shadow atlas resolves narrow
+            // gaps between overhangs inside a logarithmic depth interval.
+            float3 step = ray*((end-last)*.125);
+            visibility = mid<24 ? .25*(coarseVisibility(p-3*step)+coarseVisibility(p-step)
+                                      +coarseVisibility(p+step)+coarseVisibility(p+3*step))
+                                : coarseVisibility(p);
+        }
         float light = visibility*cloudSun(p);
-        float3 source = lerp(blue + .09*mie*light, ambient*.70 + mie*.68*light,
+        float3 source = lerp(blue + .09*mie*light, ambient*.24 + mie*1.35*light,
                              mist/max(1e-8,mist+aerial));
         float absorb = 1-exp(-extinction*ds);
         inscatter += transmission*absorb*source;

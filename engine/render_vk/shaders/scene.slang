@@ -546,9 +546,18 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
     if (input.id == 11) {
-        float3 w = n*n, p = input.world*.023;
-        float grain = dot(w,float3(field(p.yz).x,field(p.zx).x,field(p.xy).x));
-        mat.base = lerp(float3(.092,.081,.065),mat.base,smoothstep(.55,.93,n.z))*(.62+.72*grain);
+        // Tilt the bedding planes and break them at faults. Filter the
+        // small outcrops by projected footprint before perturbing the normal.
+        float3 w = n*n, p = input.world*.047;
+        float3 a = field(p.yz), b = field(p.zx), c = field(p.xy);
+        float grain = dot(w,float3(a.x,b.x,c.x));
+        float3 gradient = w.x*float3(0,a.yz)+w.y*float3(b.z,0,b.y)+w.z*float3(c.yz,0);
+        float band = dot(p,float3(.21,-.18,.73)) + 1.8*grain;
+        float layer = field(float2(band, p.x*.32+p.y*.43)).x;
+        float detail = 1-smoothstep(.18,.75,max(length(ddx(p)),length(ddy(p))));
+        mat.normal = normalize(n-.55*detail*(gradient-n*dot(n,gradient)));
+        mat.base = lerp(float3(.122,.101,.079),mat.base,smoothstep(.46,.93,n.z))*
+                   (.53+.48*grain+.48*layer);
     } else if (terrainEnabled(1048576) && (input.id == 6 || input.id == 1)) {
         rock = input.id == 6 ? 1 : 0;
         if (abs(input.tangent.w)==1) {

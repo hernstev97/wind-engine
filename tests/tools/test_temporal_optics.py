@@ -6,10 +6,25 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from check_temporal_optics import history, spikes
+from check_temporal_optics import held_ridge, history, spikes
 
 
 class TemporalOptics(unittest.TestCase):
+    def test_jittered_ridge_requires_coverage_and_stable_colour(self):
+        depth = np.full((32, 8, 8), 1024.)
+        depth[1::2] += 1200
+        ids = np.full(depth.shape, 11)
+        codes = np.full(depth.shape, 64, np.uint8)
+        frames = np.full((*depth.shape, 4), 130, np.uint8)
+        self.assertEqual(held_ridge(ids, depth, frames, codes)["seam_pixels"], 64)
+        frames[6, 1, 1, 2] += 9
+        with self.assertRaisesRegex(RuntimeError, "silhouette"):
+            held_ridge(ids, depth, frames, codes)
+        frames.fill(130)
+        codes[0, 0, 0] = 0
+        with self.assertRaisesRegex(RuntimeError, "silhouette"):
+            held_ridge(ids, depth, frames, codes)
+
     def test_exact_boundary_and_departures(self):
         ids = np.array([11, 11, 10, 6, 9, 2])
         depth = np.array([1024, 3072, 1, 5, 3, 2])

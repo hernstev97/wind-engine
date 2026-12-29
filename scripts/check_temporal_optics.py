@@ -40,6 +40,18 @@ def history(ids, depth, code, held=None):
     return int(far.sum()), int(accepted[far].sum()), int(((old == 2) & (now == 0)).sum())
 
 
+def held_ridge(ids, depth, frames, codes):
+    # At mountain silhouettes the subpixel jitter alternates between two
+    # distant slopes. Static-camera coverage must survive the depth jump.
+    far = (ids == 11).all(axis=0)
+    seam = np.ptp(depth[:, far], axis=0) > 500
+    check(seam.sum() >= 50, "Missing two-layer horizon")
+    colors = frames[:, far, :3][:, seam].astype(np.int16)
+    jump = int(abs(np.diff(colors, axis=0)).max())
+    check(jump <= 8 and (codes[:, far][:, seam] & 64).all(), "Unstable distant silhouette")
+    return dict(seam_pixels=int(seam.sum()), max_step=jump)
+
+
 def river(folder, report, live):
     def planes(name, dtype=np.uint8, channels=()):
         return np.memmap(folder/name, dtype, "r").reshape((64, *SIZE, *channels))
@@ -77,6 +89,7 @@ def river(folder, report, live):
               f"{label} departures={departures}, hot={hot}, fireflies={impulses}")
         result[label] = dict(distant=total, reused=reused, spray_to_solid=departures, hot=hot,
                              fireflies=impulses, control_fireflies=None if live else reference)
+    result["still"].update(held_ridge(ids[:32], depth[:32], frames[:32], codes[:32]))
     return result
 
 
@@ -125,6 +138,8 @@ def film_check(folder, binary):
               row["motion_tick"] == 151+i and row["fog_froxels"] == 160*90*48
               for i, row in enumerate(rows)), "Missing live camera trajectory")
     ev = np.log2([r["exposure"] for r in rows])
+    check(report["warmup"]["trajectory"] == 240 and abs(ev[1]-ev[0]) < .003 and
+          ev[100] < ev[0] - .05, "Meter not settled when leaving the arch")
     rates = np.diff(ev)*60
     check(np.ptp(ev) > .25 and rates.min() >= -1.801 and rates.max() <= 1.201,
           "Film exposure out of range")

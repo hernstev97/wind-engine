@@ -323,6 +323,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       spirv::contactMain_signature, spirv::fogMain_signature,      spirv::bloomDown_signature,
       spirv::bloomUp_signature,     spirv::exposureMain_signature, spirv::displayMain_signature,
       spirv::mistMain_signature};
+  static_assert(names.size() == ShaderModule::generation_size && interfaces.size() == names.size());
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
@@ -335,18 +336,6 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
     code[i] = entry->code;
   }
-  struct Swap {
-    VkDevice device;
-    std::array<VkPipeline, 25> handles{};
-    ~Swap() {
-      for (auto handle : handles) {
-        if (handle) {
-          vkDestroyPipeline(device, handle, nullptr);
-        }
-      }
-    }
-  } pending{gpu.handle};
-  auto& next = pending.handles;
   const std::array targets{&composite_,      &ao_,          &cull_,
                            &sky_pipeline_,   &projection_,  &sun_,
                            &shade_,          &reflect_,     &grass_draw_,
@@ -356,6 +345,18 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
                            &gi_resolve_,     &contact_,     &fog_,
                            &down_,           &up_,          &meter_,
                            &display_};
+  struct Swap {
+    VkDevice device;
+    std::array<VkPipeline, std::tuple_size_v<decltype(targets)>> handles{};
+    ~Swap() {
+      for (auto handle : handles) {
+        if (handle) {
+          vkDestroyPipeline(device, handle, nullptr);
+        }
+      }
+    }
+  } pending{gpu.handle};
+  auto& next = pending.handles;
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
