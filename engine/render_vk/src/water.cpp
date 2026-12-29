@@ -43,7 +43,7 @@ void copy_opaque(Image& from, Image& to) {
 } // namespace
 
 ScenePass::Water::Water(Device& device, VkExtent2D size)
-    : air(device, {768, 768}), direct(device), indirect(device), depth(device), ids(device),
+    : air(device, {384, 384}), direct(device), indirect(device), depth(device), ids(device),
       wind(device), samples(device) {
   constexpr VkImageUsageFlags sampled =
       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;

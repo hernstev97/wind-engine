@@ -1357,7 +1357,7 @@ the submerged viewer. In the **underside** water probe, bit 26 marks
 this branch, bits 8–15 store Fresnel in UNORM8, bit 27 indicates an air
 ray, bit 25 a refracted opaque hit and bit 31 a reverse mirror hit.
 
-For submerged views, binding 68 holds a 768² stereographic view of
+For submerged views, binding 68 holds a 384² stereographic view of
 above-water casters from the local waterline. The air ray samples this
 hemisphere independently of the primary depth buffer. Coverage blends
 the shaded bank over the Hillaire sky and solar disc. At grazing angles
