@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"click","widget":"Kamera 1","capture":"start","expect":{"meshlets_enabled":true,"hiz_enabled":true,"meshlet_debug":false}},
+    {"event":"click","widget":"Hi-Z","capture":"no-hiz","expect":{"action":"toggle_hiz","hiz_enabled":false}},
+    {"event":"click","widget":"Meshlet-Culling","capture":"reference","expect":{"action":"toggle_meshlets","meshlets_enabled":false}},
+    {"event":"click","widget":"Meshlet-Culling","expect":{"action":"toggle_meshlets","meshlets_enabled":true}},
+    {"event":"click","widget":"Hi-Z","expect":{"action":"toggle_hiz","hiz_enabled":true}},
+    {"event":"click","widget":"Clusterfarben","capture":"debug","expect":{"action":"toggle_meshlet_debug","meshlet_debug":true}},
+    {"event":"click","widget":"Clusterfarben","capture":"restored","expect":{"action":"toggle_meshlet_debug","meshlet_debug":false}}
+  ]
+}

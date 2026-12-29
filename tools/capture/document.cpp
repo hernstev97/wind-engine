@@ -292,6 +292,15 @@ Status Session::input(const Input& event) {
   case Action::toggle_auto_exposure:
     config.effects.auto_exposure = !config.effects.auto_exposure;
     break;
+  case Action::toggle_meshlets:
+    config.effects.meshlets = !config.effects.meshlets;
+    break;
+  case Action::toggle_hiz:
+    config.effects.hiz = !config.effects.hiz;
+    break;
+  case Action::toggle_meshlet_debug:
+    config.effects.meshlet_debug = !config.effects.meshlet_debug;
+    break;
   case Action::toggle_gi:
     config.effects.gi = !config.effects.gi;
     break;
@@ -451,6 +460,7 @@ void Session::sync_ui() {
                      config.terrain.grass,
                      meadow ? meadow->instances().size() : 0U,
                      depth.empty() ? 0.0F : 1000.0F * std::ranges::max(depth),
-                     preview.robot()});
+                     preview.robot(),
+                     config.valley});
 }
 } // namespace wind::capture

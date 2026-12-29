@@ -29,11 +29,18 @@ endforeach()
 foreach(entry sphHash sphScan sphBlocks sphOffsets sphSort sphDensity sphForce sphContact sphGather sphBlur sphSurface sphTransport sphDetail sphJets sphSheet)
   wind_shader(shaders/sph.slang compute "${entry}" shaders/rapids.slang)
 endforeach()
+wind_shader(shaders/cliff.slang vertex cliffVertex ${scene} shaders/clusters.slang)
+wind_shader(shaders/cliff.slang vertex cliffShadow ${scene} shaders/clusters.slang)
+wind_shader(shaders/cliff.slang fragment cliffPixel ${scene} shaders/clusters.slang)
+wind_shader(shaders/cliff.slang fragment cliffMirror ${scene} shaders/clusters.slang)
+wind_shader(shaders/cluster_cull.slang compute classifyClusters shaders/view.slang shaders/srgb.slang shaders/clusters.slang)
+wind_shader(shaders/cluster_cull.slang compute recoverClusters shaders/view.slang shaders/srgb.slang shaders/clusters.slang)
+wind_shader(shaders/hiz.slang compute reduceDepth)
 get_property(shaders DIRECTORY PROPERTY WIND_SHADER_HEADERS)
 add_custom_target(wind_shaders DEPENDS ${shaders})
 
 add_library(render_vk STATIC
-  src/optics.cpp src/budget.cpp src/device.cpp src/materials.cpp src/geometry.cpp src/probes.cpp src/construction.cpp src/pipelines.cpp
+  src/cliffs.cpp src/optics.cpp src/budget.cpp src/device.cpp src/materials.cpp src/geometry.cpp src/probes.cpp src/construction.cpp src/pipelines.cpp
   src/presenter.cpp src/renderer.cpp src/grass.cpp src/resources.cpp src/scene_pass.cpp src/water.cpp src/sph.cpp src/sph_domain.cpp)
 wind_target(render_vk)
 add_dependencies(render_vk wind_shaders)

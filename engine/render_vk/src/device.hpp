@@ -108,7 +108,7 @@ struct Image final {
 
   void create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
               VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, std::uint32_t mip_levels = 1,
-              std::uint32_t layers = 1, bool array_alias = false, std::uint32_t depth = 1);
+              std::uint32_t layers = 1, std::uint32_t depth = 1);
   // Only for cleared or fully overwritten attachments owned by a retired flight.
   void begin_attachment(VkImageLayout next);
   void transition(VkImageLayout next);
@@ -118,7 +118,7 @@ struct Image final {
   VkExtent2D dimensions{};
   VkImage handle{};
   VmaAllocation allocation{};
-  VkImageView view{}, array_view{};
+  VkImageView view{};
   VkImageAspectFlags aspect{};
   VkImageLayout layout{VK_IMAGE_LAYOUT_UNDEFINED};
 };

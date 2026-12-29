@@ -2,6 +2,7 @@
 
 #include "failure.hpp"
 #include "fingerprint.hpp"
+#include "scan.hpp"
 #include "staging.hpp"
 
 #include <algorithm>
@@ -311,6 +312,9 @@ Json write_view(const fs::path& folder, const Shot& shot) {
            {"depth_scale_m", {image.terrain.empty() ? 1.0F : low, high}},
            {"depth_range_m", {closest, farthest}},
            {"hashes", hashes}};
+  if (shot.meshlets.candidates) {
+    row["meshlets"] = meshlet_counts(shot.meshlets);
+  }
   add_optics(row, image);
   return row;
 }
@@ -321,6 +325,22 @@ Json grass_counts(const render::GrassMetrics& stats) {
           {"detail", stats.detail},       {"sampled", stats.sampled},
           {"untouched", stats.untouched}, {"deflected_1cm", stats.deflected},
           {"pressed", stats.pressed}};
+}
+
+Json meshlet_counts(const render::MeshletMetrics& m) {
+  return {{"source_triangles", m.source_triangles},
+          {"candidates", m.candidates},
+          {"lod_rejected", m.lod_rejected},
+          {"frustum", m.frustum},
+          {"cone", m.cone},
+          {"deferred", m.deferred},
+          {"recovered", m.recovered},
+          {"visible", m.visible},
+          {"triangles", m.triangles},
+          {"lod0", m.lod0},
+          {"lod1", m.lod1},
+          {"lod2", m.lod2},
+          {"transitions", m.transitions}};
 }
 
 Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
@@ -423,11 +443,45 @@ Json write_sample(const fs::path& folder, const Shot& shot, std::uint64_t tick) 
         return RGB{value, value, value};
       },
       image.cols, image.rows);
+  if (shot.meshlets.candidates) {
+    hashes["depth.f32.bin"] =
+        write_bytes(folder / "depth.f32.bin", std::as_bytes(std::span(image.depth_m)));
+  }
+  auto row = film_sample(shot, tick);
+  if (shot.meshlets.candidates) {
+    const auto pin = [](auto& plane) {
+      auto bytes = std::as_bytes(std::span(plane));
+      return assets::digest({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    };
+    hashes["meshlets.u16"] =
+        write_bytes(folder / "meshlets.u16", std::as_bytes(std::span(image.cluster_coverage)));
+    row["sha256"] = {{"id.u32.bin", pin(image.ids)},
+                     {"depth.f32.bin", pin(image.depth_m)},
+                     {"meshlets.u16", pin(image.cluster_coverage)}};
+  }
+  row["hashes"] = std::move(hashes);
+  return row;
+}
+
+Json film_sample(const Shot& shot, std::uint64_t tick) {
+  const auto& image = shot.image;
   Json row{{"camera_pose", pose(shot.camera, image.far_clip)},
            {"motion_tick", tick},
            {"grass", grass_counts(image.grass)},
-           {"gpu_ms", shot.gpu_ms},
-           {"hashes", hashes}};
+           {"gpu_ms", shot.gpu_ms}};
+  if (shot.meshlets.candidates) {
+    row["meshlets"] = meshlet_counts(shot.meshlets);
+    row["rock_pixels"] = std::ranges::count(image.ids, render::rock_id);
+    std::array<unsigned, 4> levels{};
+    unsigned recovered{};
+    for (auto v : image.cluster_coverage) {
+      ++levels[v & 3U];
+      recovered += (v & 4U) >> 2U;
+    }
+    row["lod_pixels"] = {levels[1], levels[2], levels[3]};
+    row["recovered_pixels"] = recovered;
+    row["gi_pixels"] = image.gi_pixels;
+  }
   add_optics(row, image);
   return row;
 }

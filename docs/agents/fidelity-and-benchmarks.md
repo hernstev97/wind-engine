@@ -170,3 +170,55 @@ comparison **missed** the water target at 1.638 ms. Keep the two AA paths
 separate. These numbers cover the closed flume with a fixed sun and camera.
 In the 600-tick sweep particle volume drift was zero for all tiers. Maximum
 display-volume discrepancies were 2.07%, 1.83% and 1.21%, respectively.
+
+### WIND-30 · native cliff valley
+
+Use the [valley capture recipe](rendercheck.md#wind-30-valley-visibility).
+Count the full-resolution scan instances once. The 82 authored placements
+have 5,822,716 source triangles. The candidate buffer holds 218,099
+clusters including all three levels. Report selected clusters separately
+from total candidates, deferred work separately from net occlusion, and
+submitted triangles separately from source triangles. The unculled
+control retains the same projected-size LOD selection.
+
+The RTX 4070 Ti contract is three new 1920×1080 TAA starts, 300 warm-up
+frames and 1,800 moving frames each. Require ≥100 FPS, GPU P95 ≤8 ms,
+frame P99 ≤16.67 ms, peak VRAM ≤4 GiB, ≥1 GiB headroom and zero steady
+heap calls. Run synchronization validation separately. The offline gate
+rejects reused traces, inactive effects, invalid visibility partitions,
+absent pass-two recovery and any depth or ID difference. Require at least
+10% additional rejection among frustum survivors. For the 48-frame
+approach the central 144×96 crop must cross from under 5% to at least
+99% full detail. Limit the largest step to six percentage points and
+the mean absolute RGB8 change to three codes per frame.
+
+Measured with the allocation probe and the default valley route:
+
+| Start | FPS | GPU P95 ms | Frame P99 ms | Peak bytes | Steady calls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 262.80 | 4.237 | 4.450 | 2,225,209,344 | 0 |
+| 2 | 262.08 | 4.268 | 4.407 | 2,225,209,344 | 0 |
+| 3 | 262.30 | 4.266 | 4.640 | 2,225,209,344 | 0 |
+
+Each run selected 189,122,274 clusters over 1,800 frames. Frustum
+rejection removed 49,555,290 and cones removed 9,884,124. The two depth
+passes removed another 91,886,630 after restoring 404,871. Total rejection
+was 80.01% of selected clusters, or 72.92% additional rejection among
+frustum survivors. The main view submitted 1,008,080 cliff triangles per
+frame on average. Its scene interval peaked at 2.149 ms P95.
+
+At a 77.77° turn the second pass contributed 13,686 visible pixels.
+All 16,588,800 samples matched the unculled reference in ID and depth.
+The LOD approach matched another 99,532,800 samples and showed at most
+4.53 percentage points of change and 1.30 mean RGB8 codes per step.
+At 13 and 65 equal-depth intersections respectively a different instance
+won the depth test. The winning level never differed on the same instance.
+
+For the existing full, rapids and meadow workloads use
+`python3 -B scripts/bench_atmosphere.py --out runs/regression` and
+`python3 -B scripts/bench_atmosphere.py --check runs/regression`.
+All nine regular starts passed. Across them the minimum was 215.62 FPS
+and the maxima were 4.962 ms GPU P95, 5.307 ms frame P99, 0.141 ms fog,
+0.572/0.821 ms post P50/P95, 0.737 ms atlas plus contacts, 0.336 ms GI,
+1.516 ms opaque and 1.581 ms scene. The 1.8 ms opaque/scene regression
+limit applies to those three existing workloads.

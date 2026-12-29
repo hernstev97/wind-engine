@@ -71,7 +71,15 @@ struct Geometry {
   std::optional<float> mirror_level;
 };
 
-[[nodiscard]] std::vector<unsigned> surface_probes(const Geometry& mesh, bool scanned, bool river);
+struct CliffProbes {
+  float scale{};
+  std::vector<unsigned> cells;
+};
+
+[[nodiscard]] std::vector<unsigned> surface_probes(const Geometry& mesh, bool scanned, bool river,
+                                                   std::span<const RiverRock> cliffs,
+                                                   std::span<const assets::Rock> rocks,
+                                                   CliffProbes* cache);
 
 struct View {
   Vec3 eye;

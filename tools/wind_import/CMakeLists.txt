@@ -30,10 +30,17 @@ wind_target(wind_import)
 target_link_libraries(wind_import PRIVATE wind_assets fastgltf::fastgltf wind_mikk wind_json)
 target_include_directories(wind_import PRIVATE "${PROJECT_SOURCE_DIR}/engine/common")
 if(BUILD_TESTING)
+  add_executable(meshlet_tests test_meshlet.cpp)
+  wind_target(meshlet_tests)
+  target_link_libraries(meshlet_tests PRIVATE wind_assets)
+  add_test(NAME assets.meshlets COMMAND meshlet_tests)
   add_executable(rock_tests test_proxy.cpp)
   wind_target(rock_tests)
   target_link_libraries(rock_tests PRIVATE wind_assets)
   if(IS_DIRECTORY "${PROJECT_SOURCE_DIR}/.cache/pbr/imported")
+    add_test(NAME assets.meshlet_scans COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/test_meshlet_scans.py" "$<TARGET_FILE:wind_import>"
+      "${PROJECT_SOURCE_DIR}/.cache/pbr/imported")
     add_test(NAME assets.nature COMMAND "${Python3_EXECUTABLE}" -B
       "${PROJECT_SOURCE_DIR}/scripts/test_nature_assets.py" "$<TARGET_FILE:wind_import>")
     add_test(NAME assets.proxy COMMAND rock_tests "${PROJECT_SOURCE_DIR}/.cache/pbr/imported")

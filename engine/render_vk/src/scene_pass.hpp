@@ -26,6 +26,7 @@ inline constexpr VkShaderStageFlags stages = VkShaderStageFlags{VK_SHADER_STAGE_
 [[nodiscard]] VkRenderingAttachmentInfo attachment(const Image& image);
 
 class Sph;
+class Cliffs;
 struct ScenePass final {
   explicit ScenePass(Device& device);
   ~ScenePass();
@@ -79,6 +80,7 @@ private:
     std::unique_ptr<Texture> field, waves;
     std::uint32_t spray_first{};
     std::shared_ptr<Sph> sph;
+    std::shared_ptr<Cliffs> cliffs;
     Vec3 grid{}; // first corner XY and spacing
     std::shared_ptr<Texture> texture;
     std::shared_ptr<const RobotAsset> robot;
@@ -152,8 +154,7 @@ private:
     std::unique_ptr<Buffer> transfer;
   };
   struct River {
-    explicit River(Device& d) : maps{Image(d), Image(d)} {}
-    std::array<Image, 2> maps;
+    std::array<std::array<std::unique_ptr<Image>, river_materials.size()>, 2> maps;
     std::array<assets::Rock, 6> rocks;
     std::unique_ptr<Buffer> transfer;
   };
@@ -165,7 +166,7 @@ private:
   Vec3 sky_light_{};
   bool scan_ground_{};
   VkSampler sampler_{}, linear_{}, clamp_{};
-  VkDescriptorSetLayout bindings_{};
+  VkDescriptorSetLayout bindings_{}, cluster_bindings_{};
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
   VkPipeline river_depth_{}, lake_pipeline_{}, water_pipeline_{}, mist_pipeline_{}, shade_{},
@@ -175,6 +176,8 @@ private:
 
   VkPipeline fog_{}, down_{}, up_{}, meter_{}, display_{};
 
+  VkPipeline cliff_{}, cliff_shadow_{}, cliff_mirror_{}, classify_{}, recover_{}, reduce_{};
+  void cliff_pipelines();
   void load_materials();
   void upload_materials() const;
   void lighting_tables(const View& view);
@@ -191,6 +194,9 @@ private:
     shadow,
     reflection,
     scene,
+    cliff,
+    cliff_shadow,
+    cliff_mirror,
     river_depth,
     lake,
     water,

@@ -3,8 +3,8 @@
 [[vk::binding(6,0)]] Texture2D<float4> groundColor;
 [[vk::binding(7,0)]] Texture2D<float4> groundNormal;
 
-[[vk::binding(45,0)]] Texture2DArray<float4> riverColor;
-[[vk::binding(46,0)]] Texture2DArray<float4> riverNormal;
+[[vk::binding(45,0)]] Texture2D<float4> riverColor[32];
+[[vk::binding(46,0)]] Texture2D<float4> riverNormal[32];
 
 struct Material {
     float3 base;
@@ -18,6 +18,16 @@ float3 mappedNormal(float3 n, float3 t, float sign, float3 texel) {
     float3 b = sign * cross(n, t);
     float3 tangent = texel * 2 - 1;
     return normalize(t * tangent.x + b * tangent.y + n * tangent.z);
+}
+
+Material cliffMaterial(float2 uv, float3 n, float4 tangent, uint layer) {
+    float2 dx = ddx(uv), dy = ddy(uv);
+    float level = max(0,12.65+.5*log2(max(1e-12,max(dot(dx,dx),dot(dy,dy)))));
+    float4 color = riverColor[NonUniformResourceIndex(layer)].SampleLevel(linearSampler,uv,level);
+    float4 map = riverNormal[NonUniformResourceIndex(layer)].SampleLevel(linearSampler,uv,level);
+    float3 t = normalize(tangent.xyz-n*dot(n,tangent.xyz));
+    Material mat = {color.rgb,color.a,0,enabled(8)?mappedNormal(n,t,tangent.w,map.xyz):n,map.a};
+    return mat;
 }
 
 Material scanMaterial(float2 uv, float3 n, float4 tangent) {
@@ -50,8 +60,8 @@ Material groundMaterial(float3 p, float3 n, int layer = -1) {
             float4 texel;
             if (layer >= 0) {
                 float level = max(0,12+.5*log2(max(1e-12,max(dot(dx,dx),dot(dy,dy)))));
-                base += w[i] * riverColor.SampleLevel(linearSampler, float3(uv,layer), level);
-                texel = riverNormal.SampleLevel(linearSampler, float3(uv,layer), level);
+                base += w[i] * riverColor[NonUniformResourceIndex(uint(layer))].SampleLevel(linearSampler, uv, level);
+                texel = riverNormal[NonUniformResourceIndex(uint(layer))].SampleLevel(linearSampler, uv, level);
             } else {
                 base += w[i] * groundColor.SampleGrad(linearSampler, uv, dx, dy);
                 texel = groundNormal.SampleGrad(linearSampler, uv, dx, dy);

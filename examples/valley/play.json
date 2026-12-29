@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "events": [
+    {"tick":0,"command":{"schema":1,"id":"ball","op":"place","prefab":"jolt-ball","position_mm":[-5750,0,1240]}},
+    {"tick":0,"command":{"schema":1,"id":"run","op":"play"}}
+  ]
+}

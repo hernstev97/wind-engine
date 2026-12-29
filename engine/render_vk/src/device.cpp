@@ -161,10 +161,17 @@ void Device::pick_device() {
     auto vk13 = info<VkPhysicalDeviceVulkan13Features>(
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
     auto features = info<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+    auto vk12 = info<VkPhysicalDeviceVulkan12Features>(
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+    vk13.pNext = &vk12;
     features.pNext = &vk13;
     vkGetPhysicalDeviceFeatures2(candidate, &features);
     if (props.apiVersion < VK_API_VERSION_1_3 || !vk13.dynamicRendering || !vk13.synchronization2 ||
-        !vk13.maintenance4 || !features.features.multiDrawIndirect ||
+        !vk13.maintenance4 || !vk13.shaderDemoteToHelperInvocation ||
+        !features.features.multiDrawIndirect || !features.features.drawIndirectFirstInstance ||
+        !vk12.drawIndirectCount || !vk12.descriptorIndexing ||
+        !vk12.shaderSampledImageArrayNonUniformIndexing ||
+        props.limits.maxPerStageDescriptorSampledImages < 80 ||
         props.limits.maxColorAttachments < 6 || props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
       continue;
     }
@@ -207,8 +214,9 @@ void Device::pick_device() {
     }
   }
   if (!physical) {
-    fail(5, "NO_VULKAN_GPU",
-         "Need a Vulkan 1.3 GPU with dynamic rendering, sync2 and indirect draws");
+    fail(
+        5, "NO_VULKAN_GPU",
+        "Need Vulkan 1.3, dynamic rendering, sync2, indirect counts and nonuniform sampled images");
   }
 }
 
@@ -223,7 +231,15 @@ void Device::create_device() {
   vk13.synchronization2 = VK_TRUE;
   vk13.dynamicRendering = VK_TRUE;
   vk13.maintenance4 = VK_TRUE;
+  vk13.shaderDemoteToHelperInvocation = VK_TRUE;
   VkPhysicalDeviceFeatures features{};
+  auto vk12 =
+      info<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+  vk13.pNext = &vk12;
+  vk12.drawIndirectCount = VK_TRUE;
+  vk12.descriptorIndexing = VK_TRUE;
+  vk12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+  features.drawIndirectFirstInstance = VK_TRUE;
   features.multiDrawIndirect = VK_TRUE;
   features.independentBlend = independent_blend ? VK_TRUE : VK_FALSE;
   features.shaderStorageImageExtendedFormats = extended_storage ? VK_TRUE : VK_FALSE;

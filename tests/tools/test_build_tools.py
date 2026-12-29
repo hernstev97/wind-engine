@@ -242,5 +242,6 @@ if __name__ == "__main__":
     from test_headless import Headless
     from test_fixed_lighting import FixedLighting
     from test_grass import GrassBudgets, GrassReadback
+    from test_meshlets import Meshlets
 
     unittest.main()

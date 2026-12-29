@@ -14,7 +14,7 @@
 
 namespace wind::render::detail {
 void ScenePass::load_river() {
-  auto next = std::make_unique<River>(gpu);
+  auto next = std::make_unique<River>();
   const auto root = asset_root_ / "imported";
   for (std::size_t i = 0; i < next->rocks.size(); ++i) {
     if (auto status = assets::load_rock(root, river_materials[i], next->rocks[i]); !status) {
@@ -40,10 +40,13 @@ void ScenePass::load_river() {
         throw Failure{std::move(status)};
       }
     }
-    next->maps[m].create(m == 0 ? VK_FORMAT_R8G8B8A8_SRGB : rgba8,
-                         VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                         {assets::resolution, assets::resolution}, VK_SAMPLE_COUNT_1_BIT,
-                         assets::mip_count, layers);
+    for (auto& map : next->maps[m]) {
+      map = std::make_unique<Image>(gpu);
+      map->create(m == 0 ? VK_FORMAT_R8G8B8A8_SRGB : rgba8,
+                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                  {assets::resolution, assets::resolution}, VK_SAMPLE_COUNT_1_BIT,
+                  assets::mip_count);
+    }
   }
   check(vmaFlushAllocation(gpu.allocator, next->transfer->allocation, 0, VK_WHOLE_SIZE),
         "Flush river materials");
@@ -55,20 +58,23 @@ void ScenePass::upload_river() {
     return;
   }
   VkDeviceSize offset = 0;
-  for (auto& image : river_->maps) {
-    std::array<VkBufferImageCopy, river_materials.size() * assets::mip_count> copies{};
-    for (std::uint32_t i = 0; i < copies.size(); ++i) {
-      const auto mip = i % assets::mip_count;
-      const auto side = assets::resolution >> mip;
-      copies[i].bufferOffset = offset;
-      copies[i].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, i / assets::mip_count, 1};
-      copies[i].imageExtent = {side, side, 1};
-      offset += VkDeviceSize{side} * side * 4;
+  for (auto& channel : river_->maps) {
+    for (auto& map : channel) {
+      auto& image = *map;
+      std::array<VkBufferImageCopy, assets::mip_count> copies{};
+      for (std::uint32_t i = 0; i < copies.size(); ++i) {
+        const auto mip = i;
+        const auto side = assets::resolution >> mip;
+        copies[i].bufferOffset = offset;
+        copies[i].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, 1};
+        copies[i].imageExtent = {side, side, 1};
+        offset += VkDeviceSize{side} * side * 4;
+      }
+      image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+      vkCmdCopyBufferToImage(gpu.cmd(), river_->transfer->handle, image.handle, image.layout,
+                             copies.size(), copies.data());
+      image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
-    image.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdCopyBufferToImage(gpu.cmd(), river_->transfer->handle, image.handle, image.layout,
-                           copies.size(), copies.data());
-    image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   frames_[gpu.index].river_upload = std::move(river_->transfer);
 }

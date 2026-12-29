@@ -1,7 +1,13 @@
+#include "cliffs.hpp"
 #include "error.hpp"
 #include "scene_pass.hpp"
 #include "shaders/bloomDown.hpp"
 #include "shaders/bloomUp.hpp"
+#include "shaders/classifyClusters.hpp"
+#include "shaders/cliffMirror.hpp"
+#include "shaders/cliffPixel.hpp"
+#include "shaders/cliffShadow.hpp"
+#include "shaders/cliffVertex.hpp"
 #include "shaders/composeMain.hpp"
 #include "shaders/contactMain.hpp"
 #include "shaders/cullMain.hpp"
@@ -19,6 +25,8 @@
 #include "shaders/mistMain.hpp"
 #include "shaders/pixelMain.hpp"
 #include "shaders/projectMain.hpp"
+#include "shaders/recoverClusters.hpp"
+#include "shaders/reduceDepth.hpp"
 #include "shaders/reflectionMain.hpp"
 #include "shaders/shadowMain.hpp"
 #include "shaders/skyMain.hpp"
@@ -67,6 +75,8 @@ struct Shader final {
 } // namespace
 
 namespace {
+constexpr unsigned material_slots = 32;
+static_assert(river_materials.size() <= material_slots);
 constexpr auto sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 constexpr auto buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -104,7 +114,7 @@ void ScenePass::create_descriptors() {
     if (i == 43 || i == 36) {
       access = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    spec[i] = {i, types[i], 1, access, nullptr};
+    spec[i] = {i, types[i], (i == 45 || i == 46) ? material_slots : 1U, access, nullptr};
   }
   auto binding =
       info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
@@ -114,8 +124,11 @@ void ScenePass::create_descriptors() {
   std::array<VkDescriptorPoolSize, 4> sizes{
       {{buffer, 0}, {sampled, 0}, {sampler_type, 0}, {storage, 0}}};
   for (auto& size : sizes) {
-    size.descriptorCount =
-        Device::flight_count * static_cast<std::uint32_t>(std::ranges::count(types, size.type));
+    for (const auto& item : spec) {
+      if (item.descriptorType == size.type) {
+        size.descriptorCount += Device::flight_count * item.descriptorCount;
+      }
+    }
   }
   auto pool = info<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
   pool.maxSets = Device::flight_count;
@@ -221,10 +234,16 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   buffers[44] = {mesh.sph && mesh.sph->bands() ? mesh.sph->bands() : mesh.bounds.handle, 0,
                  VK_WHOLE_SIZE};
   image(43, mesh.field ? mesh.field->image : mesh.waves ? mesh.waves->image : sky);
-  for (std::size_t i = 0; i < 2; ++i) {
-    image(45 + i, river_ ? river_->maps[i] : sky);
-    if (!river_) {
-      images[45 + i].imageView = sky.array_view;
+  // Fully populate both tables before the slot is submitted. The shader
+  // only addresses verified rows. No partially-bound or live updates.
+  std::array<std::array<VkDescriptorImageInfo, material_slots>, 2> table{};
+  for (unsigned i = 0; i < table.size(); ++i) {
+    auto& binding = writes[45 + i];
+    binding.descriptorCount = material_slots;
+    binding.pImageInfo = table[i].data();
+    for (unsigned j = 0; j < material_slots; ++j) {
+      const auto& map = river_ && j < river_materials.size() ? *river_->maps[i][j] : sky;
+      table[i][j] = {VK_NULL_HANDLE, map.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
   }
   buffers[47] = {mesh.probes.handle ? mesh.probes.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
@@ -264,8 +283,10 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
 void ScenePass::pipelines() {
   auto pipeline = info<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
   const VkPushConstantRange range{stages, 0, sizeof(View)};
-  pipeline.setLayoutCount = 1;
-  pipeline.pSetLayouts = &bindings_;
+  cluster_bindings_ = Cliffs::bindings(gpu);
+  const std::array sets{bindings_, cluster_bindings_};
+  pipeline.setLayoutCount = sets.size();
+  pipeline.pSetLayouts = sets.data();
   pipeline.pushConstantRangeCount = 1;
   pipeline.pPushConstantRanges = &range;
   check(vkCreatePipelineLayout(gpu.handle, &pipeline, nullptr, &layout_), "Scene pipeline layout");
@@ -305,25 +326,55 @@ VkPipeline make_compute(Device& gpu, VkPipelineLayout layout_, const char* name,
   return result;
 }
 
+void ScenePass::cliff_pipelines() {
+  if (!cliff_) {
+    graphics_pipeline(Pass::cliff, cliff_, spirv::cliffVertex, spirv::cliffPixel);
+  }
+  if (!cliff_shadow_) {
+    graphics_pipeline(Pass::cliff_shadow, cliff_shadow_, spirv::cliffShadow, spirv::cliffPixel);
+  }
+  if (!cliff_mirror_) {
+    graphics_pipeline(Pass::cliff_mirror, cliff_mirror_, spirv::cliffVertex, spirv::cliffMirror);
+  }
+  if (!classify_) {
+    classify_ = compute_pipeline("classifyClusters", spirv::classifyClusters);
+  }
+  if (!recover_) {
+    recover_ = compute_pipeline("recoverClusters", spirv::recoverClusters);
+  }
+  if (!reduce_) {
+    reduce_ = compute_pipeline("reduceDepth", spirv::reduceDepth);
+  }
+}
+
 void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   // Reflection covers descriptors, strides, push constants, stage IO and
   // workgroup sizes for *every* emitted entry, including unused passes.
   constexpr std::array names{
-      "composeMain", "gtaoMain",   "cullMain",     "skyMain",        "projectMain",
-      "vertexMain",  "shadowMain", "pixelMain",    "reflectionMain", "grassVertex",
-      "grassShadow", "grassPixel", "grassCull",    "grassCompact",   "waterMain",
-      "taaMain",     "giMain",     "giResolve",    "contactMain",    "fogMain",
-      "bloomDown",   "bloomUp",    "exposureMain", "displayMain",    "mistMain"};
+      "composeMain",     "gtaoMain",    "cullMain",     "skyMain",        "projectMain",
+      "vertexMain",      "shadowMain",  "pixelMain",    "reflectionMain", "grassVertex",
+      "grassShadow",     "grassPixel",  "grassCull",    "grassCompact",   "waterMain",
+      "taaMain",         "giMain",      "giResolve",    "contactMain",    "fogMain",
+      "bloomDown",       "bloomUp",     "exposureMain", "displayMain",    "mistMain",
+      "cliffVertex",     "cliffShadow", "cliffPixel",   "cliffMirror",    "classifyClusters",
+      "recoverClusters", "reduceDepth"};
   constexpr std::array interfaces{
-      spirv::composeMain_signature, spirv::gtaoMain_signature,     spirv::cullMain_signature,
-      spirv::skyMain_signature,     spirv::projectMain_signature,  spirv::vertexMain_signature,
-      spirv::shadowMain_signature,  spirv::pixelMain_signature,    spirv::reflectionMain_signature,
-      spirv::grassVertex_signature, spirv::grassShadow_signature,  spirv::grassPixel_signature,
-      spirv::grassCull_signature,   spirv::grassCompact_signature, spirv::waterMain_signature,
-      spirv::taaMain_signature,     spirv::giMain_signature,       spirv::giResolve_signature,
-      spirv::contactMain_signature, spirv::fogMain_signature,      spirv::bloomDown_signature,
-      spirv::bloomUp_signature,     spirv::exposureMain_signature, spirv::displayMain_signature,
-      spirv::mistMain_signature};
+      spirv::composeMain_signature,     spirv::gtaoMain_signature,
+      spirv::cullMain_signature,        spirv::skyMain_signature,
+      spirv::projectMain_signature,     spirv::vertexMain_signature,
+      spirv::shadowMain_signature,      spirv::pixelMain_signature,
+      spirv::reflectionMain_signature,  spirv::grassVertex_signature,
+      spirv::grassShadow_signature,     spirv::grassPixel_signature,
+      spirv::grassCull_signature,       spirv::grassCompact_signature,
+      spirv::waterMain_signature,       spirv::taaMain_signature,
+      spirv::giMain_signature,          spirv::giResolve_signature,
+      spirv::contactMain_signature,     spirv::fogMain_signature,
+      spirv::bloomDown_signature,       spirv::bloomUp_signature,
+      spirv::exposureMain_signature,    spirv::displayMain_signature,
+      spirv::mistMain_signature,        spirv::cliffVertex_signature,
+      spirv::cliffShadow_signature,     spirv::cliffPixel_signature,
+      spirv::cliffMirror_signature,     spirv::classifyClusters_signature,
+      spirv::recoverClusters_signature, spirv::reduceDepth_signature};
   static_assert(names.size() == ShaderModule::generation_size && interfaces.size() == names.size());
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
@@ -345,7 +396,9 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
                            &lake_pipeline_,  &river_depth_, &gi_,
                            &gi_resolve_,     &contact_,     &fog_,
                            &down_,           &up_,          &meter_,
-                           &display_};
+                           &display_,        &cliff_,       &cliff_shadow_,
+                           &cliff_mirror_,   &classify_,    &recover_,
+                           &reduce_};
   struct Swap {
     VkDevice device;
     std::array<VkPipeline, std::tuple_size_v<decltype(targets)>> handles{};
@@ -375,10 +428,16 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       graphics_pipeline(Pass::river_depth, next[16], code[5], code[7]);
     }
     if (mist_pipeline_) {
-      graphics_pipeline(Pass::mist, next[14], code[5], code.back());
+      graphics_pipeline(Pass::mist, next[14], code[5], code[24]);
     }
-    for (std::size_t i = 16; i + 1 < names.size(); ++i) {
+    for (std::size_t i = 16; i < 24; ++i) {
       next[i + 1] = compute_pipeline(names[i], code[i]);
+    }
+    graphics_pipeline(Pass::cliff, next[25], code[25], code[27]);
+    graphics_pipeline(Pass::cliff_shadow, next[26], code[26], code[27]);
+    graphics_pipeline(Pass::cliff_mirror, next[27], code[25], code[28]);
+    for (std::size_t i = 29; i < names.size(); ++i) {
+      next[i - 1] = compute_pipeline(names[i], code[i]);
     }
     next[13] = compute_pipeline(names[15], code[15]);
     sky_light_ = {};
@@ -396,12 +455,15 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
 void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
                                   std::span<const std::uint32_t> vertex,
                                   std::span<const std::uint32_t> fragment) const {
-  const bool shadow_only = pass == Pass::shadow || pass == Pass::grass_shadow;
+  const bool cliff =
+      pass == Pass::cliff || pass == Pass::cliff_shadow || pass == Pass::cliff_mirror;
+  const bool shadow_only =
+      pass == Pass::cliff_shadow || pass == Pass::shadow || pass == Pass::grass_shadow;
   const bool grass = pass == Pass::grass || pass == Pass::grass_shadow;
   const bool liquid = pass == Pass::lake || pass == Pass::water || pass == Pass::mist;
-  const bool main_view =
-      pass == Pass::scene || pass == Pass::river_depth || pass == Pass::grass || liquid;
-  const bool reflection = pass == Pass::reflection;
+  const bool main_view = pass == Pass::cliff || pass == Pass::scene || pass == Pass::river_depth ||
+                         pass == Pass::grass || liquid;
+  const bool reflection = pass == Pass::reflection || pass == Pass::cliff_mirror;
   if (grass && vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::grassShadow)
                          : std::span<const std::uint32_t>(spirv::grassVertex);
@@ -418,10 +480,12 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   const Shader vs(gpu.handle, vertex);
   const Shader fs(gpu.handle, fragment);
   std::array shaders{
-      vs.stage(VK_SHADER_STAGE_VERTEX_BIT, grass ? (shadow_only ? "grassShadow" : "grassVertex")
-                                                 : (shadow_only ? "shadowMain" : "vertexMain")),
-      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, pass == Pass::mist ? "mistMain"
-                                             : grass            ? "grassPixel"
+      vs.stage(VK_SHADER_STAGE_VERTEX_BIT, cliff   ? (shadow_only ? "cliffShadow" : "cliffVertex")
+                                           : grass ? (shadow_only ? "grassShadow" : "grassVertex")
+                                                   : (shadow_only ? "shadowMain" : "vertexMain")),
+      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, cliff ? (reflection ? "cliffMirror" : "cliffPixel")
+                                             : pass == Pass::mist ? "mistMain"
+                                             : grass              ? "grassPixel"
                                              : liquid
                                                  ? "waterMain"
                                                  : (reflection ? "reflectionMain" : "pixelMain"))};
@@ -454,6 +518,18 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   input.vertexAttributeDescriptionCount =
       grass ? 0U : (shadow_only ? 3U : static_cast<std::uint32_t>(attributes.size()));
   input.pVertexAttributeDescriptions = attributes.data();
+  constexpr VkVertexInputBindingDescription corner{0, sizeof(assets::Corner),
+                                                   VK_VERTEX_INPUT_RATE_VERTEX};
+  constexpr std::array<VkVertexInputAttributeDescription, 4> scan{
+      {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::Corner, position)},
+       {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(assets::Corner, normal)},
+       {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(assets::Corner, uv)},
+       {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(assets::Corner, tangent)}}};
+  if (cliff) {
+    input.pVertexBindingDescriptions = &corner;
+    input.vertexAttributeDescriptionCount = shadow_only ? 1U : 4U;
+    input.pVertexAttributeDescriptions = scan.data();
+  }
 
   auto assembly = info<VkPipelineInputAssemblyStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
@@ -467,7 +543,11 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
   raster.polygonMode = VK_POLYGON_MODE_FILL;
   raster.lineWidth = 1.0F;
-  raster.cullMode = VK_CULL_MODE_NONE;
+  // These scans are closed. Rasterize the exit surface for shadows so
+  // a simplified caster cannot self-shadow its higher-detail entrance face.
+  raster.cullMode = !cliff        ? VK_CULL_MODE_NONE
+                    : shadow_only ? VK_CULL_MODE_FRONT_BIT
+                                  : VK_CULL_MODE_BACK_BIT;
   // Mirroring the camera across the lake reverses projected winding.
   raster.frontFace = reflection ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
   VkPipelineMultisampleStateCreateInfo msaa{

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "generator": 2,
+  "seed": 6971,
+  "commands": [
+    {"schema":1,"id":"scree","op":"terrain.stroke","center_mm":[-8200,-4000],"trail_mm":[[-8200,1900]],"radius_mm":8200,"delta_mm":930,"falloff":"linear"},
+    {"schema":1,"id":"west","op":"terrain.stroke","center_mm":[-13600,-6400],"trail_mm":[[-14600,9000],[-10000,15200],[-15000,24800]],"radius_mm":7800,"delta_mm":4400,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"east","op":"terrain.stroke","center_mm":[16500,-9700],"trail_mm":[[12900,7200],[15700,11600],[11000,18200]],"radius_mm":8450,"delta_mm":6300,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"spur","op":"terrain.stroke","center_mm":[-6600,5200],"trail_mm":[[-3600,6500]],"radius_mm":4500,"delta_mm":2650,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"lip","op":"terrain.stroke","center_mm":[-2100,17600],"trail_mm":[[1100,19200]],"radius_mm":5480,"delta_mm":2820,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"saddle","op":"terrain.stroke","center_mm":[-15400,23500],"trail_mm":[[-5600,27400],[14100,26100]],"radius_mm":7500,"delta_mm":6300,"falloff":"smooth","profile":"ridge"},
+    {"schema":1,"id":"spring","op":"lake","center_mm":[1960,7180],"radius_mm":5900,"depth_mm":2650,"water_level_mm":-120,"wet_band_mm":490,"falloff":"smooth"},
+    {"schema":1,"id":"narrows","op":"lake","center_mm":[5130,12760],"radius_mm":4920,"depth_mm":1870,"water_level_mm":-120,"wet_band_mm":490,"falloff":"smooth"}
+  ]
+}
