@@ -245,7 +245,7 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
       if (scene->water_level_m) {
         row["water_level_m"] = *scene->water_level_m;
       }
-      std::size_t foam = 0, transmitted = 0, reflected = 0;
+      std::size_t foam = 0, transmitted = 0, reflected = 0, refracted_falls = 0;
       for (std::size_t i = 0; i < scene->ids.size(); ++i) {
         if (scene->ids[i] != render::water_id) {
           continue;
@@ -258,6 +258,7 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
           if (bits & (1U << 26U)) {
             if (bits & (1U << 27U)) {
               ++transmitted;
+              refracted_falls += (bits >> 24U) & 1U;
             } else if ((bits >> 31U) && ((bits >> 8U) & 255U) == 255U) {
               ++reflected;
             }
@@ -267,6 +268,7 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
       row["foam_pixels"] = foam;
       row["transmitted_pixels"] = transmitted;
       row["tir_hit_pixels"] = reflected;
+      row["refracted_falls_pixels"] = refracted_falls;
       row["falls_pixels"] = std::ranges::count(scene->ids, 9U);
       row["spray_pixels"] = std::ranges::count(scene->ids, 10U);
     }

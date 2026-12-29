@@ -301,6 +301,9 @@ void Controls::scene_bar() {
   if (button(state_.playing ? "Stopp" : "Play", 50, state_.playing)) {
     send(Action::play_stop);
   }
+  if (state_.preset == Scene::rapids && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip("Hier gibt es kein begehbares Ufer. Mit WASD frei fliegen.");
+  }
   ImGui::EndDisabled();
   ImGui::SameLine();
   constexpr std::array cameras{"Kamera 1", "Kamera 2", "Kamera 3"};
@@ -569,8 +572,7 @@ void Controls::tools() {
   }
   const bool editing = state_.preset == Scene::editor && !state_.playing;
   const bool cliffs = state_.valley || state_.preset == Scene::showcase;
-  const int camera_rows =
-      named() ? (editable() ? 246 : 211) + (cliffs ? 125 : 0) : (cliffs ? 306 : 176);
+  const int camera_rows = named() ? 211 + (cliffs ? 125 : 0) : (cliffs ? 306 : 176);
   ImGui::SetNextWindowPos({14 * scale_, (editing ? 126.F : 71.F) * scale_});
   const auto width = panel_size_.width                      ? static_cast<float>(panel_size_.width)
                      : building                             ? 232.F
@@ -608,7 +610,7 @@ void Controls::tools() {
         pending_.view = i;
       }
     }
-    if (editable()) {
+    if (!named()) {
       ImGui::BeginDisabled(state_.preview);
       if (button("Ansicht speichern", content / scale_)) {
         send(Action::save_view);
@@ -789,11 +791,13 @@ void Controls::status() {
     ImGui::SetNextWindowSize({353 * scale_, 34 * scale_});
     begin("Hinweis", flags);
     if (state_.paused) {
-      draw_text(amber, "Standbild   |   Undo und Redo aktiv");
+      draw_text(amber, named() ? "Pause · Zurück und Wiederholen aktiv"
+                               : "Standbild   |   Undo und Redo aktiv");
     } else if (state_.robot && state_.playing && state_.bend_mm > 0) {
       draw_text(mint, "Roboter   |   Steg %.1f mm", state_.bend_mm);
     } else if (state_.robot && state_.playing) {
-      draw_text(mint, "WASD · Shift Sprint · Leertaste Sprung");
+      draw_text(mint, named() ? "WASD · Umschalt sprinten · Esc lösen"
+                              : "WASD · Shift Sprint · Leertaste Sprung");
     } else if (state_.playing && state_.grass && !state_.fractures && state_.bend_mm == 0) {
       draw_text(mint, "%zu Halme   |   Spur max. %.0f mm", state_.roots, state_.max_depth_mm);
     } else if (state_.playing && has_bridge()) {

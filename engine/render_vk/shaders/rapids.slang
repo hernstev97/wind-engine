@@ -192,15 +192,31 @@ bool resolvedJet(uint cell) {
     return impacts[b] > 0 && p.volume*impacts[b] >= p.dx*p.dx*max(2*p.dx,.5*gravity*t*t);
 }
 
+// Reconstruct short gaps only between two resolved launch columns on
+// the same lip. Use the same stencil for connectivity and edge taper.
+bool connectedJet(int2 c, int2 along) {
+    uint i = indexOf(c);
+    if (resolvedJet(i)) return true;
+    [unroll] for (int side=-1; side<=1; side+=2) {
+        bool supported = false;
+        [unroll] for (int j=1; j<=4; ++j) {
+            uint k = indexOf(c+side*j*along);
+            supported = supported || (abs(ground[k].x-ground[i].x)<=.32 && resolvedJet(k));
+        }
+        if (!supported) return false;
+    }
+    return true;
+}
+
 [numthreads(128,1,1)]
 void sphSheet(uint i : SV_DispatchThreadID) {
     if(i>=p.side*p.side) return;
-    if(!resolvedJet(i)) return;
     int2 c = int2(i%p.side,i/p.side);
     float2 g = ground[i].yz;
     int2 along = abs(g.x)>abs(g.y) ? int2(0,1) : int2(1,0);
     uint next = indexOf(c+along);
-    if(next==i || !resolvedJet(next) || abs(ground[i].x-ground[next].x)>.32) return;
+    if(next==i || !connectedJet(c,along) || !connectedJet(c+along,along) ||
+       abs(ground[i].x-ground[next].x)>.32) return;
     uint dst;
     jets.InterlockedAdd(4,1,dst);
     uint address = 48+p.count*32+dst*80;
@@ -230,7 +246,7 @@ void sphSheet(uint i : SV_DispatchThreadID) {
         [unroll] for (int side=-1; side<=1; side+=2) {
             [loop] for (int d=1; d<=8; ++d) {
                 uint q = indexOf(at+side*d*along);
-                if (!resolvedJet(q) || abs(ground[q].x-ground[k].x)>.32) {
+                if (!connectedJet(at+side*d*along,along) || abs(ground[q].x-ground[k].x)>.32) {
                     // Only a bank within the support of the launch filter
                     // can anchor this edge. Keep open edges in free flight.
                     float bank = ground[indexOf(at+side*(d+5)*along)].x;

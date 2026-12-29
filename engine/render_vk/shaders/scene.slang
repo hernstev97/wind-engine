@@ -122,18 +122,24 @@ void displace(int2 at, inout Varying result) {
     // Extrapolate the fluid head over the last few cells of a convex
     // obstacle. The reconstructed head can lie above the solid sill here.
     // Avoid joining that head to the bottom of the rock with vertical fins.
-    if (terrainEnabled(1048576) && column.x > wind[2].x-.14) {
+    bool rockField = terrainEnabled(1048576);
+    float sill = rockField ? wind[2].x : 0;
+    // The pool is separate from the lip. The intervening free fall
+    // is represented by the ballistic strips, not the SWE surface.
+    bool lower = rockField && at.x>=int(w)/2 && wind[2].y < sill;
+    if (lower) sill = wind[2].y;
+    if (rockField && column.x > sill-.14) {
         float head = 0, weight = 0;
         [unroll] for (int j=-3;j<=3;++j) {
             [unroll] for (int i=-3;i<=3;++i) {
                 float2 s = shoreField.Load(int3(clamp(at+int2(i,j),0,last),0)).xy;
-                float k = s.x<=wind[2].x && s.y>0 && abs(s.x-column.x)<.8 ?
+                float k = s.x<=sill && s.y>0 && abs(s.x-column.x)<.8 ?
                           1./(1+i*i+j*j) : 0;
                 head += k*(s.x+s.y);
                 weight += k;
             }
         }
-        float blend = smoothstep(wind[2].x-.14,wind[2].x,column.x);
+        float blend = smoothstep(sill-.14,sill,column.x);
         // Do not drop a full wet column to the sill where the last
         // neighbour just leaves the support radius. Across a shallow shelf
         // the kernel already supplies a continuous free surface.
@@ -158,6 +164,20 @@ void displace(int2 at, inout Varying result) {
         float level = (l.x*l.y+r.x*r.y+b.x*b.y+t.x*t.y)/max(1,count);
         if (count > 0 && (terrainEnabled(1048576) || abs(level-column.x) < .24))
             z = min(column.x-.003,level);
+    }
+    if (lower) {
+        // Deep banks can carry a thin wet film far above the connected
+        // pool. Bound run-up by the live cross-section head instead of
+        // turning those isolated deposits into a steep second surface.
+        float head = 0, weight = 0;
+        [unroll] for (int j=-2;j<=2;++j) {
+            float2 sample = surfaceSample(int2(at.x,int(w)/2+j),last);
+            float k = sample.y*(3-abs(j));
+            head += k*sample.x;
+            weight += k;
+        }
+        float limit = weight>0 ? min(sill,head/weight+2*wind[0].z) : sill;
+        z = min(z,limit);
     }
     // Estimate a one-sided tangent at a waterfall lip. The pool across
     // the open face is not a neighbour on this surface.
@@ -253,7 +273,7 @@ void classifyEye() {
     mediumOut.Store4(16,asuint(float4(plane,turbidity)));
     if (terrainEnabled(1024)) {
         // Field surface indices immediately follow the opaque casters.
-        mediumOut.Store4(32,uint4(bounds[camera.drawCount-1].first,uint(height<0),0,0));
+        mediumOut.Store4(32,uint4(bounds[camera.drawCount-1].first,uint(height<0 || guard),0,0));
         mediumOut.Store(48,0);
     }
 }
@@ -331,7 +351,10 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
                 }
             }
             float shelf = terrainEnabled(1048576) ? smoothstep(.38,.83,bed-lowHead) : smoothstep(.04,.16,bed-lowHead);
-            result.crest.z = smoothstep(.5,1.1,length(slope))*shelf;
+            // A depth-tested tailwater surface already ends at its
+            // intersection with the bank. Bed slope there is not a lip.
+            bool pool = terrainEnabled(1048576) && at.x>=int(w)/2 && wind[2].y<wind[2].x;
+            result.crest.z = pool ? 0 : smoothstep(.5,1.1,length(slope))*shelf;
             // Carry the aeration transition upstream of an open face.
             // Distance is interpolated per fragment, including at the last edge.
             [unroll] for (int j=1; j<=6; ++j) {
@@ -361,6 +384,10 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         result.uv.y = v.position.z;
         if (terrainEnabled(16384)) result.world.z += lakeOffset(result.world.xy,v.position.z);
     } else if (localField && v.id == 9) {
+        if (terrainEnabled(1u<<31) && immersion[0].y>=0 && immersion[0].z==0) {
+            result.position = float4(0,0,-1,1);
+            return result;
+        }
         uint b = bands.Load(32)+instance*80+(v.position.x>0 ? 40 : 0);
         float4 lip = asfloat(bands.Load4(b));
         float4 section = asfloat(bands.Load4(b+16));
@@ -786,6 +813,14 @@ float4 reflectionMain(Varying input, bool frontFace : SV_IsFrontFace,
     float3 n = normalize(input.normal);
     float3 delta = mirrorEye()-input.world;
     float3 v = normalize(delta);
+    if (air && terrainEnabled(131072) && input.id==9) {
+        if (terrainEnabled(1048576) && input.tangent.z<.24) {
+            mirrorDepth = 1;
+            return 0;
+        }
+        float3 backdrop = skyIrradiance(n)*float3(.12,.16,.17)/pi;
+        return float4(sheetSurface(input,v,backdrop).direct.rgb,2);
+    }
     float wet, rock, shadow;
     Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
@@ -819,7 +854,7 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
                                 length(fwidth(input.world)));
     }
     float3 indirect = indirectBrdf(mat,input.world,v);
-    if (terrainEnabled(1048576) && input.id==6 && wet>0) {
+    if (terrainEnabled(1048576) && input.id==6 && wet>0 && nearHeight(uint2(input.position.xy))>=0) {
         float3 r = reflect(-v,mat.normal);
         float sky = smoothstep(-.17,.54,r.z);
         direct += sky*wet*fresnel(float3(.043),saturate(dot(mat.normal,v)))*

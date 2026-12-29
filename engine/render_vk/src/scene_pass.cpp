@@ -716,6 +716,10 @@ void ScenePass::render_reflection(View view, bool air) {
   } else {
     vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
   }
+  if (air && mesh_->sph && mesh_->sph->bands()) {
+    // Reuse the current solver strips in the depth-tested air hemisphere.
+    vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), 0, 1, sizeof(VkDrawIndirectCommand));
+  }
   if (mesh_->cliffs) {
     mesh_->cliffs->draw(layout_, cliff_mirror_, mesh_->vertices, mesh_->index_offset, true);
   }
@@ -1056,7 +1060,8 @@ void ScenePass::record(const Frame& frame, bool capture) {
                                          frame.contact_offset_m};
       water_->wind.upload(std::as_bytes(std::span(control)), sizeof(mapping));
       if (!frame.river_rocks.empty()) {
-        const std::array<float, 4> solid{frame.water_sill_m, 0, 0, 0};
+        const std::array<float, 4> solid{
+            frame.water_sill_m, frame.downstream_sill_m.value_or(frame.water_sill_m), 0, 0};
         water_->wind.upload(std::as_bytes(std::span(solid)), sizeof(mapping) + sizeof(control));
       }
       water_->low.z = datum - 1024;

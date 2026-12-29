@@ -196,6 +196,11 @@ movement, underwater optics and like-for-like display memory after two warm
 cycles. For river captures, `foam.png` contains the surface froth visible
 through the crest layer. The tour counts it against the water IDs, requires
 zero coverage with foam disabled and checks that it returns on reactivation.
+The air hemisphere draws the same live waterfall strips as the main view.
+An underside hit keeps water ID 2. Bit 24 in its optics marks transmitted
+sheet samples, counted separately as `refracted_falls_pixels`. The tour
+checks both pools, disables and restores the waterfall at a fixed camera,
+and rejects airborne spray on the submerged views.
 The separately linked editor probe draws ImGui without the JSON layout
 recorder and counts calls from the executable and static archives. The timed
 workload uses the same scene with a walking robot and active river, without

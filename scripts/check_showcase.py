@@ -50,6 +50,12 @@ def verify(folder, height, tour=TOUR):
             key = event["capture"]
             check(read(folder/key/"report.json") == row, f"Stale readback: {key}")
             shots[key] = row
+    if "meadow-camera" in shots:
+        # Fixed gallery views have no writable preset path, even on the editable meadow.
+        camera = frames[shots["meadow-camera"]["frame"]]
+        labels = {w["label"] for panel in camera["panels"] for w in panel["widgets"]}
+        check({"1", "2", "3", "KAMERAS"} <= labels and "Ansicht speichern" not in labels,
+              "Invalid gallery camera panel")
     cycle = ["rapids", "valley", "showcase"]
     check(switches == [*SCENES[1:], "showcase"] + cycle*5, "Incorrect scene order")
     # Two warm cycles touch both in-flight slots, all maps and UI font pages.
@@ -116,6 +122,20 @@ def verify(folder, height, tour=TOUR):
         check(counts == [shots[key]["transmitted_pixels"], shots[key]["tir_hit_pixels"]]
               and min(counts) > 10000, f"Missing Snell window or total reflection: {key}")
         optics[key] = counts
+    if "pool-off" in shots:
+        for key in ("pool", "pool-off", "pool-on", "river-pool"):
+            ids = np.fromfile(folder/key/"id.u32.bin", "<u4")
+            flags = np.fromfile(folder/key/"water-optics.u32.bin", "<u4")
+            underside = (ids == 2) & ((flags & (1 << 26)) != 0)
+            sheet = underside & ((flags & (1 << 24)) != 0)
+            count = int(sheet.sum())
+            check(not (sheet & ((flags & (1 << 27)) == 0)).any() and
+                  count == shots[key]["refracted_falls_pixels"] and
+                  (count == 0 if key == "pool-off" else count > 1000),
+                  f"Incorrect waterfall transmission: {key}")
+            check(not (ids == 10).any(), f"Airborne spray in submerged view: {key}")
+        check(shots["pool"]["camera_pose"] == shots["pool-off"]["camera_pose"] ==
+              shots["pool-on"]["camera_pose"], "Submerged control moved")
     for actor in ("showcase", "valley", "underwater", "editor"):
         start, end = shots[actor+"-start"], shots[actor+"-run"]
         check(start["playing"] and end["character"] == "robot" and
