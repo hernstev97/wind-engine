@@ -1,4 +1,5 @@
 #include "view.slang"
+#include "scattering.slang"
 #include "shadow_pcf.slang"
 #include "sky_hillaire.slang"
 #include "pbr_metallic_roughness.slang"
@@ -544,7 +545,11 @@ float shoreFilm(float3 p, out float immersed) {
 Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
-    if (terrainEnabled(1048576) && (input.id == 6 || input.id == 1)) {
+    if (input.id == 11) {
+        float3 w = n*n, p = input.world*.023;
+        float grain = dot(w,float3(field(p.yz).x,field(p.zx).x,field(p.xy).x));
+        mat.base = lerp(float3(.092,.081,.065),mat.base,smoothstep(.55,.93,n.z))*(.62+.72*grain);
+    } else if (terrainEnabled(1048576) && (input.id == 6 || input.id == 1)) {
         rock = input.id == 6 ? 1 : 0;
         if (abs(input.tangent.w)==1) {
             float3 uv = float3(input.uv,input.metal);
@@ -664,7 +669,7 @@ float3 directLight(Varying input, Material mat, float3 n, float3 v, out float sh
     shadow = sunVisibility(input.world, n);
     float3 l = camera.towardLight;
     float3 direct = directBrdf(mat,v,l);
-    direct *= shadow;
+    direct *= shadow*cloudSun(input.world);
     direct *= sunlight[9].rgb;
     // A tangent detail normal must not illuminate the back side of a solid.
     direct *= smoothstep(-.02, .04, dot(n,l));

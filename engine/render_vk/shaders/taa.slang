@@ -1,6 +1,3 @@
-#include "srgb.slang"
-#include "tonemap_agx.slang"
-
 struct Reprojection {
     float4 x, y, z;
     float nearClip, farClip;
@@ -12,12 +9,18 @@ bool enabled(uint flag) { return (camera.features & flag) != 0; }
 
 [[vk::binding(13,0)]] Texture2D<float> depthBuffer;
 [[vk::binding(8,0)]] SamplerState linearSampler;
-[[vk::binding(19,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> finalColor;
+[[vk::binding(63,0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> lensInput;
 
 [[vk::binding(39,0)]] Texture2D<float4> history;
 [[vk::binding(40,0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> nextHistory;
 [[vk::binding(41,0)]] Texture2D<float4> current;
 [[vk::binding(42,0)]] Texture2D<uint> objectId;
+
+// Exact integer history, always point sampled. FP16 alpha is exclusively
+// positive metric depth, including on moving surfaces and blades.
+[[vk::binding(54,0)]] Texture2D<uint> previousClass;
+[[vk::binding(55,0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> nextClass;
+static const uint stableTag = 0, grassTag = 1, sprayTag = 2, liquidTag = 3, movingTag = 4;
 
 float3 toYCoCg(float3 c) {
     return float3(dot(c,float3(.25,.5,.25)), .5*(c.r-c.b), .5*c.g-.25*(c.r+c.b));
@@ -94,8 +97,10 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     float3 detail = 0;
     // Spray is a translucent moving layer. Reject its footprint on both
     // arrival and departure, even when the underlying surface is water.
-    const float sprayTag = -1024, liquidTag = -2048;
-    float tagOut = reactive ? (spray ? sprayTag : liquid ? liquidTag : -4096) : (grass ? -z : z);
+    uint tagOut = reactive ? (spray ? sprayTag : liquid ? liquidTag : movingTag)
+                           : (grass ? grassTag : stableTag);
+    uint prior = 7; // No usable history coordinate.
+    bool accepted = false;
     uint kind = surfaceClass(id);
     bool resolved = enabled(4096) && !enabled(8192);
     if (enabled(1024) && enabled(4096) && enabled(8192) &&
@@ -112,6 +117,8 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         float3 fresh = max(0,color + limitedSlope(left,color,right)*offset.x
                                    + limitedSlope(bottom,color,top)*offset.y);
         float4 old = history[at];
+        uint tag = previousClass[at]&7;
+        prior = tag;
         uint4 neighbours = uint4(surfaceClass(objectId[l]),surfaceClass(objectId[r]),
                                  surfaceClass(objectId[b]),surfaceClass(objectId[t]));
         bool edge = any(neighbours != kind);
@@ -131,20 +138,21 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
             hi = max(hi,sample);
         }
         float3 clipped = max(0,fromYCoCg(clamp(toYCoCg(old.rgb),lo,hi)));
-        bool boundary = edge || liquid != (old.a == liquidTag);
-        bool valid = old.a == liquidTag || old.a > 0;
+        bool boundary = edge || liquid != (tag == liquidTag);
+        bool valid = tag == liquidTag || tag == stableTag;
         if (valid && !spray) {
+            accepted = true;
             // Integrate subpixel silhouettes, but keep the rapidly changing
             // radiance inside the water close to the latest observation.
             color = coverageMix(boundary ? color : fresh,clipped,
                                 boundary ? .9 : (liquid ? .22 : .8));
         } else if (!spray) color = fresh;
-        if (valid || old.a == sprayTag) {
+        if (valid || tag == sprayTag) {
             // A two-sample box cancels alternating jitter even when an
             // entire neighbourhood changes together. Apply it only to the
             // display, never to the feedback buffer. Clip departed spray
             // against the newly exposed solid before averaging radiance.
-            bool exposed = old.a == sprayTag && !spray && !liquid;
+            bool exposed = tag == sprayTag && !spray && !liquid;
             detail = .5*((exposed ? clipped : old.rgb)-color);
             if (enabled(16384)) {
                 if (water && !boundary && valid) {
@@ -163,7 +171,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                     float limit = max(glint,smoothstep(.22,.62,variation));
                     float3 fine = centre*clamp(.82*contrast,-.22,.22);
                     detail += lerp(fine,.32*(min(mean,centre*2)-centre),limit);
-                } else if (spray || old.a==sprayTag) {
+                } else if (spray || tag==sprayTag) {
                     // A translucent fragment can straddle a rock silhouette.
                     // Estimate its coverage from the current footprint. Do
                     // not feed any departed droplet into exposed rock.
@@ -198,13 +206,15 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     } else if (enabled(1024) && !reactive) {
         // Both history and output use the unjittered pixel centre.
         float4 old;
-        float tag, prevZ;
+        float depth, prevZ;
+        uint tag;
         bool inside;
         if (enabled(4096)) {
             // Held frames use one nonzero Catmull-Rom tap. Apply the
             // same one-texel guard without reconstructing the projection.
             old = history[at];
-            tag = old.a;
+            depth = old.a;
+            tag = previousClass[at]&7;
             prevZ = z;
             inside = z > camera.nearClip && all(at >= 1) && all(at+2 < imageSize());
         } else {
@@ -221,7 +231,9 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
             if (any(safe < 3*border) || any(safe >= 1-3*border))
                 old = history.SampleLevel(linearSampler,safe,0);
             else old = historyAt(safe);
-            tag = history[int2(safe*float2(imageSize()))].a;
+            int2 nearest = int2(safe*float2(imageSize()));
+            depth = history[nearest].a;
+            tag = previousClass[nearest]&7;
         }
         float3 mean = 0, moment = 0;
         float3 left = 0, right = 0, bottom = 0, top = 0;
@@ -252,10 +264,12 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         }
         // Sample-zero depth flips between thin blades and their background.
         // Do not mistake these coverage changes for a moving rigid object.
-        bool foliage = grass || tag < 0;
-        bool valid = tag > -camera.farClip-1 && old.a >= -camera.farClip &&
-                     (foliage || abs(tag-prevZ) < max(.035,.025*prevZ));
+        bool foliage = grass || tag == grassTag;
+        bool valid = (tag == stableTag || tag == grassTag) &&
+                     (foliage || abs(depth-prevZ) < max(.035,.025*prevZ));
+        if (inside) prior = tag;
         if (inside && valid) {
+            accepted = true;
             color = lerp(fresh,max(0,clipped),foliage ? .9 : .78);
             // Bound the negative sharpening lobe against the centre, too.
             // Specular neighbours may be orders of magnitude brighter.
@@ -263,7 +277,9 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         } else color = fresh;
     }
     // Never feed sharpened values or display-referred colours back.
-    nextHistory[at] = float4(color,tagOut);
-    float3 hdr = max(0,color+detail);
-    finalColor[at] = float4(enabled(16) ? agx(hdr) : srgb(hdr),1);
+    nextHistory[at] = float4(color,z);
+    // A synchronized readback can audit the exact reprojection decision.
+    // Upper bits are diagnostics and must never propagate into classification.
+    nextClass[at] = tagOut | (prior<<3) | (accepted ? 64 : 0);
+    lensInput[at] = float4(clamp(color+detail,0,65504),1);
 }

@@ -236,7 +236,15 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         if(opacity<.0007) { mask=0; return (Output)0; }
         float3 light = skyIrradiance(zenith)+sunlight[9].rgb*saturate(camera.towardLight.z);
         Output o = (Output)0;
-        o.direct = float4(float3(.64,.77,.8)*light/pi,opacity);
+        float3 scatter = float3(.64,.77,.8)*light/pi;
+        if (terrainEnabled(1u<<25)) {
+            // Evaluate at the droplet, before the hardware depth test and
+            // source-alpha blend. Use the same soft bed intersection as mist.
+            float mu = dot(normalize(input.world-camera.eye),camera.towardLight);
+            float sun = coarseVisibility(input.world)*cloudSun(input.world);
+            scatter += sunlight[9].rgb*sun*phaseHG(mu,.53)*lerp(1.1,2.1,mist);
+        }
+        o.direct = float4(scatter,opacity);
         o.id = 10;
         return o;
     }

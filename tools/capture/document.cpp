@@ -280,6 +280,18 @@ Status Session::input(const Input& event) {
   case Action::toggle_contacts:
     config.effects.contacts = !config.effects.contacts;
     break;
+  case Action::toggle_fog:
+    config.effects.fog = !config.effects.fog;
+    break;
+  case Action::toggle_clouds:
+    config.effects.clouds = !config.effects.clouds;
+    break;
+  case Action::toggle_bloom:
+    config.effects.bloom = !config.effects.bloom;
+    break;
+  case Action::toggle_auto_exposure:
+    config.effects.auto_exposure = !config.effects.auto_exposure;
+    break;
   case Action::toggle_gi:
     config.effects.gi = !config.effects.gi;
     break;
@@ -424,10 +436,7 @@ void Session::sync_ui() {
                      preview.pose.body.tick,
                      world->snapshot()->playing,
                      config.shadows,
-                     config.effects.gtao,
-                     config.effects.gi,
-                     config.effects.csm,
-                     config.effects.contacts,
+                     config.effects,
                      paused,
                      draft != nullptr,
                      !config.ipc.empty(),

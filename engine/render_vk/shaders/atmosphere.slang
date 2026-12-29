@@ -1,0 +1,50 @@
+#include "view.slang"
+#include "sky_hillaire.slang"
+#include "shadow_pcf.slang"
+#include "scattering.slang"
+
+[[vk::binding(56,0)]] [[vk::image_format("rgba16f")]] RWTexture3D<float4> integrated;
+
+// Cumulative in-scatter and transmittance at logarithmic slice boundaries.
+// The entire frustum is integrated independently of surface silhouettes.
+// Only the final lookup uses opaque/water depth, never a neighbour's depth.
+[shader("compute")]
+[numthreads(8,8,1)]
+void fogMain(uint2 at : SV_DispatchThreadID) {
+    uint w,h,layers;
+    integrated.GetDimensions(w,h,layers);
+    if (any(at>=uint2(w,h))) return;
+    float2 ndc = 2*(float2(at)+.5)/float2(w,h)-1;
+    float3 ray = camera.forward + (ndc.x/camera.scaleX)*camera.right
+                                - (ndc.y/camera.scaleY)*camera.up;
+    float rayLength = length(ray);
+    float mu = dot(ray/rayLength,camera.towardLight);
+    float3 sun = sunlight[9].rgb;
+    float3 ambient = enabled(4) ? max(0,sunlight[0].rgb*(.282095/pi)) : 0;
+    float3 blue = ambient*float3(.46,.79,1.27)+sun*betaR*(3*(1+mu*mu)/(16*pi))*7;
+    float3 mie = sun*phaseHG(mu,.59);
+    float transmission = 1;
+    float3 inscatter = 0;
+    float last = 0;
+    integrated[uint3(at,0)] = float4(0,0,0,1);
+    float stride = log2(1+camera.farClip)/(layers-1);
+    [loop] for (uint z=1;z<layers;++z) {
+        float end = exp2(z*stride)-1;
+        float mid = (last+end)*.5;
+        float3 p = camera.eye+ray*mid;
+        float ds = (end-last)*rayLength;
+        float low = exp2(-max(p.z,0)*.20);
+        float mist = .0038*low*exp2(-mid*.022);
+        float aerial = .00046*exp2(-max(p.z,0)*.0015);
+        float extinction = (mist+aerial)*smoothstep(1.0,5.0,mid*rayLength);
+        float visibility = mid < 64 ? coarseVisibility(p) : 1;
+        float light = visibility*cloudSun(p);
+        float3 source = lerp(blue + .09*mie*light, ambient*.70 + mie*.68*light,
+                             mist/max(1e-8,mist+aerial));
+        float absorb = 1-exp(-extinction*ds);
+        inscatter += transmission*absorb*source;
+        transmission *= 1-absorb;
+        integrated[uint3(at,z)] = float4(inscatter,transmission);
+        last = end;
+    }
+}

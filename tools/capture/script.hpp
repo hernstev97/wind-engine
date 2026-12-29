@@ -50,7 +50,7 @@ private:
   [[nodiscard]] std::optional<Step> read_step();
   void target(Step& step, const Layout& layout);
   [[nodiscard]] Json receipt(const Step& step, const Session& session,
-                             const world::Snapshot& visible);
+                             const world::Snapshot& visible, const render::Readback* scene);
   void fail(std::string code, std::string why);
   [[nodiscard]] bool end_step() const;
 

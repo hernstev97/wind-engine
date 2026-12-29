@@ -46,6 +46,15 @@ struct ScenePass final {
   Image shadow, sky, contacts, visibility, final_color, lighting, radiance;
   Buffer coefficients;
   Buffer staging;
+  Image froxels, bloom, stabilized;
+  Buffer exposure, meter_readback;
+  static constexpr VkExtent2D fog_grid{160, 90};
+  static constexpr unsigned fog_slices = 48;
+  static constexpr unsigned bloom_levels = 4;
+  bool adapted_{};
+  Effects captured_{};
+  void optics(const Frame& frame, bool capture);
+  void read_optics(const Effects& effects);
 
 private:
   VkExtent2D extent{}, mirror_extent{};
@@ -77,7 +86,8 @@ private:
     std::unique_ptr<GrassBuffers> grass;
     VkDeviceSize index_offset{};
     std::uint32_t draw_count{}, caster_indices{}, caster_draws{}, ball_draw{};
-    bool crests{}, water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{}, draw_robot{};
+    bool horizon{}, crests{}, water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{},
+        draw_robot{};
     Vec3 water_low{}, water_high{};
     std::optional<float> static_height;
     std::optional<float> mirror_level;
@@ -107,8 +117,8 @@ private:
     Image color, depth;
   };
   struct Resources {
-    explicit Resources(Device& device) : depth(device), history(device) {}
-    Image depth, history;
+    explicit Resources(Device& device) : depth(device), history(device), classes(device) {}
+    Image depth, history, classes;
     std::unique_ptr<Mesh> mesh;
     std::unique_ptr<Mirror> mirror;
     std::unique_ptr<Water> water;
@@ -154,7 +164,7 @@ private:
   std::unique_ptr<Materials> materials_;
   Vec3 sky_light_{};
   bool scan_ground_{};
-  VkSampler sampler_{}, linear_{};
+  VkSampler sampler_{}, linear_{}, clamp_{};
   VkDescriptorSetLayout bindings_{};
   VkDescriptorPool pool_{};
   VkPipelineLayout layout_{};
@@ -163,10 +173,12 @@ private:
       gi_resolve_{}, composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{},
       grass_compact_{};
 
+  VkPipeline fog_{}, down_{}, up_{}, meter_{}, display_{};
+
   void load_materials();
   void upload_materials() const;
   void lighting_tables(const View& view);
-  void post_process(bool gtao, bool gi, bool contacts_enabled);
+  void post_process(const Frame& frame, bool contacts_enabled, bool capture);
   void create_bounce(Mesh& mesh);
   void dispatch(VkPipeline pipeline, std::uint32_t x, std::uint32_t y) const;
   [[nodiscard]] VkPipeline compute_pipeline(const char* name,

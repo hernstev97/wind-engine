@@ -82,7 +82,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   render::Readback first, last;
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   Series grass_cull{}, grass_draw{}, grass{};
-  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, bounce{}, contacts{},
+  Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, bounce{}, contacts{}, fog{},
       upload{};
   Series ball_x{}, ball_y{}, ground_impulse{};
   std::array<std::uint32_t, lap * runs> drawn{};
@@ -115,6 +115,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     resolve[i] = metrics.resolve_ms;
     bounce[i] = metrics.gi_ms;
     contacts[i] = metrics.contact_ms;
+    fog[i] = metrics.fog_ms;
     resolve_display[i] = metrics.resolve_display_ms;
     main_view[i] = metrics.pass_ms[3] + metrics.pass_ms[4];
     post[i] = metrics.pass_ms[5] + metrics.pass_ms[6];
@@ -241,12 +242,14 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   active(changed > 200 && metrics.memory_budget_ext);
   Json result{{"width", 1920},
               {"height", 1080},
+              {"binary", binary_hash()},
               {"warmup", lap},
               {robot ? "robot_pixels" : "ball_pixels", {visible, final_visible}},
               {robot ? "changed_robot_pixels" : "changed_ball_pixels", changed},
               {"displacement_m", distance(frame.ball.center, origin)},
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
+  add_optics(result, last);
   if (counter) {
     result["heap"] = {
         {"setup_calls", setup_calls}, {"steady_calls", allocated}, {"frames", sampled}};
@@ -317,6 +320,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     }
     result["gi_ms"] = bounce;
     result["contact_ms"] = contacts;
+    result["fog_ms"] = fog;
+    result["fog_p95_ms"] = percentile(fog, 95);
     result["gi_p95_ms"] = percentile(bounce, 95);
     if (frame.effects.taa) {
       // Subinterval of composite (includes the display transform), never add twice.

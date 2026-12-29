@@ -12,6 +12,7 @@ from bench_capture import p95
 from editor_asset import replace
 from editor_window import (CLOCK, EXAMPLE, POND, Editor, changed, check, decoded, ms, safe_gpu,
                            save, sha)
+from gpu_timing import FOG_P95_LIMIT, partition
 from post_budget import P50_LIMIT, P95_LIMIT, post_median
 from terrain_pixels import planes
 from verify_gpu import Proof as CaptureProof
@@ -183,8 +184,8 @@ def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
     for name, times in passes.items():
         check(len(times) == 1800 and min(times) >= 0 and all(map(math.isfinite, times)) and
               p95(times) == metrics["passes_p95_ms"][name], f"Invalid {name} timings")
-    # GI sits between GTAO and composite. It is included in the direct frame
-    # timestamp but has its own budget, independent of the legacy post pair.
+    # GI, contacts and fog sit between GTAO and composite. Only GTAO and
+    # composite (including bloom, exposure and display) are charged to post.
     gi = np.asarray(metrics["gi_ms"])
     check(gi.shape == (1800,) and np.isfinite(gi).all() and
           (np.all(gi > 0) if report["gi"] else np.all(gi == 0)) and
@@ -194,8 +195,8 @@ def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
           (np.all(contacts > 0) if report["contact_shadows"] else np.all(contacts == 0)),
           "Invalid contact timing")
     check(p95(contacts + passes["shadows"]) <= 1.2, "Exceeded combined shadow budget")
-    check(np.allclose(np.sum(list(passes.values()), axis=0) + gi + contacts, metrics["gpu_ms"], rtol=0, atol=1e-8),
-          "GPU timestamps do not account for the entire frame")
+    fog = partition(metrics["gpu_ms"], [*passes.values(), gi, contacts], metrics["fog_ms"], report["fog"])
+    check(fog == metrics["fog_p95_ms"] <= FOG_P95_LIMIT, f"Invalid or over-budget fog P95: {fog} ms")
     for name, first, second in (("water", "reflection", "water"), ("main_view", "water", "scene"),
                                 ("post", "gtao", "composite")):
         times = np.add(passes[first], passes[second])

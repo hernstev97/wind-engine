@@ -349,6 +349,48 @@ struct Builder {
   }
 };
 
+// Distant, non-interactive scenery. A closed radial strip gives both ranges
+// true parallax, occlusion and depth without reading a simulation heightfield.
+std::vector<std::uint32_t> mountain_ranges(Builder& builder) {
+  constexpr unsigned sectors = 1024, bands = 24;
+  std::vector<std::uint32_t> corners;
+  builder.id = 11;
+  builder.origin = {};
+  builder.moving = false;
+  builder.first = static_cast<unsigned>(builder.scene.vertices.size());
+  for (const bool far : {false, true}) {
+    const auto offset = static_cast<unsigned>(builder.scene.vertices.size()) - builder.first;
+    const auto point = [far](float a, float t) {
+      const auto ridge = a + (far ? 1.71F : 0.F) + .051F * std::sin(7 * a + 3 * t);
+      const float peaks =
+          .125F + .040F * std::sin(6 * ridge + 2 * t) + .024F * std::cos(16 * ridge - 4 * t) +
+          .012F * std::cos(37 * ridge + 6 * t) + .006F * std::sin(73 * ridge - 12 * t) +
+          .0026F * std::sin(173 * ridge + 21 * t) + .001F * std::sin(353 * ridge - 37 * t);
+      const float r = (far ? 2240.F : 1090.F) * (1 + .46F * t + .043F * std::sin(11 * a));
+      const float z = (far ? 1.53F : .84F) * peaks * std::sin(1.59F * t) - .56F * (1 - t) * (1 - t);
+      return Vec3{r * std::cos(a), r * std::sin(a), z * r};
+    };
+    for (unsigned j = 0; j <= bands; ++j) {
+      const float t = static_cast<float>(j) / bands;
+      for (unsigned i = 0; i < sectors; ++i) {
+        const float a = tau * static_cast<float>(i) / sectors;
+        const auto p = point(a, t);
+        const auto n = unit(cross(point(a, t + .005F) - point(a, t - .005F),
+                                  point(a + .002F, t) - point(a - .002F, t)));
+        builder.add(p, n, {{.045F, .070F, .050F}, .92F});
+        if (j != 0) {
+          const auto left = offset + (j - 1) * sectors + i;
+          const auto right = offset + (j - 1) * sectors + (i + 1) % sectors;
+          corners.insert(corners.end(),
+                         {left, left + sectors, right, right, left + sectors, right + sectors});
+        }
+      }
+    }
+  }
+  builder.end_draw({}, 3600);
+  return corners;
+}
+
 } // namespace
 
 Geometry geometry(const Frame& data, const assets::Scan* scan,
@@ -468,6 +510,11 @@ Geometry geometry(const Frame& data, const assets::Scan* scan,
       builder.survey_marker(placement.prefab == "beacon");
     }
   }
+  const auto distant_draw = builder.scene.draws.size();
+  std::vector<std::uint32_t> distant;
+  if (data.effects.horizon) {
+    distant = mountain_ranges(builder);
+  }
   const auto robot_draw = builder.scene.draws.size();
   const bool show_robot = data.robot.asset && data.effects.draw_robot;
   if (show_robot) {
@@ -554,6 +601,8 @@ Geometry geometry(const Frame& data, const assets::Scan* scan,
       }
     } else if (i - snapshot.chunks.size() < rock_indices.size()) {
       std::ranges::for_each(rock_indices[i - snapshot.chunks.size()], corner);
+    } else if (data.effects.horizon && i == distant_draw) {
+      std::ranges::for_each(distant, corner);
     } else if (show_robot && i == robot_draw) {
       std::ranges::for_each(data.robot.asset->indices, corner);
     } else {
@@ -634,7 +683,10 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
       (frame_data.rapids.foam ? 65536U : 0U) | (frame_data.rapids.falls ? 131072U : 0U) |
       (frame_data.rapids.sediment > 0 ? 262144U : 0U) |
       (frame_data.rapids.uniform_sediment ? 524288U : 0U) |
-      (!frame_data.river_rocks.empty() ? 1048576U : 0U);
+      (!frame_data.river_rocks.empty() ? 1048576U : 0U) | (effects.fog ? 1U << 21U : 0U) |
+      (effects.fog && effects.clouds ? 1U << 22U : 0U) | (effects.bloom ? 1U << 23U : 0U) |
+      (effects.auto_exposure ? 1U << 24U : 0U) |
+      (effects.fog && effects.spray_light ? 1U << 25U : 0U) | (effects.horizon ? 1U << 26U : 0U);
   const auto elevation = effects.sun_elevation_deg * tau / 360.0F;
   const Vec3 toward_light{-.8F * std::cos(elevation), -.6F * std::cos(elevation),
                           std::sin(elevation)};
@@ -651,7 +703,7 @@ View view_constants(const Frame& frame_data, std::uint32_t draw_count, bool reli
           sy,
           forward,
           near_m,
-          far_m,
+          effects.horizon ? horizon_m : far_m,
           draw_count,
           frame_data.shadows ? 1U | (effects.csm ? 2U : 0U) | (effects.contacts ? 4U : 0U) |
                                    (effects.csm && effects.pcss ? 16U : 0U)

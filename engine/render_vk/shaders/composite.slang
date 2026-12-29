@@ -15,6 +15,9 @@
 
 // Trace toward the sun in camera space. A foreground depth discontinuity
 // is not a hit unless the sampled surface actually lies inside the slab.
+[[vk::binding(57,0)]] Texture3D<float4> integrated;
+[[vk::binding(58,0)]] SamplerState postSampler;
+
 float contactVisibility(int2 at) {
     float z = distanceAt(at);
     float4 surface = geometryBuffer[at];
@@ -127,7 +130,16 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         }
     }
     float3 ray = rayAt(int2(at));
-    if (terrainEnabled(1) && enabled(4)) {
+    if (terrainEnabled(1u<<21) && coverage > 0) {
+        float z = distanceAt(int2(at));
+        float2 uv = (float2(at)+.5-jitterPixels())/float2(imageSize());
+        float slice = saturate(log2(1+z)/log2(1+camera.farClip));
+        uint w,h,layers;
+        integrated.GetDimensions(w,h,layers);
+        float4 air = integrated.SampleLevel(postSampler,float3(uv,(.5+slice*(layers-1))/layers),0);
+        hdr = hdr*air.a+coverage*air.rgb;
+    }
+    if (terrainEnabled(1) && enabled(4) && !terrainEnabled(1u<<26)) {
         // The finite patch ends before the geometric horizon. Fade its outer
         // apron into horizon radiance from the same sky LUT, in linear light.
         float2 p = camera.eye.xy + ray.xy * distanceAt(int2(at));
@@ -140,8 +152,9 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
             if (coverage < 1) hdr += (1-coverage) * (ray.z > 0 ? atmosphere(direction) : air);
         }
     } else if (coverage < 1) hdr += (1-coverage) * atmosphere(normalize(ray));
-    if (enabled(64 | 512)) sceneRadiance[at] = float4(hdr,coverage);
-    if (enabled(512)) return; // taaMain owns the display transform.
+    bool deferred = enabled(512) || terrainEnabled((1u<<23)|(1u<<24));
+    if (enabled(64) || deferred) sceneRadiance[at] = float4(hdr,coverage);
+    if (deferred) return; // taaMain or displayMain owns the display transform.
     float3 displayed = enabled(16) ? agx(hdr) : srgb(hdr);
     finalColor[at] = float4(displayed,1);
 }

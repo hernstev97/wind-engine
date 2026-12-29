@@ -57,7 +57,7 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
     } else if (event.action == Action::toggle_gpu && !paused) {
       brush.reset();
       sync_ui();
-      capture(renderer, selected, Capture::freeze);
+      capture(renderer, selected, Capture::freeze, 0.F);
       frozen = std::move(shots.back());
       shots.pop_back();
       visible = world->snapshot();
@@ -119,6 +119,13 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
         fraction -= elapsed;
       }
     }
+    // Exposure follows the camera even in an unplayed draft. A fixed script
+    // produces 30 images per second regardless of render or readback cost.
+    const float exposure_dt_s =
+        frame == 1 || config.tick || config.freeze || was_paused ? 0.F
+        : script && !script->live()
+            ? 1.F / 30.F
+            : std::clamp(std::chrono::duration<float>(now - previous).count(), 0.F, .1F);
     previous = now;
     sync_ui();
     const bool last = quit || frame == config.frames || (script && script->done());
@@ -136,7 +143,8 @@ void Session::window_loop(render::Renderer& renderer, std::optional<platform::Gp
       capture(renderer, selected,
               planes       ? Capture::editor_planes
               : save_scene ? Capture::scene
-                           : Capture::display);
+                           : Capture::display,
+              exposure_dt_s);
       if (prior_count != reload_count && prior_count < reload_usage.size()) {
         reload_usage[prior_count] = metrics.vram_used_bytes;
       }

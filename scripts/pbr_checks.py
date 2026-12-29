@@ -15,6 +15,18 @@ RAW = {"depth.f32.bin", "id.u32.bin", "hdr.rgba16f.bin"}
 EFFECTS = ("gtao", "shadows", "sky", "agx", "normal_maps", "specular")
 
 
+def fixed_lighting(report):
+    """The measured WIND-2 target excludes later light transport and lens effects."""
+    check(all(report[key] is False for key in ("gi", "fog", "clouds", "bloom", "auto_exposure")),
+          "Calibration must use fixed lighting")
+    check(report["views"], "Missing calibration views")
+    for view in report["views"]:
+        check(all(type(view[key]) is int and view[key] == 0 for key in
+                  ("gi_pixels", "fog_froxels", "bloom_levels", "exposure_samples")) and
+              type(view["exposure"]) in (int, float) and view["exposure"] == 1,
+              "Unexpected light transport or exposure in calibration")
+
+
 def hdr(folder):
     raw = np.fromfile(folder / "hdr.rgba16f.bin", "<f2")
     check(raw.size == 4 * math.prod(SIZE), "Invalid FP16 plane")
