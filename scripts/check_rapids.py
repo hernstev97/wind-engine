@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from gpu_timing import FOG_P95_LIMIT, partition
 from post_budget import P50_LIMIT, P95_LIMIT, post_median
 from setup_deps import require
 from wind_eyes import shimmer, heatmap
@@ -310,6 +311,11 @@ def performance(path):
     contacts = np.asarray(r["contact_ms"])
     require(contacts.shape == gi.shape and np.isfinite(contacts).all() and (contacts > 0).all(),
             "Inactive or incomplete contact pass")
+    # Water already includes SPH, snapshot, surface and reflection. Include
+    # only the remainder of cull, and count the full-frame resolve once.
+    fog = partition(samples[:, 1], [r["cull_ms"], r["resolve_ms"], gi, contacts,
+                                    *samples[:, [2, 3, 6, 7]].T], r["fog_ms"], r["fog"])
+    scene = float(np.sort(samples[:, 6] + r["resolve_ms"])[1709])
     combined = float(np.sort(contacts + samples[:, 7])[1709])
     gi_p95 = float(np.sort(gi)[1709])
     post = r["post_breakdown_ms"]
@@ -323,10 +329,12 @@ def performance(path):
          for name, a in zip(limits, samples.T)}
     result = {k: r[k] for k in ("fps", "headroom", "heap", "peak_bytes", "active_bands", "active_foam")}
     spikes = int((samples[:, 0] > 33.33).sum())
-    passed = (combined <= 1.2 and gi_p95 <= 1.2 and median_ms <= P50_LIMIT and
+    passed = (combined <= 1.2 and gi_p95 <= 1.2 and fog <= FOG_P95_LIMIT and
+              scene <= 1.8 and median_ms <= P50_LIMIT and
               all(p[k] <= v for k, v in limits.items()) and spikes < 2 and r["fps"] >= 100 and
               r["heap"] == 0 and r["headroom"] >= 2**30 and r["peak_bytes"] <= 4*2**30)
-    return dict(**result, **p, post_p50_ms=median_ms, shadow_contact_ms=combined, gi_ms=gi_p95, spikes=spikes, passed=passed)
+    return dict(**result, **p, scene_ms=scene, post_p50_ms=median_ms, shadow_contact_ms=combined,
+                gi_ms=gi_p95, fog_ms=fog, spikes=spikes, passed=passed)
 
 
 def main():

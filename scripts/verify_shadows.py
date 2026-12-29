@@ -18,6 +18,9 @@ def collect(root):
     binaries = Path("build/release/bin")
     env = dict(os.environ, VK_LAYER_PATH=str(Path(".cache/deps/validation/share/vulkan/explicit_layer.d").resolve()))
     events = []
+    # Isolate single-pixel contacts. Bloom spreads their contribution to
+    # neighbours and temporal metering would move the entire comparison.
+    fixed = ("--no-bloom", "--no-auto-exposure")
 
     def run(*args, expected=0):
         command = list(map(str, args))
@@ -28,7 +31,7 @@ def collect(root):
 
     def capture(label, scene, views, *args):
         run(binaries/"rendercheck", "capture", scene, "--views", views, "--tick", 0,
-            "--validate", "--out", root/label, *args)
+            "--validate", "--out", root/label, *fixed, *args)
 
     scene = root/"scene.json"
     run(binaries/"worldctl", "apply", "examples/robot/scene.json", examples/"granite.json", "--out", scene)
@@ -56,7 +59,7 @@ def collect(root):
     capture("distance", scene, examples/"distance.json", "--character", "robot", "--grass",
             "--sun-deg", 38, "--sequence", 121)
     for mode, name in (("gravel", "gravel"), ("gi-pair", "river-pair")):
-        run(binaries/"rendercheck", "rapids", "--headless", mode, root/name)
+        run(binaries/"rendercheck", "rapids", "--headless", mode, root/name, *fixed)
     capture("grass", "examples/robot/scene.json", "examples/robot/views.json", "--character", "robot", "--grass")
     held = json.loads((examples/"orbit.json").read_text())
     held["views"][1] = held["views"][0]
@@ -64,7 +67,7 @@ def collect(root):
     capture("still", scene, root/"still.json", "--character", "robot", "--sequence", 16)
     run(binaries/"wind_editor", scene, "--views", examples/"orbit.json", "--character", "robot",
         "--height", 1080, "--headless", "--validate", "--tick", 0,
-        "--script", examples/"editor.json", "--out", root/"editor")
+        "--script", examples/"editor.json", "--out", root/"editor", *fixed)
     for a, b in (("before", "after"), ("pcss", "after"), ("fixed", "test")):
         run(sys.executable, "scripts/inspect_diff.py", root/a/"view-0/rgb.png", root/b/"view-0/rgb.png",
             "--montage", "--out", root/("diff-"+a), expected=3)

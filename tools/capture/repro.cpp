@@ -49,7 +49,7 @@ Status Session::repro() {
             {"last_input", last_command},
             {"diagnostic", diagnostic}};
   for (const auto& camera : cameras) {
-    data["cameras"].push_back(pose(camera));
+    data["cameras"].push_back(pose(camera, config.far_clip()));
   }
   if (preview.robot()) {
     if (preview.history().size() != motion_tick) {

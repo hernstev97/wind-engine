@@ -271,7 +271,7 @@ class Proof:
                     "--out", inactive, expected=3, code="INACTIVE_MOTION", label="OCCLUDED")
         check(not inactive.exists(), "Hidden frame published")
 
-    def playback(self):
+    def playback(self, *flags):
         from window_probe import Window
 
         # The first generated ID is already in use. Compare the three real keyboard
@@ -293,7 +293,7 @@ class Proof:
             revisions.append(result["world_hash"])
             state = saved
         check(revisions[0] == revisions[2] != revisions[1], "CLI redo lost the stop command")
-        command = [self.bin / "wind_editor", source, "--validate", "--frames", "600"]
+        command = [self.bin / "wind_editor", source, "--validate", "--frames", "600", *flags]
         start = time.perf_counter_ns()
         with subprocess.Popen(command, env=require_nested(self.env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               text=True) as editor:
@@ -507,7 +507,7 @@ class Proof:
             record(self.bin, self.out / "motion", self.env)
         self.negative()
         reference = self.feedback()
-        self.playback()
+        self.playback("--no-auto-exposure")
         draws = self.culling()
         changes = self.shadow_toggle(reference)
         check(self.binaries == {name: sha(self.bin / name) for name in self.binaries},

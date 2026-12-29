@@ -33,6 +33,7 @@ surfaces. Keep low-poly heightfield blocks and proxy shapes out of beauty views.
 | Terrain, bridge, rock, sphere/robot & direct lighting | 1.8 ms |
 | Compute grass (wind + persistent trails) | 1.8 ms |
 | Static lake & sky (WIND-9) | 1.0 ms |
+| Integrated atmospheric volume (WIND-29, inside total) | 0.8 ms |
 | Post-processing & output | P50 ≤ 0.700 ms **and** P95 ≤ 1.100 ms |
 | Unallocated reserve | 1.0 ms |
 | **Total (direct GPU timestamp)** | **8.0 ms** |
@@ -46,6 +47,37 @@ P95 (sample 1,710) independently limits the tail. Both limits are hard.
 Keep all 1,800 measurements, including interruptions. Do not pause host
 processes, subtract delays or pool launches. The direct frame budget and
 all other pass limits remain unchanged.
+
+WIND-29 records `fog_ms` separately. Its P95 ceiling is **0.8 ms**. There is
+no additional frame allowance. Use `scripts/bench_atmosphere.py --out runs/optics-bench`
+for the validation probe, motion and scene checks, three validated routes
+and nine measured launches in full, rapids, meadow order. Recompute from
+the saved reports with `--check runs/optics-bench`. All launches must pass
+both post limits, all pass budgets, the allocation and VRAM checks and the
+direct frame limits individually. Reconcile all 1,800 timestamp sums per
+launch with `gpu_ms` to 1e-8 ms before ranking.
+
+| GPU queries in submission order | Charge |
+| --- | --- |
+| 0 → 1 | Preparation, including any particle update or field upload |
+| 1 → 11 → 2 | Grass cull, then shadow atlas. Without grass the atlas starts at 1 |
+| 2 → 3 | Reflection |
+| 3 → 12 → 13 → 4 | Opaque with grass draw (12 → 13) removed. Without grass use 3 → 4 |
+| 4 → 8 → 9 | Water snapshot and draw |
+| 9 → 5 | Final resolve, charged to scene alongside opaque |
+| 5 → 6 | GTAO |
+| 6 → 37 → 38 → 39 | GI, sun contacts, then froxel integration including its sampled transition |
+| 39 → 10 | Composition including depth-aware volume lookup |
+| 10 → 7 | Temporal reconstruction, metering, bloom, display transform |
+| 0 → 7 | Direct GPU total |
+
+An inactive GI, contact or fog interval reports exactly zero and the next
+interval starts at the last active boundary. Post comprises 5 → 6 and
+39 → 7 with all passes enabled. Bloom and metering stay in post. Rapids
+charges particle work to water and subtracts it from preparation exactly
+once. Keep the 1.8 ms scene and opaque limits, 1.8 ms grass limit and
+1.0 ms lake or 3.5 ms rapids water limits. See the
+[atmosphere checks](rendercheck.md#atmosphere-and-optics-wind-29).
 
 WIND-28 gates **shadow maps plus screen-space contacts at P95 ≤ 1.2 ms**.
 Add the shadow raster interval and `contact_ms` of the **same frame** before

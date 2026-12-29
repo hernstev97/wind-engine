@@ -362,7 +362,7 @@ void Device::retire() const {
   if (!current().profile) {
     metrics.gpu_ms = metrics.field_upload_ms = metrics.snapshot_ms = metrics.surface_ms = 0;
     metrics.opaque_ms = metrics.resolve_ms = metrics.resolve_display_ms = metrics.gi_ms =
-        metrics.contact_ms = 0;
+        metrics.contact_ms = metrics.fog_ms = 0;
     metrics.sph_ms = {};
     metrics.pass_ms = {};
     return;
@@ -396,13 +396,17 @@ void Device::retire() const {
     }
     metrics.sph_ms.back() += ms(14 + current().sph_queries, 14);
   }
-  check(vkGetQueryPoolResults(handle, current().times, gi_end, 2, 2 * sizeof(stamps[gi_end]),
-                              &stamps[gi_end], sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
-        "Read GI and contact timestamps");
+  constexpr auto count = query_count - gi_end;
+  check(vkGetQueryPoolResults(handle, current().times, gi_end, count,
+                              count * sizeof(stamps[gi_end]), &stamps[gi_end],
+                              sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT),
+        "Read GI, contact and fog timestamps");
   // Back-to-back timestamps can still differ by one clock tick. Start the
   // next active interval at the last active boundary when a pass is off.
   const auto after_gi = current().time_gi ? gi_end : 6U;
   const auto after_contacts = current().time_contacts ? contact_end : after_gi;
+  const auto after_fog = current().time_fog ? fog_end : after_contacts;
+  metrics.fog_ms = current().time_fog ? ms(after_contacts, fog_end) : 0;
   metrics.contact_ms = current().time_contacts ? ms(after_gi, contact_end) : 0;
   metrics.gi_ms = current().time_gi ? ms(6, gi_end) : 0;
   metrics.resolve_display_ms = ms(10, 7);
@@ -415,7 +419,7 @@ void Device::retire() const {
   metrics.snapshot_ms = ms(4, 8);
   metrics.surface_ms = ms(8, 9);
   metrics.resolve_ms = ms(9, 5);
-  metrics.pass_ms[6] = ms(after_contacts, 7);
+  metrics.pass_ms[6] = ms(after_fog, 7);
   metrics.pass_ms[3] = ms(4, 9);
   metrics.opaque_ms = ms(3, 4);
   if (current().time_grass) {

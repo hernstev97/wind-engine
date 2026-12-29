@@ -123,14 +123,14 @@ void Image::reset() noexcept {
 
 void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
                    VkSampleCountFlagBits samples, std::uint32_t mip_levels, std::uint32_t layers,
-                   bool array_alias) {
+                   bool array_alias, std::uint32_t depth) {
   dimensions = extent;
   const VkImageCreateInfo config{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                  .pNext = nullptr,
                                  .flags = 0,
-                                 .imageType = VK_IMAGE_TYPE_2D,
+                                 .imageType = depth > 1 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D,
                                  .format = format,
-                                 .extent = {extent.width, extent.height, 1},
+                                 .extent = {extent.width, extent.height, depth},
                                  .mipLevels = mip_levels,
                                  .arrayLayers = layers,
                                  .samples = samples,
@@ -150,7 +150,9 @@ void Image::create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
       "Allocate attachment");
   auto spec = info<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
   spec.image = handle;
-  spec.viewType = layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+  spec.viewType = depth > 1    ? VK_IMAGE_VIEW_TYPE_3D
+                  : layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
+                               : VK_IMAGE_VIEW_TYPE_2D;
   spec.format = format;
   aspect = format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
   spec.subresourceRange = {aspect, 0, mip_levels, 0, layers};

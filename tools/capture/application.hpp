@@ -31,6 +31,10 @@ enum class Action : std::uint8_t {
   toggle_gi,
   toggle_csm,
   toggle_contacts,
+  toggle_fog,
+  toggle_clouds,
+  toggle_bloom,
+  toggle_auto_exposure,
   toggle_grass,
   toggle_gpu,
   preview,
@@ -62,8 +66,9 @@ struct State {
   std::string_view error, notice, next_id;
   std::size_t view{};
   std::uint64_t ball_tick{};
-  bool playing{}, shadows{}, gtao{}, gi{}, csm{}, contacts{}, paused{}, preview{}, connected{},
-      dirty{}, ball{}, compact{};
+  bool playing{}, shadows{};
+  render::Effects effects{};
+  bool paused{}, preview{}, connected{}, dirty{}, ball{}, compact{};
   bool closing{};
   const placement::Layout* layout{};
   std::size_t fractures{};

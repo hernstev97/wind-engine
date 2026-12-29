@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Measure WIND-29 on frozen Rapids controls and a live offscreen sequence."""
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from verify_gpu import check, save, sha
+
+
+SIZE = (1080, 1920)
+SCENE = ("revision", "world_hash", "river_rocks", "sun_elevation_deg", "gi",
+         "contact_shadows", "horizon")
+
+
+def read(folder):
+    return json.loads((folder / "report.json").read_text())
+
+
+def luma(rgb):
+    return rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)
+
+
+def rgb(folder):
+    with Image.open(folder / "rgb.png") as im:
+        check(im.mode == "RGB" and im.size == SIZE[::-1], "Invalid display plane")
+        return np.asarray(im, dtype=np.float32)
+
+
+def hdr(folder):
+    data = np.fromfile(folder / "hdr.rgba16f.bin", "<f2").reshape(*SIZE, 4)
+    check(np.isfinite(data).all(), "Nonfinite HDR")
+    return data[:, :, :3].astype(np.float32)
+
+
+def gradient(y, mask):
+    # Restrict both ends of each edge to the same depth band and material.
+    dx = abs(np.diff(y, axis=1))[mask[:, 1:] & mask[:, :-1]]
+    dy = abs(np.diff(y, axis=0))[mask[1:] & mask[:-1]]
+    check(dx.size + dy.size > 0, "Missing edges")
+    return float((dx.sum(dtype=float) + dy.sum(dtype=float)) / (dx.size + dy.size))
+
+
+def layers(ids, depth, clear, mist, before, after):
+    check(np.isfinite(depth).all() and (depth >= 0).all() and
+          np.array_equal(depth == 0, ids == 0) and np.array_equal(depth >= 1024, ids == 11),
+          "Horizon depth and ID disagree")
+    bands = [(ids == 6) & (depth < 5), (ids == 11) & (depth < 2048), depth >= 2048]
+    rows = []
+    inputs = [(luma(clear), luma(mist)), (luma(before), luma(after))]
+    for mask in bands:
+        check(mask.sum() >= 1000, "Missing depth band")
+        ratios, shifts = [], []
+        for (off, on), (src, dst) in zip(inputs, ((clear, mist), (before, after))):
+            base = gradient(off, mask)
+            check(base > 0, "Flat control")
+            ratios.append(gradient(on, mask) / base)
+            diff = dst[mask] - src[mask]
+            shifts.append(float((diff[:, 2] - diff[:, 0]).mean()))
+        rows.append(dict(pixels=int(mask.sum()), depth_m=[float(depth[mask].min()), float(depth[mask].max())],
+                         contrast_hdr=ratios[0], contrast_display=ratios[1],
+                         blue_minus_red_hdr=shifts[0], blue_minus_red_display=shifts[1]))
+    rock, ridge, far = rows
+    check(.95 <= rock["contrast_hdr"] <= 1.05 and .9 <= rock["contrast_display"] <= 1.05
+          and abs(rock["blue_minus_red_hdr"]) < .01, "Lost near rock contrast")
+    check(.03 < ridge["blue_minus_red_hdr"] < far["blue_minus_red_hdr"] - .01 and
+          5 < ridge["blue_minus_red_display"] < far["blue_minus_red_display"] and
+          0 < far["contrast_hdr"] < ridge["contrast_hdr"] < .9, "Missing blue depth layering")
+    return dict(near=rock, ridge=ridge, far=far)
+
+
+def spray(ids, difference, display, *, gi=True):
+    mask = ids == 10
+    check(np.all(difference >= 0), "Spray darkening")
+    lit = luma(difference)[mask]
+    check((lit > .01).sum() > 1000 and (luma(display)[mask] > 1).sum() > 1000,
+          "Insufficient spray scattering")
+    # WIND-27 samples direct radiance, including droplets. Only diffuse
+    # receivers (ground and rock here) can carry secondary illumination.
+    # Require exact isolation in the independent GI-disabled control.
+    outside = difference[~mask]
+    peak = float(outside.max(initial=0))
+    ratio = float(outside.sum(dtype=float) / difference[mask].sum(dtype=float))
+    receivers = ((ids == 1) | (ids == 6)) & gi
+    check(not difference[~mask & ~receivers].any() and peak <= .001 and ratio < .001,
+          "Spray light leaked outside the visible layer")
+    return dict(pixels=int(mask.sum()), lit=int((lit > .01).sum()), mean_gain=float(lit.mean()),
+                outside_pixels=int(outside.any(axis=1).sum()), outside_peak=peak, outside_fraction=ratio)
+
+
+def clouds(ids, depth, dimming):
+    ridge = dimming[ids == 11]
+    close = dimming[(ids == 6) & (depth < 4)]
+    check(ridge.size and close.size and np.mean(ridge) > .001 and
+          np.percentile(ridge, 90) - np.percentile(ridge, 10) > .001 and
+          abs(close).mean() < .001 and not dimming[ids == 0].any(), "Lost cloud modulation")
+    return dict(horizon_mean=float(ridge.mean()), horizon_p10_p90=np.percentile(ridge, [10, 90]).tolist(),
+                near_mae=float(abs(close).mean()))
+
+
+def within(mask, radius):
+    n = 2*radius + 1
+    area = np.pad(mask, ((radius+1, radius), (radius+1, radius)))
+    area = area.cumsum(0, dtype=np.int32).cumsum(1, dtype=np.int32)
+    return area[n:, n:] + area[:-n, :-n] - area[n:, :-n] - area[:-n, n:] > 0
+
+
+def spread(ids, source, delta):
+    # Select highlights from pre-display HDR, independently of any bloom
+    # response. Require brighter dark neighbours and falloff farther away.
+    result = {}
+    for key, material in (("water", 2), ("rock", 6)):
+        core = (ids == material) & (source > 1)
+        halo = within(core, 8) & (source < .18)
+        ring = within(core, 32) & ~within(core, 16) & (source < .18)
+        check(core.sum() >= 50 and min(halo.sum(), ring.sum()) >= 100, f"Insufficient {key} glints")
+        center, near, far = (float(np.median(delta[m])) for m in (core, halo, ring))
+        check(center < 0 and near >= 1 and near > far, f"No spatial bloom around {key} highlights")
+        result[key] = dict(highlights=int(core.sum()), halo=int(halo.sum()),
+                           median_core=center, median_halo=near, median_ring=far)
+    return result
+
+
+def controls(root, capture):
+    after = read(root / "after")
+    names = ("before", "after", "no-fog", "no-clouds", "no-bloom", "no-spray-light", "repeat")
+    for name in names:
+        folder = root / name
+        report = read(folder)
+        fog, bloom = name not in ("before", "no-fog"), name not in ("before", "no-bloom")
+        check(all(report[key] == capture[key] for key in SCENE) and
+              report["hashes"]["binary"] == capture["binary"] and report["motion_tick"] == 150 and
+              not report["auto_exposure"] and report["fog"] == fog and report["bloom"] == bloom and
+              report["clouds"] == (fog and name != "no-clouds") and
+              report["spray_light"] == (fog and name != "no-spray-light"), f"Invalid control {name}")
+        check(len(report["views"]) == (3 if name in ("before", "after") else 1), "Incomplete views")
+        for i, row in enumerate(report["views"]):
+            check(row["camera_pose"] == after["views"][i]["camera_pose"] and
+                  row["exposure"] == 1 and row["exposure_samples"] == 0 and
+                  row["fog_froxels"] == (160*90*48 if fog else 0) and
+                  row["bloom_levels"] == (4 if bloom else 0), "Mismatched pose or inactive controls")
+            for plane in ("id.u32.bin", "depth.f32.bin", "shadow.png", "contact.png", "gtao.png",
+                          "normal.png", "albedo.png", "roughness.png"):
+                check(sha(folder/f"view-{i}"/plane) == sha(root/"after"/f"view-{i}"/plane),
+                      f"Geometry or shading changed in {name}, view {i}, {plane}")
+    folders = {key: root/key/"view-0" for key in names}
+    for key in ("rgb.png", "hdr.rgba16f.bin"):
+        check(sha(folders["after"]/key) == sha(folders["repeat"]/key), "Fixed exposure drift")
+    check(sha(folders["after"]/"hdr.rgba16f.bin") == sha(folders["no-bloom"]/"hdr.rgba16f.bin"),
+          "Bloom changed scene input")
+    views = []
+    for index in range(3):
+        off, on = (root/name/f"view-{index}" for name in ("before", "after"))
+        ids = np.fromfile(on/"id.u32.bin", "<u4").reshape(SIZE)
+        depth = np.fromfile(on/"depth.f32.bin", "<f4").reshape(SIZE)
+        linear, displayed = hdr(on), rgb(on)
+        views.append(layers(ids, depth, hdr(off), linear, rgb(off), displayed))
+        if not index:
+            scattering = spray(ids, linear - hdr(folders["no-spray-light"]),
+                               displayed - rgb(folders["no-spray-light"]))
+            shadow = clouds(ids, depth, luma(hdr(folders["no-clouds"]) - linear))
+            glow = spread(ids, luma(linear), luma(displayed - rgb(folders["no-bloom"])))
+            check(np.array_equal(hdr(off), hdr(folders["no-fog"])), "Unmatched fog input")
+    return dict(views=views, fixed_exposure_repeat=True, spray=scattering, clouds=shadow, bloom=glow)
+
+
+def exposure(values):
+    check(values.shape == (180,) and np.all(values > 0), "Invalid exposure sample")
+    ev = np.log2(values)
+    step = np.diff(np.r_[0., ev])
+    check(np.max(abs(ev)) <= 1.35001 and step.min() >= -.03001 and step.max() <= .02001,
+          "Exposure step exceeds 1.8/1.2 EV per second or range")
+    for hold, sign in zip(np.split(step, 3), (1, -1, 1)):
+        check(np.all(sign * hold >= -1e-6) and sign * hold.sum() > .25 and
+              abs(hold[-1]) < abs(hold[0]), "Exposure stalled, reversed or failed to ease")
+    return dict(end_ev=ev[59::60].tolist(), max_ev_per_second=[float(step.min()*60), float(step.max()*60)])
+
+
+def motion(folder, report, pose):
+    rows = report["live"]
+    check(len(rows) == 64 and report["taa_reuse"]["live"] == 64, "Missing live sequence")
+    shape = (64, *SIZE)
+    ids = np.memmap(folder/"live-mask.u8", dtype="u1", mode="r", shape=shape)
+    depth = np.memmap(folder/"live-depth.f32", dtype="<f4", mode="r", shape=shape)
+    color = np.memmap(folder/"live.rgba", dtype="<u4", mode="r", shape=shape)
+    steps = []
+    for i, row in enumerate(rows):
+        offset = np.array([0, .001*max(0, i-31), 0])
+        camera = row["camera_pose"]
+        check(all(np.allclose(camera[key], np.array(pose[key])+offset, atol=1e-6, rtol=0)
+                  for key in ("eye_m", "target_m")) and
+              camera["vertical_fov_deg"] == pose["vertical_fov_deg"] and camera["far_m"] == pose["far_m"] and
+              np.isfinite(depth[i]).all() and np.array_equal(depth[i] >= 1024, ids[i] == 11) and
+              row["motion_tick"] == 151+i and row["exposure_samples"] == 4096 and
+              row["far_pixels"] == np.count_nonzero(depth[i] >= 1024) > 1000 and
+              row["active_bands"] == np.count_nonzero(ids[i] == 9) > 1000 and
+              row["active_spray"] == np.count_nonzero(ids[i] == 10) > 1000, "Invalid live trace")
+        if i:
+            swapped = (ids[i-1] == 10) != (ids[i] == 10)
+            steps.append(int(np.count_nonzero(swapped & (((color[i-1] ^ color[i]) & 0xffffff) != 0))))
+    check(min(steps) > 100, "Frozen live spray")
+    return dict(min_changed_spray_pixels=min(steps), hold_frames=32, pan_mm=32)
+
+
+def direct_spray(root, reference):
+    run = read(root)
+    check(run["mode"] == "atmosphere-pair" and run["validation"] and
+          run["errors"] == run["warnings"] == run["sync"] == 0 and
+          run["binary"] == reference["binary"] and not run["gi"] and
+          all(run[k] == reference[k] for k in SCENE if k != "gi"), "Invalid direct pair")
+    on, off = root/"after", root/"no-spray-light"
+    for folder in (on, off):
+        report = read(folder)
+        row = report["views"][0]
+        check(not report["gi"] and row["gi_pixels"] == 0 and report["fog"] and
+              report["spray_light"] == (folder == on) and row["exposure"] == 1 and
+              report["motion_tick"] == 150 and row["camera_pose"] == read(on)["views"][0]["camera_pose"],
+              "Invalid direct spray control")
+    a, b = on/"view-0", off/"view-0"
+    for plane in ("id.u32.bin", "depth.f32.bin", "shadow.png", "contact.png", "gtao.png"):
+        check(sha(a/plane) == sha(b/plane), "Mismatched direct spray geometry")
+    ids = np.fromfile(a/"id.u32.bin", "<u4").reshape(SIZE)
+    return spray(ids, hdr(a)-hdr(b), rgb(a)-rgb(b), gi=False)
+
+
+def measure(pair, test, direct):
+    capture, sequence = read(pair), read(test)
+    for run, mode in ((capture, "atmosphere-pair"), (sequence, "atmosphere-test")):
+        check(run["mode"] == mode and run["validation"] and run["samples"] == 1 and
+              (run["height"], run["width"]) == SIZE and run["sync"] == run["warnings"] == run["errors"] == 0
+              and all(run[k] for k in ("gi", "contact_shadows", "horizon", "bloom", "fog", "clouds", "spray_light")),
+              f"Invalid capture {mode}")
+    check(capture["binary"] == sequence["binary"] and all(capture[k] == sequence[k] for k in SCENE)
+          and not capture["auto_exposure"] and sequence["auto_exposure"], "Mismatched runs")
+    data = sequence["adaptation"]
+    check(len(data) == 180 and all(r["motion_tick"] == 214 and r["exposure_samples"] == 4096 and
+          r["camera_pose"] == data[60 * (i // 60 % 2)]["camera_pose"] for i, r in enumerate(data)) and
+          data[0]["camera_pose"] != data[60]["camera_pose"], "Invalid exposure trajectory")
+    return dict(binary=capture["binary"], direct=direct_spray(direct, capture), **controls(pair, capture),
+                exposure=exposure(np.array([r["exposure"] for r in data])),
+                live=motion(test, sequence, read(pair/"after")["views"][0]["camera_pose"]))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ("pair", "test", "direct", "out"):
+        parser.add_argument("--"+arg, type=Path, required=True)
+    args = parser.parse_args()
+    result = measure(args.pair, args.test, args.direct)
+    save(args.out, result)
+    print(json.dumps(result, indent=2, allow_nan=False))

@@ -1,8 +1,13 @@
 #include "error.hpp"
 #include "scene_pass.hpp"
+#include "shaders/bloomDown.hpp"
+#include "shaders/bloomUp.hpp"
 #include "shaders/composeMain.hpp"
 #include "shaders/contactMain.hpp"
 #include "shaders/cullMain.hpp"
+#include "shaders/displayMain.hpp"
+#include "shaders/exposureMain.hpp"
+#include "shaders/fogMain.hpp"
 #include "shaders/giMain.hpp"
 #include "shaders/giResolve.hpp"
 #include "shaders/grassCompact.hpp"
@@ -66,12 +71,14 @@ constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 constexpr auto buffer = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 constexpr auto sampler_type = VK_DESCRIPTOR_TYPE_SAMPLER;
 constexpr std::array types{
-    buffer,  buffer,  sampled, sampler_type, sampled, sampled, sampled, sampled, sampler_type,
-    storage, sampled, buffer,  buffer,       sampled, sampled, storage, sampled, sampled,
-    sampled, storage, storage, storage,      sampled, sampled, sampled, buffer,  sampled,
-    buffer,  buffer,  buffer,  buffer,       buffer,  buffer,  sampled, sampled, sampled,
-    buffer,  sampled, buffer,  sampled,      storage, sampled, sampled, sampled, buffer,
-    sampled, sampled, buffer,  storage,      sampled, storage, sampled, storage, sampled};
+    buffer,  buffer,  sampled, sampler_type, sampled,      sampled, sampled, sampled, sampler_type,
+    storage, sampled, buffer,  buffer,       sampled,      sampled, storage, sampled, sampled,
+    sampled, storage, storage, storage,      sampled,      sampled, sampled, buffer,  sampled,
+    buffer,  buffer,  buffer,  buffer,       buffer,       buffer,  sampled, sampled, sampled,
+    buffer,  sampled, buffer,  sampled,      storage,      sampled, sampled, sampled, buffer,
+    sampled, sampled, buffer,  storage,      sampled,      storage, sampled, storage, sampled,
+    sampled, storage, storage, sampled,      sampler_type, storage, sampled, buffer,  buffer,
+    storage, sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -132,6 +139,7 @@ void ScenePass::create_descriptors() {
   sampler.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
   check(vkCreateSampler(gpu.handle, &sampler, nullptr, &sampler_), "Comparison sampler");
   sampler.compareEnable = VK_FALSE;
+  check(vkCreateSampler(gpu.handle, &sampler, nullptr, &clamp_), "Post sampler");
   sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
   sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
   sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
@@ -223,18 +231,32 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(49, mesh.bounce ? *mesh.bounce : sky);
   image(50, mesh.irradiance ? *mesh.irradiance : radiance);
   image(51, mesh.irradiance ? *mesh.irradiance : sky);
+  image(41, radiance);
+  image(63, stabilized.handle ? stabilized : radiance);
+  image(64, stabilized.handle ? stabilized : radiance);
   image(42, colors[1]);
+  image(56, froxels);
+  image(57, froxels);
+  images[58].sampler = clamp_;
+  image(59, bloom);
+  image(60, bloom);
+  images[60].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+  buffers[61] = buffers[62] = {exposure.handle, 0, VK_WHOLE_SIZE};
   if (slot.history.handle) {
     static_assert(Device::flight_count == 2);
     image(39, (&slot == &frames_[0] ? frames_[1] : frames_[0]).history);
     image(40, slot.history);
-    image(41, radiance);
+    image(54, (&slot == &frames_[0] ? frames_[1] : frames_[0]).classes);
+    image(55, slot.classes);
   }
+  auto end = writes.end();
   if (!slot.history.handle) {
-    std::move(writes.begin() + 42, writes.end(), writes.begin() + 39);
+    end = std::remove_if(writes.begin(), end, [](const auto& w) {
+      return w.dstBinding == 39 || w.dstBinding == 40 || w.dstBinding == 54 || w.dstBinding == 55;
+    });
   }
-  vkUpdateDescriptorSets(gpu.handle, slot.history.handle ? writes.size() : writes.size() - 3,
-                         writes.data(), 0, nullptr);
+  vkUpdateDescriptorSets(gpu.handle, static_cast<unsigned>(end - writes.begin()), writes.data(), 0,
+                         nullptr);
 }
 
 void ScenePass::pipelines() {
@@ -250,6 +272,11 @@ void ScenePass::pipelines() {
   projection_ = compute_pipeline("projectMain", spirv::projectMain);
   gi_resolve_ = compute_pipeline("giResolve", spirv::giResolve);
   contact_ = compute_pipeline("contactMain", spirv::contactMain);
+  fog_ = compute_pipeline("fogMain", spirv::fogMain);
+  down_ = compute_pipeline("bloomDown", spirv::bloomDown);
+  up_ = compute_pipeline("bloomUp", spirv::bloomUp);
+  meter_ = compute_pipeline("exposureMain", spirv::exposureMain);
+  display_ = compute_pipeline("displayMain", spirv::displayMain);
   gi_ = compute_pipeline("giMain", spirv::giMain);
   ao_ = compute_pipeline("gtaoMain", spirv::gtaoMain);
   composite_ = compute_pipeline("composeMain", spirv::composeMain);
@@ -279,11 +306,12 @@ VkPipeline make_compute(Device& gpu, VkPipelineLayout layout_, const char* name,
 void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   // Reflection covers descriptors, strides, push constants, stage IO and
   // workgroup sizes for *every* emitted entry, including unused passes.
-  constexpr std::array names{"composeMain",    "gtaoMain",     "cullMain",    "skyMain",
-                             "projectMain",    "vertexMain",   "shadowMain",  "pixelMain",
-                             "reflectionMain", "grassVertex",  "grassShadow", "grassPixel",
-                             "grassCull",      "grassCompact", "waterMain",   "taaMain",
-                             "giMain",         "giResolve",    "contactMain"};
+  constexpr std::array names{"composeMain",    "gtaoMain",     "cullMain",     "skyMain",
+                             "projectMain",    "vertexMain",   "shadowMain",   "pixelMain",
+                             "reflectionMain", "grassVertex",  "grassShadow",  "grassPixel",
+                             "grassCull",      "grassCompact", "waterMain",    "taaMain",
+                             "giMain",         "giResolve",    "contactMain",  "fogMain",
+                             "bloomDown",      "bloomUp",      "exposureMain", "displayMain"};
   constexpr std::array interfaces{
       spirv::composeMain_signature, spirv::gtaoMain_signature,     spirv::cullMain_signature,
       spirv::skyMain_signature,     spirv::projectMain_signature,  spirv::vertexMain_signature,
@@ -291,7 +319,8 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       spirv::grassVertex_signature, spirv::grassShadow_signature,  spirv::grassPixel_signature,
       spirv::grassCull_signature,   spirv::grassCompact_signature, spirv::waterMain_signature,
       spirv::taaMain_signature,     spirv::giMain_signature,       spirv::giResolve_signature,
-      spirv::contactMain_signature};
+      spirv::contactMain_signature, spirv::fogMain_signature,      spirv::bloomDown_signature,
+      spirv::bloomUp_signature,     spirv::exposureMain_signature, spirv::displayMain_signature};
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
@@ -306,7 +335,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   }
   struct Swap {
     VkDevice device;
-    std::array<VkPipeline, 20> handles{};
+    std::array<VkPipeline, 25> handles{};
     ~Swap() {
       for (auto handle : handles) {
         if (handle) {
@@ -316,11 +345,15 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     }
   } pending{gpu.handle};
   auto& next = pending.handles;
-  const std::array targets{&composite_,      &ao_,           &cull_,          &sky_pipeline_,
-                           &projection_,     &sun_,          &shade_,         &reflect_,
-                           &grass_draw_,     &grass_shadow_, &grass_cull_,    &grass_compact_,
-                           &water_pipeline_, &temporal_,     &mist_pipeline_, &lake_pipeline_,
-                           &river_depth_,    &gi_,           &gi_resolve_,    &contact_};
+  const std::array targets{&composite_,      &ao_,          &cull_,
+                           &sky_pipeline_,   &projection_,  &sun_,
+                           &shade_,          &reflect_,     &grass_draw_,
+                           &grass_shadow_,   &grass_cull_,  &grass_compact_,
+                           &water_pipeline_, &temporal_,    &mist_pipeline_,
+                           &lake_pipeline_,  &river_depth_, &gi_,
+                           &gi_resolve_,     &contact_,     &fog_,
+                           &down_,           &up_,          &meter_,
+                           &display_};
   for (std::size_t i = 0; i < std::min(modules.size(), std::size_t{5}); ++i) {
     next[i] = compute_pipeline(names[i], code[i]);
   }
@@ -340,9 +373,9 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
     if (mist_pipeline_) {
       graphics_pipeline(Pass::mist, next[14], code[5], code[14]);
     }
-    next[19] = compute_pipeline(names[18], code[18]);
-    next[18] = compute_pipeline(names[17], code[17]);
-    next[17] = compute_pipeline(names[16], code[16]);
+    for (std::size_t i = 16; i < names.size(); ++i) {
+      next[i + 1] = compute_pipeline(names[i], code[i]);
+    }
     next[13] = compute_pipeline(names[15], code[15]);
     sky_light_ = {};
   }

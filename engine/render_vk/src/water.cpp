@@ -189,7 +189,8 @@ void ScenePass::Water::unpack(Readback& output) const {
   std::memcpy(output.opaque_ids.data(), static_cast<const std::byte*>(samples.mapped) + bytes,
               bytes);
   for (auto& z : output.opaque_depth_m) {
-    z = z == 1.0F ? 0.0F : near_m * far_m / (far_m - z * (far_m - near_m));
+    z = z == 1.0F ? 0.0F
+                  : near_m * output.far_clip / (output.far_clip - z * (output.far_clip - near_m));
   }
   for (auto& id : output.opaque_ids) {
     if ((id & 0xE0000000U) == 0x20000000U) {

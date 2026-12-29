@@ -43,6 +43,10 @@ struct Arguments {
   std::optional<float> orbit_sun;
   bool contact_waves{true};
   bool headless{}, bench{}, return_trip{}, watch{}, verify_motion{}, freeze{}, shadows{true};
+
+  [[nodiscard]] float far_clip() const {
+    return effects.horizon ? render::horizon_m : render::far_m;
+  }
 };
 
 inline void require(Status status) {
@@ -121,7 +125,7 @@ struct Session {
   [[nodiscard]] Json report(const Status& status) const;
   [[nodiscard]] Json execute(std::span<char*> args);
   enum class Capture : std::uint8_t { display, scene, editor_planes, freeze };
-  void capture(render::Renderer& renderer, std::size_t view, Capture mode);
+  void capture(render::Renderer& renderer, std::size_t view, Capture mode, float exposure_dt_s);
   void window_loop(render::Renderer& renderer, std::optional<platform::GpuLock>& lock,
                    Script* script);
   void offscreen(render::Renderer& renderer);

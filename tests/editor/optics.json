@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "planes": true,
+  "events": [
+    {"event":"click","widget":"Licht","capture":"start","expect":{"fog":true,"clouds":true,"bloom":true,"auto_exposure":true,"exposure_samples":4096}},
+    {"event":"click","widget":"Auto-Belichtung","capture":"fixed","expect":{"action":"toggle_auto_exposure","auto_exposure":false,"exposure_samples":0,"exposure":1}},
+    {"event":"click","widget":"Bloom","capture":"no-bloom","expect":{"action":"toggle_bloom","bloom":false,"bloom_levels":0}},
+    {"event":"click","widget":"Wolkenschatten","capture":"no-clouds","expect":{"action":"toggle_clouds","clouds":false,"fog":true}},
+    {"event":"click","widget":"Wolkenschatten","expect":{"action":"toggle_clouds","clouds":true}},
+    {"event":"click","widget":"Volumennebel","capture":"clear","expect":{"action":"toggle_fog","fog":false,"clouds":false,"fog_froxels":0,"bloom_levels":0,"exposure_samples":0,"exposure":1}},
+    {"event":"click","widget":"Volumennebel","capture":"fog","expect":{"action":"toggle_fog","fog":true,"clouds":true}},
+    {"event":"click","widget":"Bloom","capture":"restored","expect":{"action":"toggle_bloom","bloom":true,"auto_exposure":false,"exposure":1}},
+    {"event":"click","widget":"Auto-Belichtung","capture":"automatic","expect":{"action":"toggle_auto_exposure","auto_exposure":true,"exposure_samples":4096}}
+  ]
+}

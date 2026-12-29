@@ -145,6 +145,16 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.effects.csm = false;
     } else if (key == "--no-contact-shadows") {
       config.effects.contacts = false;
+    } else if (key == "--horizon") {
+      config.effects.horizon = true;
+    } else if (key == "--no-fog") {
+      config.effects.fog = false;
+    } else if (key == "--no-clouds") {
+      config.effects.clouds = false;
+    } else if (key == "--no-bloom") {
+      config.effects.bloom = false;
+    } else if (key == "--no-auto-exposure") {
+      config.effects.auto_exposure = false;
     } else if (key == "--no-gi") {
       config.effects.gi = false;
     } else if (key == "--no-gtao") {
@@ -414,7 +424,8 @@ Cameras load_cameras(const fs::path& path) {
 
 } // namespace
 
-void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode) {
+void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode,
+                      float exposure_dt_s) {
   const auto snapshot = brush ? brush : world->snapshot();
   // A frozen background or rendercheck shot excludes the cursor. A scripted
   // editor frame keeps it even when the script also requests depth and IDs.
@@ -428,6 +439,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
                       active.layout.get(), active.deck(),  active.meadow(),
                       active.robot_frame()};
   frame.waves = config.contact_waves ? active.waves() : nullptr;
+  frame.exposure_dt_s = exposure_dt_s;
   frame.effects.taa &= config.sequence || (show_tool && !config.freeze && !config.tick);
   brush_visible = tool.tool != render::BrushTool::off;
   if (mode == Capture::display) {
@@ -447,7 +459,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
 void Session::offscreen(render::Renderer& renderer) {
   shots.reserve(cameras.size());
   for (std::size_t i = 0; i < cameras.size(); ++i) {
-    capture(renderer, i, Capture::scene);
+    capture(renderer, i, Capture::scene, 0.F);
   }
   if (config.verify_motion) {
     const auto snapshot = world->snapshot();
@@ -462,6 +474,7 @@ void Session::offscreen(render::Renderer& renderer) {
                              moved.layout.get(), moved.deck(),    moved.meadow(),
                              moved.robot_frame()};
     next_frame.waves = config.contact_waves ? moved.waves() : nullptr;
+    next_frame.exposure_dt_s = 0.F;
     require(renderer.draw(next_frame, &next));
     const auto ticks = advanced - motion_tick;
     const auto a = preview.pose.body.position;
@@ -571,7 +584,7 @@ Json Session::report(const Status& status) const {
       {"dirty", dirty},
       {"close_pending", closing},
       {"elapsed_ms", elapsed.count()},
-      {"camera_pose", pose(cameras[selected])},
+      {"camera_pose", pose(cameras[selected], config.far_clip())},
       {"hashes", Json::object()},
       {"object_ids", objects},
       {"character", preview.robot() ? "robot" : "ball"},
@@ -628,6 +641,11 @@ Json Session::report(const Status& status) const {
       {"shadows", config.shadows},
       {"gtao", config.effects.gtao},
       {"gi", config.effects.gi},
+      {"horizon", config.effects.horizon},
+      {"fog", config.effects.fog},
+      {"clouds", config.effects.fog && config.effects.clouds},
+      {"bloom", config.effects.bloom},
+      {"auto_exposure", config.effects.auto_exposure},
       {"shadow_cascades", config.shadows ? (config.effects.csm ? 3 : 1) : 0},
       {"contact_shadows", config.shadows && config.effects.contacts},
       {"pcss", config.shadows && config.effects.csm && config.effects.pcss},
@@ -779,7 +797,8 @@ Json Session::execute(std::span<char*> args) {
           require(preview.advance(1));
           ++motion_tick;
         }
-        capture(renderer, 0, Capture::scene);
+        // A camera move over a paused world still advances the 60 Hz exposure clock.
+        capture(renderer, 0, Capture::scene, i ? 1.F / 60.F : 0.F);
         const auto folder = series->path() / ("view-" + std::to_string(i));
         samples.push_back(write_sample(folder, shots.back(), motion_tick));
         samples.back()["sun_elevation_deg"] = config.effects.sun_elevation_deg;

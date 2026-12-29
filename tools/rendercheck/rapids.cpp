@@ -1,5 +1,6 @@
 #include "basin.hpp"
 #include "failure.hpp"
+#include "fingerprint.hpp"
 #include "output.hpp"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 
 namespace wind::capture {
 namespace {
@@ -15,6 +17,24 @@ using Clock = std::chrono::steady_clock;
 constexpr render::Camera hero{{3.25F, 3.55F, 3.15F}, {-1.F, 0, -.52F}, 41};
 constexpr render::Camera lip{{4.08F, 3.34F, .56F}, {.74F, .22F, -1.54F}, 49};
 constexpr render::Camera rocks{{-.28F, 1.71F, 2.25F}, {-1.88F, .1F, 0}, 39};
+constexpr render::Camera vista{{4.42F, 1.1F, .82F}, {.42F, .05F, -.53F}, 78};
+constexpr render::Rapids falls{true, true, 1, 1.65F};
+
+// One continuous dolly under the arch, towards the plunge pool and up over the lip.
+// Keep focal length and sunlight fixed throughout the exposure change.
+render::Camera travel(float time) {
+  constexpr auto pi = std::numbers::pi_v<float>;
+  const float t = .5F - .5F * std::cos(time * pi);
+  const float arc = std::sin(t * pi);
+  const float lift = std::clamp((t - .43F) / .57F, 0.F, 1.F);
+  const float rise = lift * lift * (3 - 2 * lift);
+  const world::Vec3 eye{8.F - 9.4F * t, .19F + 1.06F * arc, 1.48F - .95F * arc + 1.27F * rise};
+  return {
+      eye,
+      {eye.x - 4.2F, eye.y - .24F - 1.15F * arc, eye.z - .78F - 2.24F * arc * arc + .29F * rise},
+      68};
+}
+
 void check(world::Status status) {
   if (!status) {
     throw Failure{std::move(status)};
@@ -40,10 +60,11 @@ struct Reach {
   bool dry_bed{};
   std::vector<render::RiverRock> scans;
   Reach(bool step, bool stones, bool wall = false, float shift = 0, bool optics = false,
-        bool dry = false)
+        bool dry = false, bool valley = false)
       : dry_bed(dry) {
-    scene.revision = 33U + 32U * unsigned(dry) + 16U * unsigned(optics) + unsigned(step) +
-                     2U * unsigned(stones) + 4U * unsigned(wall) + 8U * unsigned(shift != 0);
+    scene.revision = 33U + 64U * unsigned(valley) + 32U * unsigned(dry) + 16U * unsigned(optics) +
+                     unsigned(step) + 2U * unsigned(stones) + 4U * unsigned(wall) +
+                     8U * unsigned(shift != 0);
     scene.world_hash = "rapids-" + std::to_string(scene.revision);
     std::array<std::shared_ptr<world::TerrainChunkMesh>, 4> chunks;
     for (unsigned i = 0; i < 4; ++i) {
@@ -81,6 +102,15 @@ struct Reach {
                                    {4, 2, {-5.17F, 2.4F, .23F}, 4.51F, 0.F},
                                    {3, 2, {-5.36F, -3.45F, .43F}, 1.6F, .0F}});
       }
+    }
+    if (valley) {
+      // Scan-built arch downstream of the particle grid. No overhead triangle
+      // crosses the solver's single-valued bed or changes the hydraulic head.
+      scans.insert(scans.end(), {{1, 1, {6.93F, -2.54F, .06F}, 1.29F, -.16F},
+                                 {1, 1, {6.95F, 2.62F, .25F}, 1.34F, .21F},
+                                 {2, 1, {6.86F, -2.61F, 1.54F}, 1.27F, .37F},
+                                 {0, 0, {6.86F, 2.53F, 1.72F}, 1.91F, -.19F},
+                                 {5, 0, {6.93F, 0, 2.85F}, 42.F, .08F}});
     }
     const auto bed = [=](double x, double y) {
       double z = optics ? (x < 0 ? -1. : -.10) : -.27;
@@ -176,12 +206,20 @@ struct Reach {
         if (i >= -40 && i < 40 && j >= -40 && j < 40) {
           continue;
         }
-        auto cliff = [step, stones](int u, int v) {
+        auto cliff = [step, stones, valley](int u, int v) {
           double x = u * .119, y = v * .119;
           double d = std::max(std::abs(x), std::abs(y)) - 4.76;
           double z = std::min(4., 1.4 * d) + .46 * std::sin(2 * x + 3 * y) +
                      .34 * std::sin(4 * y - 2 * x) + .12 * std::cos(16 * x + y) +
                      .12 * std::sin(21 * y);
+          if (valley) {
+            // A rounded rim with irregular buttresses. Keep the inlet, scanner
+            // contacts and SPH domain unchanged.
+            const double wall_height = std::clamp(d / 3.8, 0., 1.);
+            z = 4.1 * wall_height * (2 - wall_height) + .42 * std::sin(.83 * x + 1.63 * y) +
+                .28 * std::cos(2.4 * y - 1.76 * x) + .10 * std::cos(4.7 * x + y) +
+                .055 * std::sin(6.7 * y + x);
+          }
           if (u <= -40) {
             z += .55;
             if (step && stones) {
@@ -191,7 +229,14 @@ struct Reach {
             }
           }
           if (std::abs(v) >= 40) {
-            z += 1.75;
+            z += valley ? 1.75 * std::min(1., (std::abs(v) - 40) * .08) : 1.75;
+          }
+          if (valley && std::abs(u) > 40) {
+            // Open a sightline upstream to the distant ridges and leave
+            // clearance under the downstream arch. Keep the inlet seam fixed.
+            const double width = x < 0 ? 4.7 : 2.7;
+            const double w = std::clamp(2. - std::abs(y) * 2 / width, 0., 1.);
+            z *= 1 - (x < 0 ? .92 : .52) * w * w * (3 - 2 * w) * std::min(1., d);
           }
           return world::Vec3{float(x), float(y), float(z + (x > 0 && step ? -3 : 0))};
         };
@@ -230,8 +275,7 @@ struct Trial {
   render::Renderer renderer;
   fs::path root;
   Json report;
-  bool gi{true}, use_contacts{true};
-  float sun{51};
+  render::Effects light;
   std::vector<std::uint32_t> baseline;
   Clock::time_point edit_start{};
   Trial(const fs::path& folder, bool validation, unsigned height) : root(folder) {
@@ -244,6 +288,17 @@ struct Trial {
     options.single_sample = true;
     check(renderer.start(lock, options, m));
   }
+  [[nodiscard]] Json switches() const {
+    return {{"gi", light.gi},
+            {"contact_shadows", light.contacts},
+            {"sun_elevation_deg", light.sun_elevation_deg},
+            {"fog", light.fog},
+            {"clouds", light.fog && light.clouds},
+            {"spray_light", light.fog && light.spray_light},
+            {"bloom", light.bloom},
+            {"auto_exposure", light.auto_exposure},
+            {"horizon", light.horizon}};
+  }
   void draw(const Reach& reach, render::Rapids effects, unsigned tick, render::Camera camera,
             render::Readback* image = nullptr, bool taa = false, bool audit = true) {
     const auto state = reach.water.read();
@@ -254,21 +309,33 @@ struct Trial {
     frame.river_rocks = reach.scans;
     frame.water_sill_m = .035F;
     frame.water_audit = audit;
+    frame.effects = light;
     frame.effects.taa = taa;
     frame.terrain.water_probe = audit;
     frame.terrain.wind = false;
-    frame.effects.sun_elevation_deg = sun;
-    frame.effects.gi = gi;
-    frame.effects.contacts = use_contacts;
     check(renderer.draw(frame, image));
+  }
+  [[nodiscard]] Json setup(const Reach& reach) const {
+    auto metadata = switches();
+    metadata["revision"] = reach.scene.revision;
+    metadata["world_hash"] = reach.scene.world_hash;
+    auto& instances = metadata["river_rocks"] = Json::array();
+    for (const auto& a : reach.scans) {
+      instances.push_back({{"asset", render::river_materials.at(a.layer)},
+                           {"lod", a.lod},
+                           {"center_m", {a.center.x, a.center.y, a.center.z}},
+                           {"scale", a.scale},
+                           {"yaw_rad", a.yaw}});
+    }
+    return metadata;
   }
   void still(const Reach& reach, render::Rapids effects, unsigned tick, const std::string& name,
              render::Camera camera = hero, bool triple = false) {
     auto start = Clock::now();
     std::array<Shot, 3> shots{};
     shots[0].camera = camera;
-    shots[1].camera = rocks;
-    shots[2].camera = lip;
+    shots[1].camera = light.horizon ? travel(0) : rocks;
+    shots[2].camera = light.horizon ? travel(.75F) : lip;
     auto span = std::span(shots).first(triple ? 3U : 1U);
     for (auto& shot : span) {
       draw(reach, effects, tick, shot.camera, &shot.image);
@@ -289,23 +356,9 @@ struct Trial {
           std::chrono::duration<double, std::milli>(Clock::now() - edit_start).count();
     }
     auto dir = root / name;
-    Json instances = Json::array();
-    for (const auto& a : reach.scans) {
-      instances.push_back({{"asset", render::river_materials.at(a.layer)},
-                           {"lod", a.lod},
-                           {"center_m", {a.center.x, a.center.y, a.center.z}},
-                           {"scale", a.scale},
-                           {"yaw_rad", a.yaw}});
-    }
-    (void)write_capture(dir, span,
-                        Json{{"river_rocks", instances},
-                             {"gi", gi},
-                             {"contact_shadows", use_contacts},
-                             {"sun_elevation_deg", sun},
-                             {"revision", reach.scene.revision},
-                             {"world_hash", reach.scene.world_hash},
-                             {"motion_tick", tick}},
-                        start);
+    auto metadata = setup(reach);
+    metadata["motion_tick"] = tick;
+    (void)write_capture(dir, span, std::move(metadata), start);
     if (name == "moved") {
       report["e2e_change_to_png_ms"] =
           std::chrono::duration<double, std::milli>(Clock::now() - edit_start).count();
@@ -346,7 +399,7 @@ struct Trial {
       if (daylight) {
         const float u = float(std::max(i, 0)) / 479.F;
         pan = .5F - .5F * std::cos(6.2831853F * u);
-        sun = 31 + 28 * u;
+        light.sun_elevation_deg = 31 + 28 * u;
         camera.eye.y += .45F * pan;
       }
       camera.target.x += .85F * pan;
@@ -377,22 +430,168 @@ struct Trial {
         bytes(mask, moving);
       }
       if (daylight) {
-        report["sun_degrees"].push_back(sun);
+        report["sun_degrees"].push_back(light.sun_elevation_deg);
         report["gi_pixels"].push_back(image.gi_pixels);
       }
       report["trajectory"].push_back(
           {i, pan, std::ranges::count(image.ids, 9U), std::ranges::count(image.ids, 10U)});
     }
   }
-  void benchmark(std::size_t (*heap)()) {
+  void pairs(const Reach& stream) {
+    // Reuse the same reconstructed particles and the same exposure. A
+    // second simulation launch would also change the order of splat sums.
+    const auto fixed = light;
+    light.fog = light.clouds = light.bloom = light.spray_light = false;
+    still(stream, falls, 150, "before", vista, true);
+    light = fixed;
+    still(stream, falls, 150, "after", vista, true);
+    const auto isolate = [&](const char* name, bool render::Effects::* flag) {
+      light.*flag = false;
+      still(stream, falls, 150, name, vista);
+      light = fixed;
+    };
+    isolate("no-fog", &render::Effects::fog);
+    isolate("no-clouds", &render::Effects::clouds);
+    isolate("no-bloom", &render::Effects::bloom);
+    isolate("no-spray-light", &render::Effects::spray_light);
+    still(stream, falls, 150, "repeat", vista);
+  }
+  void sequence(const Reach& stream, const std::string& name, bool film = false) {
+    const bool live = name == "live", control = name == "control";
+    const auto output = control ? "no-bloom.rgba" : live ? "live.rgba" : "frames.rgba";
+    std::ofstream video(root / output, std::ios::binary);
+    std::ofstream masks, depth, decisions;
+    if (!film && !control) {
+      decisions.open(root / (live ? "live-taa.u8" : "taa.u8"), std::ios::binary);
+      masks.open(root / (live ? "live-mask.u8" : "mask.u8"), std::ios::binary);
+      depth.open(root / (live ? "live-depth.f32" : "depth.f32"), std::ios::binary);
+    }
+    render::Readback image;
+    std::vector<std::uint8_t> ids;
+    const auto base = film ? travel(0) : vista;
+    // Reset and prime both TAA paths identically before recording the first
+    // Halton period. The held and panning halves share continuous history.
+    draw(stream, falls, 150, base, nullptr, false, false);
+    for (unsigned i = 0; i < 16; ++i) {
+      draw(stream, falls, 150, base, nullptr, true, false);
+    }
+    const auto accumulated = m.taa_frames;
+    for (unsigned i = 0; i < (film ? 480U : 64U); ++i) {
+      auto camera = film ? travel(float(i) / 479) : vista;
+      if (!film && i >= 32) {
+        const float delta = float(i - 31) * .001F;
+        camera.eye.y += delta;
+        camera.target.y += delta;
+      }
+      const auto tick = film || live ? 151 + i : 150U;
+      draw(stream, falls, tick, camera, &image, true, false);
+      bytes(video, image.rgba);
+      Json row{
+          {"motion_tick", tick},
+          {"camera_pose", pose(camera, image.far_clip)},
+          {"active_spray", std::ranges::count(image.ids, 10U)},
+          {"active_bands", std::ranges::count(image.ids, 9U)},
+          {"far_pixels", std::ranges::count_if(image.depth_m, [](float z) { return z >= 1024; })}};
+      add_optics(row, image);
+      if (!film) {
+        ids.resize(image.ids.size());
+        std::ranges::transform(image.ids, ids.begin(),
+                               [](auto id) { return static_cast<std::uint8_t>(id); });
+        Fingerprint geometry;
+        geometry.update(std::as_bytes(std::span(ids)));
+        geometry.update(std::as_bytes(std::span(image.depth_m)));
+        row["geometry"] = geometry.result();
+        if (control) {
+          if (report.at("trajectory").at(i).at("geometry") != row.at("geometry")) {
+            throw std::runtime_error("Mismatched geometry in bloom control");
+          }
+        } else {
+          bytes(masks, ids);
+          bytes(decisions, image.taa_decisions);
+          bytes(depth, image.depth_m);
+        }
+      }
+      report[name].push_back(std::move(row));
+    }
+    const auto reused = m.taa_frames - accumulated;
+    report["taa_reuse"][name] = reused;
+    if (reused != report.at(name).size()) {
+      throw std::runtime_error("TAA history lost during continuous sequence");
+    }
+  }
+  void atmosphere(std::string_view mode) {
+    Reach stream(true, true, false, 0, false, false, true);
+    stream.scene.playing = true;
+    if (mode == "atmosphere-pair") {
+      light.auto_exposure = false;
+    }
+    report = setup(stream);
+    for (unsigned tick = 0; tick < 150; ++tick) {
+      draw(stream, falls, tick, mode == "atmosphere" ? travel(0) : vista, nullptr, true, false);
+    }
+    if (mode == "atmosphere-pair") {
+      pairs(stream);
+    } else if (mode == "atmosphere") {
+      sequence(stream, "trajectory", true);
+    } else {
+      const auto configured = light;
+      light.auto_exposure = false;
+      sequence(stream, "trajectory");
+      light.bloom = false;
+      sequence(stream, "control");
+      light = configured;
+      sequence(stream, "live");
+      // Meter the dark underside of the capstone, then sky, then stone.
+      // No jitter or simulation step may perturb the histogram within a hold.
+      constexpr render::Camera dark{{6.93F, 0, 1.38F}, {6.67F, .17F, 2.85F}, 41};
+      constexpr render::Camera bright{{4.42F, 1.1F, .82F}, {1.22F, -1.3F, 3.47F}, 41};
+      render::Readback image;
+      for (auto camera : {dark, bright, dark}) {
+        for (unsigned i = 0; i < 60; ++i) {
+          draw(stream, falls, 214, camera, &image, false, false);
+          Json row{{"motion_tick", 214}, {"camera_pose", pose(camera, image.far_clip)}};
+          add_optics(row, image);
+          report["adaptation"].push_back(std::move(row));
+        }
+      }
+    }
+  }
+  void activity(const Reach& stream, unsigned tick, const render::Readback* previous = nullptr) {
+    render::Readback image;
+    draw(stream, falls, tick, hero, &image, true);
+    add_optics(report, image);
+    report["active_bands"] = std::ranges::count(image.ids, 9U);
+    report["active_spray"] = std::ranges::count(image.ids, 10U);
+    report["active_foam"] =
+        std::ranges::count_if(image.whitewater, [](auto c) { return c[0] > .25F; });
+    if (previous) {
+      std::size_t changed = 0;
+      for (std::size_t i = 0; i < image.ids.size(); ++i) {
+        if ((image.ids[i] == 10U) != (previous->ids.at(i) == 10U) &&
+            image.rgba[i] != previous->rgba.at(i)) {
+          ++changed;
+        }
+      }
+      report["changed_spray_pixels"] = changed;
+    }
+  }
+  void benchmark(std::size_t (*heap)(), bool sync) {
     Reach stream(true, true);
-    render::Rapids effects{true, true, 1, 1.65F};
-    auto camera = hero;
+    if (sync) {
+      for (unsigned t = 0; t < 119; ++t) {
+        draw(stream, falls, t, hero, nullptr, true);
+      }
+      render::Readback previous;
+      draw(stream, falls, 119, hero, &previous, true);
+      activity(stream, 120, &previous);
+      return;
+    }
     std::vector<std::array<double, 8>> rows(1800);
     std::vector<double> ao(rows.size()), compose(rows.size()), display(rows.size()),
-        bounce(rows.size()), contacts(rows.size());
+        bounce(rows.size()), contacts(rows.size()), fog(rows.size()), cull(rows.size()),
+        resolve(rows.size());
     for (unsigned t = 0; t < 300; ++t) {
-      draw(stream, effects, t, camera, nullptr, true);
+      draw(stream, falls, t, hero, nullptr, true);
     }
     check(renderer.collect());
     check(renderer.collect());
@@ -401,6 +600,9 @@ struct Trial {
     auto collect = [&] {
       bounce.at(done) = m.gi_ms;
       contacts.at(done) = m.contact_ms;
+      fog.at(done) = m.fog_ms;
+      cull.at(done) = m.pass_ms[0] - m.field_upload_ms;
+      resolve.at(done) = m.resolve_ms;
       ao.at(done) = m.pass_ms[5];
       compose.at(done) = m.pass_ms[6] - m.resolve_display_ms;
       display.at(done) = m.resolve_display_ms;
@@ -418,7 +620,7 @@ struct Trial {
     auto start = Clock::now();
     for (unsigned i = 0; i < 1800; ++i) {
       auto begin = Clock::now();
-      draw(stream, effects, i + 300, camera, nullptr, true);
+      draw(stream, falls, i + 300, hero, nullptr, true);
       rows[i][0] = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
       if (i >= 2) {
         collect();
@@ -437,12 +639,11 @@ struct Trial {
     report["timings_ms"] = rows;
     report["gi_ms"] = bounce;
     report["contact_ms"] = contacts;
+    report["fog_ms"] = fog;
+    report["cull_ms"] = cull;
+    report["resolve_ms"] = resolve;
     report["post_breakdown_ms"] = {{"gtao", ao}, {"compose", compose}, {"taa_display", display}};
-    render::Readback image;
-    draw(stream, effects, 2100, camera, &image, true);
-    report["active_bands"] = std::ranges::count(image.ids, 9U);
-    report["active_foam"] =
-        std::ranges::count_if(image.whitewater, [](auto c) { return c[0] > .25F; });
+    activity(stream, 2100);
     if (allocations || done != 1800) {
       throw std::runtime_error("Invalid measured frame loop");
     }
@@ -455,11 +656,11 @@ struct Trial {
                  {4, 0, {.01F, -.06F, -.259F}, .26F, -.83F},
                  {4, 0, {.12F, .03F, -.25F}, .42F, .04F}};
     constexpr render::Camera close{{.36F, -.48F, .12F}, {0, 0, -.26F}, 32};
-    sun = 58;
+    light.sun_elevation_deg = 58;
     still(bed, {}, 0, "gravel", close);
-    use_contacts = false;
+    light.contacts = false;
     still(bed, {}, 0, "gravel-off", close);
-    use_contacts = true;
+    light.contacts = true;
   }
   void proof(bool quick, bool pair) {
     const render::Rapids all{true, true, 1, 1.65F};
@@ -472,12 +673,12 @@ struct Trial {
         if (pair) {
           // Reuse the solver at exactly the same tick. Independent SPH
           // launches need not agree at every wet, moving silhouette.
-          gi = false;
+          light.gi = false;
           still(stream, all, t, "no-gi", hero, true);
-          gi = true;
-          use_contacts = false;
+          light.gi = true;
+          light.contacts = false;
           still(stream, all, t, "no-contacts", hero, true);
-          use_contacts = true;
+          light.contacts = true;
         }
       } else {
         draw(stream, all, t, hero);
@@ -537,35 +738,55 @@ struct Trial {
 };
 } // namespace
 int rapids(std::span<char*> args, std::size_t (*heap)()) try {
-  const bool disable_gi = args.size() == 5 && std::string_view(args[4]) == "--no-gi";
-  if ((!disable_gi && args.size() != 4) || std::string_view(args[1]) != "--headless") {
+  if (args.size() < 4 || std::string_view(args[1]) != "--headless") {
     return 2;
   }
   const std::string_view mode = args[2];
-  if (disable_gi && mode == "gi-pair") {
-    return 2;
+  const bool atmosphere =
+      mode == "atmosphere" || mode == "atmosphere-pair" || mode == "atmosphere-test";
+  render::Effects light;
+  light.sun_elevation_deg = atmosphere ? 55.F : 51.F;
+  light.horizon = atmosphere || mode == "benchmark" || mode == "benchmark-sync";
+  for (std::string_view key : args.subspan(4)) {
+    if (key == "--no-gi" && mode != "gi-pair") {
+      light.gi = false;
+    } else if (key == "--no-fog") {
+      light.fog = false;
+    } else if (key == "--no-clouds") {
+      light.clouds = false;
+    } else if (key == "--no-bloom") {
+      light.bloom = false;
+    } else if (key == "--no-auto-exposure") {
+      light.auto_exposure = false;
+    } else {
+      return 2;
+    }
   }
   const bool validate = mode == "gravel" || mode == "pilot" || mode == "gi-pair" ||
-                        mode == "proof" || mode == "views" || mode == "demo-sync";
+                        mode == "proof" || mode == "views" || mode == "demo-sync" ||
+                        mode == "atmosphere-pair" || mode == "atmosphere-test" ||
+                        mode == "benchmark-sync";
   const bool demo = mode == "preview" || mode == "demo" || mode == "demo-sync";
   const bool film = mode == "movie" || mode == "--no-taa" || demo || mode == "daylight";
-  if (!validate && !film && !(mode == "benchmark" && heap)) {
+  if (!validate && !film && !atmosphere && !(mode == "benchmark" && heap)) {
     return 2;
   }
   Trial run(args[3], validate,
             film && mode != "preview" && mode != "daylight" ? 720U
             : (mode == "views" || mode == "gi-pair")        ? 540U
                                                             : 1080U);
-  run.gi = !disable_gi;
-  run.report["gi"] = run.gi;
-  if (film) {
+  run.light = light;
+  run.report = run.switches();
+  if (atmosphere) {
+    run.atmosphere(mode);
+  } else if (mode == "benchmark" || mode == "benchmark-sync") {
+    run.benchmark(heap, validate);
+  } else if (film) {
     run.movie(mode != "--no-taa", demo, mode == "daylight");
   } else if (mode == "gravel") {
     run.gravel();
-  } else if (validate) {
-    run.proof(mode == "views" || mode == "pilot" || mode == "gi-pair", mode == "gi-pair");
   } else {
-    run.benchmark(heap);
+    run.proof(mode == "views" || mode == "pilot" || mode == "gi-pair", mode == "gi-pair");
   }
   check(run.renderer.shutdown());
   const auto& m = run.m;

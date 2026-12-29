@@ -430,8 +430,10 @@ Continuous rendering uses a 16-step Halton (2,3) offset and the last
 submitted camera basis. When the camera stops, 4× MSAA holds the sample
 pattern fixed so static silhouettes retain consistent depth. History
 reprojection and rejection stay active. Two RGBA16F histories alternate on the graphics
-queue. Alpha stores forward depth, negative depth for foliage and a
-rejection sentinel for moving IDs. The 3×3 YCoCg clip, reconstruction
+queue. Alpha stores positive forward depth exclusively. Each history has
+a point-sampled R32_UINT class plane. Values 0 through 4 denote stable,
+foliage, spray, liquid and moving surfaces. A separate class prevents
+distant surfaces from aliasing droplets at or beyond 1,024 m. The 3×3 YCoCg clip, reconstruction
 and display-only sharpening precede AgX. Independent shots, cuts, resize,
 quality restart, revision changes and playback transitions start clean.
 The benchmark's `taa_display_ms` is part of `passes_ms.composite`.
@@ -1060,3 +1062,122 @@ Contact pairs require matching geometry, GTAO and shadow maps,
 changes directly below both planted soles and three stone silhouettes, and
 an independently reprojected depth hit for every attenuated pixel. These
 checks cover the sampled views. Inspect the moving sequence for other halos.
+
+## Atmosphere and optics (WIND-29)
+
+Native captures and the editor default to fog, cloud modulation, bloom
+and automatic metering. The Licht menu exposes Volumennebel,
+Wolkenschatten, Bloom and Auto-Belichtung. The matching switches are
+`--no-fog`, `--no-clouds`, `--no-bloom` and `--no-auto-exposure`.
+Disabling fog also bypasses the droplet sun term and cloud modulation.
+Use all four switches for fixed lens and atmosphere controls.
+`verify_pbr.py` also disables GI and checks the inactive counters against
+the original WIND-2 reference. The contact isolation check in
+`verify_shadows.py` keeps the volume, fixes exposure and disables bloom.
+
+`--horizon` opts into two distant relief bands (ID 11) and a 4,096 m far
+plane in capture and editor. These are rendered reference geometry.
+They do not change simulation, terrain queries or streaming. Rapids
+activates them for the atmosphere modes and benchmark. Existing
+calibration cameras keep their original clipping distance.
+
+The 160 × 90 × 48 RGBA16F volume stores cumulative radiance and
+transmittance on logarithmic forward-depth boundaries. It integrates
+Hillaire sunlight and sky, height falloff, Henyey–Greenstein scattering
+and filtered cascade visibility. The cloud field is stationary in world
+space. Composition samples the volume at the current pixel's depth
+before adding uncovered sky. GI and contact lighting remain on surfaces.
+Droplets use their own shadow visibility, opacity and depth test.
+`fog_froxels` is checked against a readback of the central column.
+
+The linear TAA result feeds four normalized Dual-Kawase levels from
+quarter resolution to 1/32. The first reduction uses Karis weighting
+with a solar shoulder. Display blends 3.8% of the broad response into
+the original HDR signal. A local support bound follows exposure and suppresses isolated
+sharp peaks while retaining their contribution to bloom. Constant
+fields below the shoulder are preserved. This nonlinear outlier
+suppression can attenuate the total energy of a lone bright sample.
+The pre-display HDR plane and temporal feedback exclude lens effects.
+
+A centre-weighted 64-bin log-luminance histogram samples a 64 × 64
+grid and trims 5% of the weight at each end. The target rolls off at
+±1.35 EV. The exposure can fall by at most 1.8 EV/s and rise by
+1.2 EV/s. An independent still starts at unity. A sequence advances at
+60 Hz, scripted editor time at 30 Hz and interactive time by elapsed
+seconds capped at 0.1 per frame. Disabling adaptation resets the gain
+to exactly one. Inspect `exposure`, `exposure_samples` and `bloom_levels`
+alongside the [timestamp partition](fidelity-and-benchmarks.md).
+
+Run the following from the repository root with the release build and
+pinned assets. Use a fresh output directory for each capture. Run one
+Vulkan process at a time. The native window observer disconnects the
+child from host displays and checks both host client lists.
+
+```bash
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+audit() {
+  local name=$1
+  shift
+  python3 -B scripts/headless_window.py --native --report "runs/$name.desktop.json" -- "$@"
+}
+for mode in atmosphere-pair atmosphere-test atmosphere; do
+  audit "$mode" "$tool" rapids --headless "$mode" "runs/$mode" || exit $?
+done
+audit direct "$tool" rapids --headless atmosphere-pair runs/direct --no-gi
+python3 -B scripts/check_atmosphere.py --pair runs/atmosphere-pair --direct runs/direct --test runs/atmosphere-test --out runs/air.json
+mkdir -p runs/visor
+for pose in still pan; do
+  python3 - "$pose" <<'PY'
+import copy, json, sys
+from pathlib import Path
+poses = json.loads(Path("examples/shadows/orbit.json").read_text())
+views = poses["views"]
+views[1] = copy.deepcopy(views[0])
+if sys.argv[1] == "pan":
+    for key in ("eye_mm", "target_mm"):
+        views[1][key][0] += 31
+Path("runs/visor", sys.argv[1]+".json").write_text(json.dumps(poses))
+PY
+  for setting in on off; do
+    flags=()
+    if [ "$setting" = off ]; then flags+=(--no-bloom); fi
+    audit "visor-$pose-$setting" "$tool" capture examples/robot/scene.json \
+      --views "runs/visor/$pose.json" --character robot --quality native \
+      --sequence 32 --tick 0 --validate --no-auto-exposure "${flags[@]}" \
+      --out "runs/visor/$pose-$setting" || exit $?
+  done
+done
+python3 -B scripts/check_temporal_optics.py --test runs/atmosphere-test --visor runs/visor --film runs/atmosphere --out runs/temporal.json
+audit editor build/release/bin/wind_editor examples/robot/scene.json --views examples/shadows/orbit.json \
+  --character robot --height 1080 --headless --validate --tick 0 --script tests/editor/optics.json --out runs/editor
+cmp runs/editor/fixed/scene.png runs/editor/restored/scene.png
+```
+
+* `atmosphere-pair` holds the same reconstructed particles at tick 150.
+  It emits three matched views, isolated controls and a repeated view.
+  The checker compares geometry and debug planes, near gradients, blue
+  depth ordering, spray contribution, cloud variation, halo falloff and
+  byte-identical fixed exposure. The spray-only control permits a small
+  positive GI response on diffuse rock or ground in the linear plane.
+  An independent matched pair with GI disabled requires exactly zero
+  difference outside the visible droplets before bloom. Each pair uses
+  its own frozen particles since parallel splat sums can vary by launch.
+* `atmosphere-test` records 64 frames per run, first held and then
+  moving 1 mm/frame. The on/off comparison holds particles fixed.
+  The live run advances particles and metering. In `taa.u8` and
+  `live-taa.u8`, bits 0–2 store the current class, 3–5 the point-sampled
+  previous class (7 if unavailable) and bit 6 the reuse decision. Require
+  at least 95% distant reuse in every frame and zero history acceptance
+  on arrival or departure of spray. The final three 60-frame holds
+  measure monotone dark–sky–dark exposure at fixed geometry.
+* A firefly is a pixel with (R + 2G + B)/4 above 180 in displayed RGB8,
+  exceeding all eight spatial neighbours and both adjacent frames by
+  more than eight levels. Require zero on the water, waterfall, spray and
+  illuminated visor including its bezel. Require positive detections in
+  the paired water control. A paused, static robot resets TAA each frame.
+  The moving visor sequence requires 31 reuses in 32 frames.
+* `atmosphere` writes 480 consecutive native RGBA8 frames at 60 Hz
+  in `frames.rgba` plus camera, motion and metering data in `report.json`.
+  Check the same firefly limit across every pixel in the 478 interior frames.
+  Inspect the encoded film and matched crops in addition to the counters.

@@ -240,6 +240,7 @@ if __name__ == "__main__":
     from test_offline_acceptance import OfflineAcceptance
     from test_offline_visual import OfflineVisual
     from test_headless import Headless
+    from test_fixed_lighting import FixedLighting
     from test_grass import GrassBudgets, GrassReadback
 
     unittest.main()

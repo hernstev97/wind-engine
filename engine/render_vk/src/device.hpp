@@ -47,7 +47,7 @@ struct Device final {
     VkQueryPool times{};
     std::array<std::uint32_t, 22> sph_stages{};
     std::uint32_t sph_queries{};
-    bool time_contacts{}, time_gi{}, time_grass{}, time_field{}, profile{true};
+    bool time_fog{}, time_contacts{}, time_gi{}, time_grass{}, time_field{}, profile{true};
   };
   std::array<Flight, flight_count> flights{};
   std::uint32_t index{};
@@ -62,7 +62,8 @@ struct Device final {
   }
   static constexpr std::uint32_t gi_end = 15 + 22;
   static constexpr std::uint32_t contact_end = gi_end + 1;
-  static constexpr std::uint32_t query_count = contact_end + 1;
+  static constexpr std::uint32_t fog_end = contact_end + 1;
+  static constexpr std::uint32_t query_count = fog_end + 1;
   std::uint32_t timestamp_bits{};
   Budget budget;
 
@@ -107,7 +108,7 @@ struct Image final {
 
   void create(VkFormat format, VkImageUsageFlags usage, VkExtent2D extent,
               VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, std::uint32_t mip_levels = 1,
-              std::uint32_t layers = 1, bool array_alias = false);
+              std::uint32_t layers = 1, bool array_alias = false, std::uint32_t depth = 1);
   // Only for cleared or fully overwritten attachments owned by a retired flight.
   void begin_attachment(VkImageLayout next);
   void transition(VkImageLayout next);

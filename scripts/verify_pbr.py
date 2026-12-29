@@ -19,7 +19,7 @@ from PIL import Image
 from headless_window import isolate_window_tests, require_nested
 
 from bench_capture import cold_starts, p95
-from pbr_checks import SCENE, VIEWS, compare_reference, controls, motion, verify_views
+from pbr_checks import SCENE, VIEWS, compare_reference, controls, fixed_lighting, motion, verify_views
 from pbr_readback import dimmed_scene, gray_card, matches_scene
 from verify_gpu import (AREA, ROOT, Proof, centroid, check, decode, live_metrics, read_plane,
                         response, save, sha)
@@ -30,6 +30,7 @@ PACK = Path(".cache/pbr")
 SHADER = Path("engine/render_vk/shaders/composite.slang")
 BADGE = np.s_[475:532, :325]
 HERO = Path("view-0/rgb.png")
+FIXED = ("--no-gi", "--no-fog", "--no-clouds", "--no-bloom", "--no-auto-exposure")
 
 
 def wait_for_lock():
@@ -66,15 +67,15 @@ class PBRProof(Proof):
         self.binaries["wind_import"] = sha(self.bin / "wind_import")
 
     def capture(self, scene, folder, *args):
-        report, ms = self.invoke("rendercheck", "capture", scene, "--no-gi", "--views", VIEWS, "--out", folder, *args)
+        report, ms = self.invoke("rendercheck", "capture", scene, *FIXED, "--views", VIEWS, "--out", folder, *args)
         check(report == json.loads((folder / "report.json").read_text()), "Disk and stdout disagree")
-        check(not report["gi"] and all(v["gi_pixels"] == 0 for v in report["views"]), "Unexpected GI")
+        fixed_lighting(report)
         return report, ms
 
     @contextmanager
     def watch(self, source, label, *extra, validate=True):
         wait_for_lock()
-        command = [self.bin / "wind_editor", source, "--no-gi", "--views", VIEWS, "--tick", "0", "--watch",
+        command = [self.bin / "wind_editor", source, *FIXED, "--views", VIEWS, "--tick", "0", "--watch",
                    "--out", self.out / label, *extra]
         if validate:
             command.append("--validate")
@@ -96,6 +97,7 @@ class PBRProof(Proof):
         report = response(subprocess.CompletedProcess(command, process.returncode, out, stderr.read_text()),
                           0, "OK")
         live_metrics(report, validated=validate)
+        fixed_lighting(report)
         check(report == json.loads((self.out / label / "report.json").read_text()), "Editor log mismatch")
         self.events.append({"command": list(map(str, command)), "exit": process.returncode, "ms": elapsed,
                             "code": report["code"], "world_hash": report["world_hash"]})
@@ -352,7 +354,7 @@ class PBRProof(Proof):
     def verify(self, reference_dir, clip, benchmark):
         if clip:
             wait_for_lock()
-            record(self.bin, self.out / "motion", self.env, SCENE, "--no-gi", "--views", VIEWS)
+            record(self.bin, self.out / "motion", self.env, SCENE, *FIXED, "--views", VIEWS)
             live_metrics(json.loads((self.out / "motion/window.json").read_text()), validated=True)
         self.negative()
         destination = self.out / "rejected-material"
@@ -377,7 +379,7 @@ class PBRProof(Proof):
         save(self.out / "card.json", gray_card(self.out, reference_dir))
         self.recovery()
         wait_for_lock()
-        self.playback()
+        self.playback(*FIXED)
         draws = self.culling()
         save(self.out / "checks.json", {"binaries": self.binaries, "commands": self.events,
                                         "corner_visible_draws": draws, "reference": "pbr", "pbr_revision": 2})

@@ -33,7 +33,8 @@ struct Motion {
                                       const render::Readback* scene, std::span<const float> depth);
 [[nodiscard]] std::string binary_hash();
 [[nodiscard]] Json grass_counts(const render::GrassMetrics& stats);
-[[nodiscard]] Json pose(const render::Camera& camera);
+void add_optics(Json& row, const render::Readback& image);
+[[nodiscard]] Json pose(const render::Camera& camera, float far_clip);
 void write_report(const std::filesystem::path& folder, const Json& report);
 [[nodiscard]] Json write_sample(const std::filesystem::path& folder, const Shot& shot,
                                 std::uint64_t tick);

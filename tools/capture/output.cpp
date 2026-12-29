@@ -235,7 +235,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   });
   hashes["id.png"] = plane(folder / "id.png", [&](std::size_t i) { return label(image.ids[i]); });
 
-  float closest = render::far_m;
+  float closest = image.far_clip;
   float farthest = 0.0F;
   std::map<std::uint32_t, std::size_t> coverage;
   std::size_t occluded = 0, shadowed = 0, sky_pixels = 0, normal_pixels = 0, highlights = 0;
@@ -243,7 +243,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   for (std::size_t i = 0; i < image.ids.size(); ++i) {
     const auto z = image.depth_m[i];
     const auto id = image.ids[i];
-    if (!std::isfinite(z) || z < 0 || z > render::far_m || ((z == 0) != (id == 0))) {
+    if (!std::isfinite(z) || z < 0 || z > image.far_clip || ((z == 0) != (id == 0))) {
       reject(3, "DEPTH_ID_MISMATCH", "Visible pixel lacks a valid matching depth or ID");
     }
     bool bright = false;
@@ -287,29 +287,31 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   }
   hashes.update(materials.get());
   hashes.update(illumination.get());
-  return {{"camera_pose", pose(shot.camera)},
-          {"frame_ms", shot.frame_ms},
-          {"gpu_ms", shot.gpu_ms},
-          {"width", image.cols},
-          {"height", image.rows},
-          {"visible_draws", shot.visible_draws},
-          {"visible_pixels", visible},
-          {"grass", grass_counts(image.grass)},
-          {"gtao_pixels", occluded},
-          {"gi_pixels", image.gi_pixels},
-          {"shadow_pixels", shadowed},
-          {"contact_pixels",
-           std::ranges::count_if(image.contacts, [](auto v) { return (v >> 24U) < 255U; })},
-          {"sky_pixels", sky_pixels},
-          {"mapped_normal_pixels", normal_pixels},
-          {"hdr_highlight_pixels", highlights},
-          {"triplanar_rock_pixels", rock},
-          {"wet_pixels", wet},
-          {"reflected_pixels", reflected},
-          {"water_pixels", coverage[render::water_id]},
-          {"depth_scale_m", {image.terrain.empty() ? 1.0F : low, high}},
-          {"depth_range_m", {closest, farthest}},
-          {"hashes", hashes}};
+  Json row{{"camera_pose", pose(shot.camera, image.far_clip)},
+           {"frame_ms", shot.frame_ms},
+           {"gpu_ms", shot.gpu_ms},
+           {"width", image.cols},
+           {"height", image.rows},
+           {"visible_draws", shot.visible_draws},
+           {"visible_pixels", visible},
+           {"grass", grass_counts(image.grass)},
+           {"gtao_pixels", occluded},
+           {"gi_pixels", image.gi_pixels},
+           {"shadow_pixels", shadowed},
+           {"contact_pixels",
+            std::ranges::count_if(image.contacts, [](auto v) { return (v >> 24U) < 255U; })},
+           {"sky_pixels", sky_pixels},
+           {"mapped_normal_pixels", normal_pixels},
+           {"hdr_highlight_pixels", highlights},
+           {"triplanar_rock_pixels", rock},
+           {"wet_pixels", wet},
+           {"reflected_pixels", reflected},
+           {"water_pixels", coverage[render::water_id]},
+           {"depth_scale_m", {image.terrain.empty() ? 1.0F : low, high}},
+           {"depth_range_m", {closest, farthest}},
+           {"hashes", hashes}};
+  add_optics(row, image);
+  return row;
 }
 } // namespace
 
@@ -388,14 +390,21 @@ Motion compare(const render::Readback& first, const render::Readback& second, st
   return {changed, displacement, ticks};
 }
 
-Json pose(const render::Camera& camera) {
+void add_optics(Json& row, const render::Readback& image) {
+  row["fog_froxels"] = image.fog_froxels;
+  row["bloom_levels"] = image.bloom_levels;
+  row["exposure_samples"] = image.exposure_samples;
+  row["exposure"] = image.exposure;
+}
+
+Json pose(const render::Camera& camera, float far_clip) {
   const auto xyz = [](world::Vec3 p) { return Json::array({p.x, p.y, p.z}); };
   return {{"eye_m", xyz(camera.eye)},
           {"target_m", xyz(camera.target)},
           {"vertical_fov_deg", camera.vertical_fov_deg},
           {"metric_grid", camera.metric_grid},
           {"near_m", render::near_m},
-          {"far_m", render::far_m}};
+          {"far_m", far_clip}};
 }
 
 Json write_sample(const fs::path& folder, const Shot& shot, std::uint64_t tick) {
@@ -413,11 +422,13 @@ Json write_sample(const fs::path& folder, const Shot& shot, std::uint64_t tick) 
         return RGB{value, value, value};
       },
       image.cols, image.rows);
-  return {{"camera_pose", pose(shot.camera)},
-          {"motion_tick", tick},
-          {"grass", grass_counts(image.grass)},
-          {"gpu_ms", shot.gpu_ms},
-          {"hashes", hashes}};
+  Json row{{"camera_pose", pose(shot.camera, image.far_clip)},
+           {"motion_tick", tick},
+           {"grass", grass_counts(image.grass)},
+           {"gpu_ms", shot.gpu_ms},
+           {"hashes", hashes}};
+  add_optics(row, image);
+  return row;
 }
 
 Json write_capture(const fs::path& output, std::span<const Shot> views, Json report,

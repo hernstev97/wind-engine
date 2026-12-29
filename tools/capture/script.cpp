@@ -26,6 +26,10 @@ std::string_view action_name(Action action) {
                              "toggle_gi",
                              "toggle_csm",
                              "toggle_contacts",
+                             "toggle_fog",
+                             "toggle_clouds",
+                             "toggle_bloom",
+                             "toggle_auto_exposure",
                              "toggle_grass",
                              "toggle_gpu",
                              "preview",
@@ -164,7 +168,8 @@ void Script::observe(const Input& event, const Status& result, const Layout& lay
   }
 }
 
-Json Script::receipt(const Step& step, const Session& session, const world::Snapshot& visible) {
+Json Script::receipt(const Step& step, const Session& session, const world::Snapshot& visible,
+                     const render::Readback* scene) {
   const auto& input = step.input;
   const auto& name = input.at("event");
   const auto cursor = session.editor->cursor();
@@ -196,12 +201,16 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
            {"visible_world_hash", visible.world_hash},
            {"playing", session.world->snapshot()->playing},
            {"gpu_paused", session.paused},
+           {"fog", config_.effects.fog},
+           {"clouds", config_.effects.fog && config_.effects.clouds},
+           {"bloom", config_.effects.bloom},
+           {"auto_exposure", config_.effects.auto_exposure},
            {"tool", cursor.tool},
            {"cursor_result", cursor.result},
            {"fractures", session.preview.fractures},
            {"ipc_changes", session.ipc_changes},
            {"diagnostic", session.diagnostic},
-           {"camera_pose", pose(session.cameras[session.selected])}};
+           {"camera_pose", pose(session.cameras[session.selected], config_.far_clip())}};
   row["character"] = session.preview.robot() ? "robot" : "ball";
   if (session.preview.robot()) {
     row["robot"] = session.robot_report();
@@ -238,6 +247,9 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
   if (!command_.empty()) {
     row["command"] = command_;
   }
+  if (scene) {
+    add_optics(row, *scene);
+  }
   if (input.contains("expect")) {
     for (const auto& [key, expected] : input.at("expect").items()) {
       if (!row.contains(key) || row.at(key) != expected) {
@@ -263,7 +275,7 @@ void Script::record(const Session& session, const world::Snapshot& visible,
   auto frame = layout_frame(layout, frame_, cursor.clipped);
   if (session.preview.robot()) {
     const auto& camera = session.cameras[session.selected];
-    frame["robot_camera"] = {{"camera_pose", pose(camera)},
+    frame["robot_camera"] = {{"camera_pose", pose(camera, config_.far_clip())},
                              {"tick", session.motion_tick},
                              {"clearance_m", sim::RobotRun::clearance_m},
                              {"free_fraction", session.preview.sight_fraction(camera.eye)}};
@@ -282,7 +294,7 @@ void Script::record(const Session& session, const world::Snapshot& visible,
   ipc_events_.clear();
   if (active_ && (end_step() || last || !status_)) {
     const auto& step = *active_;
-    auto row = receipt(step, session, visible);
+    auto row = receipt(step, session, visible, scene);
     if (!step.capture.empty()) {
       const auto dir = folder_ / step.capture;
       fs::create_directory(dir);

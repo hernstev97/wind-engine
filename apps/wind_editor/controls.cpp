@@ -405,7 +405,7 @@ void Controls::tools() {
                     : panel_ == Panel::path     ? 257
                     : panel_ == Panel::place    ? 257
                     : panel_ == Panel::camera   ? 176
-                    : panel_ == Panel::lighting ? 242
+                    : panel_ == Panel::lighting ? 366
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
   ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
@@ -447,25 +447,22 @@ void Controls::tools() {
     ImGui::BeginDisabled(state_.paused);
     draw_text(muted, "BELEUCHTUNG");
     bool shadows = state_.shadows;
-    bool ao = state_.gtao;
-    bool gi = state_.gi;
+    auto effects = state_.effects;
     if (checkbox("Schatten", shadows)) {
       send(Action::toggle_shadows);
     }
     ImGui::BeginDisabled(!shadows);
-    bool csm = state_.csm;
-    bool contacts = state_.contacts;
-    if (checkbox("Weiche Kaskaden", csm)) {
+    if (checkbox("Weiche Kaskaden", effects.csm)) {
       send(Action::toggle_csm);
     }
-    if (checkbox("Kontaktschatten", contacts)) {
+    if (checkbox("Kontaktschatten", effects.contacts)) {
       send(Action::toggle_contacts);
     }
     ImGui::EndDisabled();
-    if (checkbox("GTAO", ao)) {
+    if (checkbox("GTAO", effects.gtao)) {
       send(Action::toggle_gtao);
     }
-    if (checkbox("Indirektes Licht", gi)) {
+    if (checkbox("Indirektes Licht", effects.gi)) {
       send(Action::toggle_gi);
     }
     ImGui::BeginDisabled(state_.playing || state_.preview);
@@ -474,6 +471,20 @@ void Controls::tools() {
       send(Action::toggle_grass);
     }
     ImGui::EndDisabled();
+    if (checkbox("Volumennebel", effects.fog)) {
+      send(Action::toggle_fog);
+    }
+    ImGui::BeginDisabled(!effects.fog);
+    if (checkbox("Wolkenschatten", effects.clouds)) {
+      send(Action::toggle_clouds);
+    }
+    ImGui::EndDisabled();
+    if (checkbox("Bloom", effects.bloom)) {
+      send(Action::toggle_bloom);
+    }
+    if (checkbox("Auto-Belichtung", effects.auto_exposure)) {
+      send(Action::toggle_auto_exposure);
+    }
     ImGui::EndDisabled();
   } else {
     // Window size and content must agree even on the switching frame.

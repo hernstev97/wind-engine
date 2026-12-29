@@ -29,6 +29,7 @@ inline constexpr std::uint32_t height = 540;
 inline constexpr std::size_t pixels = std::size_t{width} * height;
 inline constexpr float near_m = 0.1F;
 inline constexpr float far_m = 100.0F;
+inline constexpr float horizon_m = 4096.0F;
 inline constexpr std::uint64_t mib = 1024ULL * 1024ULL;
 inline constexpr std::uint64_t max_local_bytes = 4096 * mib;
 inline constexpr std::uint64_t reserve_bytes = 1024 * mib;
@@ -74,7 +75,7 @@ struct Metrics {
   std::uint32_t render_width{}, render_height{}, peak_in_flight{}, completed_frames{};
   std::uint32_t taa_frames{}, taa_resets{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
-  double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{}, gi_ms{}, contact_ms{};
+  double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{}, gi_ms{}, contact_ms{}, fog_ms{};
   std::array<double, 6> sph_ms{}; // hash, sort, density, integration, contact, reconstruction
   double field_upload_ms{}, opaque_ms{}, snapshot_ms{}, surface_ms{}, resolve_ms{};
   bool ball_visible{};
@@ -89,6 +90,7 @@ struct Effects {
   float sun_elevation_deg{25};
   bool robot_lights{true}, robot_maps{true}, draw_robot{true}, taa{true}, gi{true};
   bool csm{true}, contacts{true}, pcss{true};
+  bool fog{true}, clouds{true}, bloom{true}, auto_exposure{true}, spray_light{true}, horizon{};
 };
 
 struct TerrainEffects {
@@ -169,7 +171,8 @@ struct Frame {
   Rapids rapids{};
   // Immutable for the snapshot revision, like the water seed.
   std::span<const RiverRock> river_rocks{};
-  bool freeze_at_preset{}; // Software pause source at the startup dimensions.
+  float exposure_dt_s{1.F / 60}; // presentation time, zero holds the meter
+  bool freeze_at_preset{};       // Software pause source at the startup dimensions.
 };
 
 struct TerrainSample {
@@ -189,8 +192,11 @@ struct Readback {
   std::vector<std::array<float, 4>> grass_tips;
   std::vector<std::byte> grass_rows;
   std::size_t gi_pixels{};
+  float far_clip{far_m}, exposure{1.F};
+  std::uint32_t fog_froxels{}, bloom_levels{}, exposure_samples{};
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry, contacts;
   std::vector<std::uint16_t> linear_rgba;
+  std::vector<std::uint8_t> taa_decisions; // current class, previous class and reuse bit
   std::vector<float> depth_m;
   // Optional opaque sample-zero IDs, nearest-sample depth and packed water diagnostics.
   std::vector<std::uint32_t> opaque_ids, water_optics;

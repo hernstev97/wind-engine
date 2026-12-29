@@ -104,7 +104,7 @@ void upload_buffer(Buffer& buffer, const std::vector<T>& data, VkBufferUsageFlag
 template <class T>
 void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result) {
   static_assert(sizeof(T) == sizeof(std::uint32_t));
-  const auto bytes = buffer.size_bytes / 12;
+  const auto bytes = buffer.size_bytes / 13;
   result.resize(bytes / sizeof(T));
   std::memcpy(result.data(), static_cast<const std::byte*>(buffer.mapped) + index * bytes, bytes);
 }
@@ -113,16 +113,37 @@ void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result)
 ScenePass::ScenePass(Device& device)
     : gpu(device), colors{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)},
       shadow(gpu), sky(gpu), contacts(gpu), visibility(gpu), final_color(gpu), lighting(gpu),
-      radiance(gpu), coefficients(gpu), staging(gpu),
+      radiance(gpu), coefficients(gpu), staging(gpu), froxels(gpu), bloom(gpu), stabilized(gpu),
+      exposure(gpu), meter_readback(gpu),
       msaa_colors_{Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu), Image(gpu)},
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline :
-       {river_depth_, lake_pipeline_, water_pipeline_, mist_pipeline_, shade_,      sun_,
-        reflect_,     cull_,          sky_pipeline_,   projection_,    ao_,         gi_,
-        gi_resolve_,  composite_,     temporal_,       contact_,       grass_draw_, grass_shadow_,
-        grass_cull_,  grass_compact_}) {
+  for (auto pipeline : {river_depth_,
+                        lake_pipeline_,
+                        water_pipeline_,
+                        mist_pipeline_,
+                        shade_,
+                        sun_,
+                        reflect_,
+                        cull_,
+                        sky_pipeline_,
+                        projection_,
+                        ao_,
+                        gi_,
+                        gi_resolve_,
+                        composite_,
+                        temporal_,
+                        contact_,
+                        grass_draw_,
+                        grass_shadow_,
+                        grass_cull_,
+                        grass_compact_,
+                        fog_,
+                        down_,
+                        up_,
+                        meter_,
+                        display_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -135,6 +156,9 @@ ScenePass::~ScenePass() {
   }
   if (bindings_) {
     vkDestroyDescriptorSetLayout(gpu.handle, bindings_, nullptr);
+  }
+  if (clamp_) {
+    vkDestroySampler(gpu.handle, clamp_, nullptr);
   }
   if (linear_) {
     vkDestroySampler(gpu.handle, linear_, nullptr);
@@ -151,6 +175,12 @@ void ScenePass::init(const Options& options) {
   sky.create(hdr, sampled_storage, sky_extent, VK_SAMPLE_COUNT_1_BIT, 1, 1, true);
   coefficients.create(sizeof(float) * 11U * 4U, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                       Buffer::Memory::local);
+  froxels.create(hdr, sampled_storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, fog_grid,
+                 VK_SAMPLE_COUNT_1_BIT, 1, 1, false, fog_slices);
+  exposure.create(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                  Buffer::Memory::local);
+  meter_readback.create(VkDeviceSize{8} * (1 + fog_slices + bloom_levels),
+                        VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   shadow.create(depth_format,
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 shadow_atlas);
@@ -168,6 +198,9 @@ void ScenePass::init(const Options& options) {
 void ScenePass::resize(VkExtent2D size, bool temporal) {
   history_ = {};
   staging.reset();
+  adapted_ = false;
+  bloom.reset();
+  stabilized.reset();
   for (auto& image : colors) {
     image.reset();
   }
@@ -180,6 +213,7 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
   for (auto& slot : frames_) {
     slot.depth.reset();
     slot.history.reset();
+    slot.classes.reset();
     slot.mirror.reset();
     slot.water.reset();
   }
@@ -194,13 +228,19 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
   final_color.create(rgba8, output, extent);
   lighting.create(rgba8, output, extent);
   radiance.create(hdr, output | VK_IMAGE_USAGE_SAMPLED_BIT, extent);
+  const auto cols = (extent.width + 3) / 4, rows = (extent.height + 3) / 4;
+  bloom.create(hdr, sampled_storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+               {cols + (cols + 1) / 2, rows + 3});
   if (temporal) {
+    stabilized.create(hdr, sampled_storage, extent);
     if (!temporal_) {
       temporal_ = compute_pipeline("taaMain", spirv::taaMain);
     }
     // Both views must exist before rebinding either flight.
     for (auto& slot : frames_) {
       slot.history.create(hdr, sampled_storage, extent);
+      slot.classes.create(VK_FORMAT_R32_UINT, sampled_storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                          extent);
     }
   }
   for (std::size_t i = 0; i < formats.size(); ++i) {
@@ -256,7 +296,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto& mirror_ = frames_[gpu.index].mirror;
   const bool grass = frame.meadow && !frame.meadow->instances().empty();
   if (capture && !staging.handle) {
-    staging.create(12 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+    staging.create(13 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   const auto* field = frame.terrain.water ? frame.overwash : nullptr;
   const auto* waves = frame.terrain.water ? frame.waves : nullptr;
@@ -315,8 +355,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto solver =
       sph && previous && previous->sph && previous->sph->matches(frame) ? previous->sph : nullptr;
   const bool crests = sph && waves;
-  if (mesh_ && bool(mesh_->bounce) == frame.effects.gi && mesh_->crests == crests &&
-      bool(mesh_->waves) == pond &&
+  if (mesh_ && mesh_->horizon == frame.effects.horizon && bool(mesh_->bounce) == frame.effects.gi &&
+      mesh_->crests == crests && bool(mesh_->waves) == pond &&
       (!pond || (mesh_->waves->image.dimensions.width == lake.grid.columns &&
                  mesh_->waves->image.dimensions.height == lake.grid.rows &&
                  (!frame.terrain.reflections ||
@@ -429,6 +469,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   next->draw_count = static_cast<std::uint32_t>(scene.draws.size());
   next->relief = scene.relief;
   next->draw_robot = frame.effects.draw_robot;
+  next->horizon = frame.effects.horizon;
   next->water = frame.terrain.water;
   next->paths = frame.terrain.paths;
   next->crossings = frame.terrain.crossings;
@@ -634,7 +675,8 @@ void ScenePass::lighting_tables(const View& view) {
   scan_ground_ = scan;
 }
 
-void ScenePass::post_process(bool gtao, bool gi, bool contacts_enabled) {
+void ScenePass::post_process(const Frame& frame, bool contacts_enabled, bool capture) {
+  const bool gtao = frame.effects.gtao, gi = frame.effects.gi;
   // All full-resolution kernels use 16 x 8 tiles. Keep the dispatches
   // in step even when the last tile extends past the image.
   const auto groups_x = (extent.width + 15) / 16;
@@ -649,6 +691,8 @@ void ScenePass::post_process(bool gtao, bool gi, bool contacts_enabled) {
     // Order both RAW and WAR on the graphics queue, including after a cut.
     ao.add(frames_[1U - gpu.index].history, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     ao.add(frames_[gpu.index].history, VK_IMAGE_LAYOUT_GENERAL);
+    ao.add(frames_[1U - gpu.index].classes, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    ao.add(frames_[gpu.index].classes, VK_IMAGE_LAYOUT_GENERAL);
   }
   if (gtao) {
     ao.add(visibility, VK_IMAGE_LAYOUT_GENERAL);
@@ -679,6 +723,13 @@ void ScenePass::post_process(bool gtao, bool gi, bool contacts_enabled) {
   contacts.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(),
                        Device::contact_end);
+  if (frame.effects.fog) {
+    froxels.transition(VK_IMAGE_LAYOUT_GENERAL);
+    dispatch(fog_, (fog_grid.width + 7) / 8, (fog_grid.height + 7) / 8);
+  }
+  froxels.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(),
+                       Device::fog_end);
   ImageTransitions compose;
   compose.add(visibility, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   compose.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
@@ -694,10 +745,23 @@ void ScenePass::post_process(bool gtao, bool gi, bool contacts_enabled) {
   compose.issue(gpu.cmd());
   dispatch(composite_, groups_x, groups_y);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 10);
-  if (history_.valid) {
+  if (history_.valid || frame.effects.bloom || frame.effects.auto_exposure) {
     radiance.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  if (history_.valid) {
+    stabilized.transition(VK_IMAGE_LAYOUT_GENERAL);
     vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(reprojection_), &reprojection_);
     dispatch(temporal_, groups_x, groups_y);
+    stabilized.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  }
+  if (history_.valid || frame.effects.bloom || frame.effects.auto_exposure) {
+    if (!history_.valid && stabilized.handle) {
+      stabilized.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
+    optics(frame, capture);
+    dispatch(display_, groups_x, groups_y);
+  } else {
+    adapted_ = false;
   }
 }
 
@@ -865,6 +929,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
     mesh_->poses.upload(std::as_bytes(std::span(mesh_->transforms)));
   }
   capture_landscape_ = (view.terrain_flags & 1U) != 0;
+  gpu.flights[gpu.index].time_fog = frame.effects.fog;
   gpu.flights[gpu.index].time_contacts = (view.shadows & 4U) != 0;
   gpu.flights[gpu.index].time_gi = frame.effects.gi;
   gpu.flights[gpu.index].time_grass = mesh_->grass != nullptr;
@@ -1002,10 +1067,18 @@ void ScenePass::record(const Frame& frame, bool capture) {
   const bool contacts_enabled = (view.shadows & 4U) != 0;
   render_scene(view, capture, frame.effects.gtao || frame.effects.gi || contacts_enabled);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 5);
-  post_process(frame.effects.gtao, frame.effects.gi, contacts_enabled);
+  post_process(frame, contacts_enabled, capture);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 7);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   if (capture) {
+    read_optics(frame.effects);
+    captured_ = frame.effects;
+    captured_.taa = history_.valid;
+    if (captured_.taa && captured_.horizon) {
+      auto& decisions = frames_[gpu.index].classes;
+      decisions.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+      decisions.copy_to(staging, 12 * plane_bytes);
+    }
     // RGBA16F needs an eight-byte aligned offset even at odd pixel counts.
     radiance.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     radiance.copy_to(staging, 0);
@@ -1077,6 +1150,42 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   output->cols = extent.width;
   output->rows = extent.height;
   staging.invalidate();
+  output->far_clip = captured_.horizon ? horizon_m : far_m;
+  output->taa_decisions.clear();
+  if (captured_.taa && captured_.horizon) {
+    const auto* tags = static_cast<const std::uint32_t*>(staging.mapped) + 3 * plane_bytes;
+    output->taa_decisions.resize(plane_bytes / sizeof(std::uint32_t));
+    std::ranges::transform(std::span(tags, output->taa_decisions.size()),
+                           output->taa_decisions.begin(),
+                           [](auto v) { return static_cast<std::uint8_t>(v); });
+  }
+  meter_readback.invalidate();
+  // Count dispatched levels only when their terminal samples reached
+  // readback. A missing slice or a non-finite transmittance cannot pass.
+  const auto* optics_data = static_cast<const std::uint16_t*>(meter_readback.mapped);
+  output->fog_froxels = output->bloom_levels = 0;
+  if (captured_.fog) {
+    for (unsigned i = 1; i <= fog_slices; ++i) {
+      if (optics_data[4 * i + 3] <= 0x3c00U) {
+        output->fog_froxels += fog_grid.width * fog_grid.height;
+      }
+    }
+    if (optics_data[7] != 0x3c00U || optics_data[4 * fog_slices + 3] >= 0x3c00U) {
+      fail(3, "FOG_INACTIVE", "Missing extinction in volume readback");
+    }
+  }
+  if (captured_.bloom) {
+    for (unsigned i = 1; i <= bloom_levels; ++i) {
+      output->bloom_levels += optics_data[4 * (fog_slices + i) + 3] == 0x3c00U ? 1U : 0U;
+    }
+  }
+  output->exposure = 1;
+  output->exposure_samples = 0;
+  if (captured_.auto_exposure) {
+    const auto* values = static_cast<const float*>(meter_readback.mapped);
+    output->exposure = values[0];
+    output->exposure_samples = static_cast<std::uint32_t>(values[1]);
+  }
   output->gi_pixels = 0;
   if (mesh_->irradiance) {
     const auto* samples = static_cast<const std::uint16_t*>(staging.mapped) + 5 * plane_bytes;
@@ -1146,7 +1255,9 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   std::memcpy(output->linear_rgba.data(), staging.mapped, 2 * plane_bytes);
   // Invert the camera projection on the *actual* D32 samples. Zero is reserved for sky.
   for (auto& z : output->depth_m) {
-    z = z == 1.0F ? 0.0F : near_m * far_m / (far_m - z * (far_m - near_m));
+    z = z == 1.0F
+            ? 0.0F
+            : near_m * output->far_clip / (output->far_clip - z * (output->far_clip - near_m));
   }
 }
 
