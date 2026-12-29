@@ -185,7 +185,8 @@ float4 section(int2 c, int2 along, out float youngest, out bool landed) {
 // A sheet thins under gravity. Measuring a cell's mass against the full
 // drop height mistakes fast, thin parts of that sheet for open edges.
 // Reconstruct support at the lip, over the same kernel as the trajectory.
-float sampledFlight(int2 c, int2 along) {
+float sampledFlight(int2 c, int2 along, out bool established) {
+    established = false;
     uint center = indexOf(c);
     int2 across = along.yx;
     float bed = ground[center].x;
@@ -208,20 +209,26 @@ float sampledFlight(int2 c, int2 along) {
     // Subcell splashes stay in the spray stream, never an opaque fringe.
     float fall = .5*gravity*flight*flight;
     float height = film[center].y>p.dx ? 2*p.dx : max(2*p.dx,fall);
-    return p.volume*volume >= 36*p.dx*p.dx*height ? flight : 0;
+    bool resolved = p.volume*volume >= 36*p.dx*p.dx*height;
+    established = resolved && flight>=.24;
+    // A continuous, two-cell-deep film can feed a short interval between
+    // sparse airborne samples. It cannot start a strip on its own.
+    return resolved || film[center].y>=2*p.dx ? flight : 0;
 }
 
 // The oldest sampled parcel measures the leading front, not the lateral
 // boundary. A young column inside a wet spill must not create two free
 // edges that fan across each other and shade the rock over the sheet.
 float sheetFlight(int2 c, int2 along) {
-    float flight = sampledFlight(c,along);
-    if (flight>=.24) return flight;
+    bool established;
+    float flight = sampledFlight(c,along,established);
+    if (established) return flight;
     uint center = indexOf(c);
     if (!option(16) || flight<=0 || film[center].y<=p.dx) return 0;
 
     // Interpolate only between established fronts within one launch
-    // kernel. Every intervening cell needs its own wet lip, drop and mass.
+    // kernel. Every intervening cell needs a wet lip, drop and sampled
+    // trajectory. Reject the entire interval if it exceeds the radius.
     float2 front = 0;
     int2 distance = 0;
     [unroll] for (int j=0; j<2; ++j) {
@@ -230,9 +237,9 @@ float sheetFlight(int2 c, int2 along) {
             int2 at = c+d*step;
             uint k = indexOf(at);
             if (film[k].y<=p.dx || abs(ground[k].x-ground[center].x)>.32) return 0;
-            float t = sampledFlight(at,along);
+            float t = sampledFlight(at,along,established);
             if (t<=0) return 0;
-            if (t>=.24) {
+            if (established) {
                 front[j] = t;
                 distance[j] = d;
                 break;
@@ -240,7 +247,9 @@ float sheetFlight(int2 c, int2 along) {
         }
         if (distance[j]==0) return 0;
     }
-    return lerp(front.x,front.y,float(distance.x)/float(distance.x+distance.y));
+    int span = distance.x+distance.y;
+    if (span-1>5) return 0;
+    return max(flight,lerp(front.x,front.y,float(distance.x)/float(span)));
 }
 
 [numthreads(128,1,1)]
