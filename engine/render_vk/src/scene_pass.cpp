@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -30,6 +31,30 @@ VkRenderingAttachmentInfo attachment(const Image& image) {
 }
 
 namespace {
+// Only reuse the near tile when no visible receiver can reach its split.
+// Bound the swept frustum down to the lowest possible surface, including
+// a pixel of jitter. The light projection cannot increase this 3D radius.
+bool fits_overhead(const View& view, float height) {
+  if (view.eye.z - height <= 4.5F) {
+    return false;
+  }
+  for (float x : {-1.01F, 1.01F}) {
+    for (float y : {-1.01F, 1.01F}) {
+      const auto ray =
+          view.forward + view.right * (x / view.scale_x) + view.up * (y / view.scale_y);
+      if (ray.z >= 0) {
+        return false;
+      }
+      const float t = -(view.eye.z + height) / ray.z;
+      const Vec3 bound{ray.x * t, ray.y * t, height};
+      if (dot(bound, bound) > 3.3F * 3.3F) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 void viewport(VkCommandBuffer cmd, VkExtent2D size) {
   const VkViewport view{0, 0, static_cast<float>(size.width), static_cast<float>(size.height),
                         0, 1};
@@ -326,6 +351,16 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
                   surface_probes(scene, !scene.relief && has_scan(frame.snapshot),
                                  !frame.river_rocks.empty()),
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+  }
+  if (scene.caster_draws == scene.draws.size() && !frame.meadow) {
+    next->static_height = 0.F;
+    for (const auto& v : scene.vertices) {
+      if (v.moving != 0.F) {
+        next->static_height.reset();
+        break;
+      }
+      *next->static_height = std::max(*next->static_height, std::abs(v.position.z));
+    }
   }
   next->crests = crests;
   if (field) {
@@ -773,6 +808,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
   }
   if (view.shadows && (view.terrain_flags & 1U)) {
+    if ((view.shadows & 2U) && view.shadow_radius == 46.F && mesh_->static_height &&
+        fits_overhead(view, *mesh_->static_height)) {
+      view.shadows |= 32U;
+    }
     // At this azimuth the projected ground spans +/-44.8 m. Keep the
     // .6% PCF guard inside the 46 m radius while following the eye.
     // Quantize the centre, never the individual caster/receiver vertices.

@@ -51,6 +51,8 @@ def collect(root):
     capture("sweep", examples/"receivers.json", root/"sweep.json", "--sun-deg", 45, "--sequence", 17)
     capture("far", examples/"receivers.json", examples/"far-sweep.json",
             "--sun-deg", 45, "--sequence", 181)
+    capture("distance", scene, examples/"distance.json", "--character", "robot", "--grass",
+            "--sun-deg", 38, "--sequence", 121)
     for mode, name in (("gravel", "gravel"), ("gi-pair", "river-pair")):
         run(binaries/"rendercheck", "rapids", "--headless", mode, root/name)
     capture("grass", "examples/robot/scene.json", "examples/robot/views.json", "--character", "robot", "--grass")

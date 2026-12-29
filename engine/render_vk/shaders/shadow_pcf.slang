@@ -8,7 +8,7 @@ float3 lightRight() { return normalize(cross(-camera.towardLight, float3(0,0,1))
 float depthScale() { return terrainEnabled(1) ? 1.0 / 112 : 1.0 / 32; }
 bool cascaded() { return (camera.shadows & 2u) != 0; }
 
-// The far tile keeps the original whole-world footprint. Nearer orthographic
+// By default the far tile keeps the original whole-world footprint. Nearer orthographic
 // projections follow the main eye, including for mirrored receivers.
 float3 shadowEye() {
     float3 eye = camera.eye;
@@ -16,9 +16,18 @@ float3 shadowEye() {
     return eye;
 }
 
-float radiusOf(uint tile) {
+float splitRadius(uint tile) {
     if (!cascaded() || tile == 2) return camera.shadowRadius;
     return tile == 0 ? min(4.5,camera.shadowRadius*.48) : min(15,camera.shadowRadius*.80);
+}
+
+// Tight overhead frusta have no near receivers. Keep the whole-world
+// projection in tile zero for indirect probes outside the camera frustum.
+bool overhead() { return (camera.shadows & 32u) != 0; }
+
+float radiusOf(uint tile) {
+    if (!overhead()) return splitRadius(tile);
+    return tile == 0 ? camera.shadowRadius : (tile == 1 ? 3.5 : 5.0);
 }
 
 float2 projectLight(float3 p) {
@@ -29,7 +38,9 @@ float2 projectLight(float3 p) {
 float3 projectTile(float3 p, uint tile) {
     float radius = radiusOf(tile);
     float2 snap = float2(int(camera.shadows << 8) >> 24, int(camera.shadows) >> 24);
-    if (cascaded() && tile < 2)
+    if (overhead() && tile != 0)
+        snap = round(projectLight(float3(camera.eye.xy,0))*(1024/radius));
+    else if (!overhead() && cascaded() && tile < 2)
         snap = round(projectLight(shadowEye())*(1024/radius));
     return float3(projectLight(p)/radius - snap/1024, .5-dot(p,camera.towardLight)*depthScale());
 }
@@ -42,8 +53,8 @@ float2 atlas(float2 uv, uint tile) {
 
 // A 20% radial overlap lies entirely within the smaller map at every FOV.
 uint splitAt(float distance, out float blend) {
-    uint tile = distance < .9*radiusOf(0) ? 0 : (distance < .9*radiusOf(1) ? 1 : 2);
-    blend = tile < 2 ? smoothstep(.70,.90,distance/radiusOf(tile)) : 0;
+    uint tile = distance < .9*splitRadius(0) ? 0 : (distance < .9*splitRadius(1) ? 1 : 2);
+    blend = tile < 2 ? smoothstep(.70,.90,distance/splitRadius(tile)) : 0;
     return tile;
 }
 
@@ -56,7 +67,7 @@ float sampleTile(float3 p, uint tile) {
 // Small foliage and diffuse probes already integrate over a finite footprint.
 float coarseVisibility(float3 p) {
     if (camera.shadows == 0) return 1;
-    if (!cascaded()) return sampleTile(p,0);
+    if (!cascaded() || overhead()) return sampleTile(p,0);
     float blend;
     uint tile = splitAt(length(p-shadowEye()),blend);
     float v = sampleTile(p,tile);

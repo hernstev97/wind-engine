@@ -79,6 +79,7 @@ private:
     std::uint32_t draw_count{}, caster_indices{}, caster_draws{}, ball_draw{};
     bool crests{}, water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{}, draw_robot{};
     Vec3 water_low{}, water_high{};
+    std::optional<float> static_height;
     std::optional<float> mirror_level;
     std::string hash;
   };
