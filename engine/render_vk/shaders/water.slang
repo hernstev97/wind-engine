@@ -219,8 +219,7 @@ void crestLayer(float3 world, float blend, inout float3 direct, inout float3 ind
 // the last contributing parcel's view depth until composeMain consumes it.
 struct Mist {
     float4 direct : SV_Target0;
-    uint id : SV_Target1;
-    float4 depth : SV_Target2;
+    float4 depth : SV_Target1;
 };
 
 [shader("fragment")]
@@ -240,7 +239,10 @@ Mist mistMain(Varying input, out uint mask : SV_Coverage) {
         float cloud = field(q*17+billow.yz*.72-float2(2.4,6.1)*wind[1].z).x;
         opacity *= .28+1.23*smoothstep(.22,.78,.62*billow.x+.38*cloud);
     }
-    if (opacity<.0007) { mask=0; return (Mist)0; }
+    // Fade to zero before dropping the sample. A hard opacity cutoff
+    // draws the outline of each near-camera billboard in backlight.
+    opacity *= smoothstep(.0007,.00155,opacity);
+    if (opacity<.00001) { mask=0; return (Mist)0; }
     float3 beam = sunlight[9].rgb*cloudSun(input.world);
     float3 light = skyIrradiance(zenith)+beam*saturate(camera.towardLight.z);
     Mist o;
@@ -252,7 +254,6 @@ Mist mistMain(Varying input, out uint mask : SV_Coverage) {
         scatter += beam*coarseVisibility(input.world)*phaseHG(mu,.53)*lerp(1.1,2.1,mist);
     }
     o.direct = float4(scatter,opacity);
-    o.id = 10;
     uint z = asuint(dot(input.world-camera.eye,camera.forward));
     o.depth = float4((z >> uint4(0,8,16,24)) & 255u)/255;
     return o;

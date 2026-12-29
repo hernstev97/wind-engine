@@ -100,6 +100,46 @@ def against_sky(ids, z, opaque, empty, gain):
                 lit=int((gain[front] > .01).sum()), range_m=[float(z[front].min()), float(z[front].max())])
 
 
+def spray_edge(mask, display):
+    # Compare only the outer pixel of each actual, depth-tested silhouette.
+    # Hard opacity cutoffs leave a contour even if no light leaks outside it.
+    edge = mask & within(~mask, 1)
+    check(edge.sum() > 1000, "Insufficient spray boundary")
+    peak = float(np.percentile(abs(display[edge]), 99))
+    check(peak < 2, "Backlit spray contour")
+    return dict(pixels=int(edge.sum()), p99=peak)
+
+
+def receiver(root, capture, ids, depth):
+    # Hold the SPH surface, droplets, GI and lighting fixed. Hide only the
+    # transparent layer and check the receiver behind it pixel for pixel.
+    on, off = root/"beneath", root/"receiver"
+    original, control = read(on), read(off)
+    reference, row = original["views"][0], control["views"][0]
+    check(original["spray_layer"] and not control["spray_layer"] and
+          all(control[key] == capture[key] for key in SCENE) and
+          control["hashes"]["binary"] == capture["binary"] and control["motion_tick"] == 150 and
+          control["fog"] and control["spray_light"] and row["exposure"] == 1 and
+          row["camera_pose"] == reference["camera_pose"] and
+          row["gi_pixels"] == reference["gi_pixels"] and (row["gi_pixels"] > 0) == capture["gi"],
+          "Mismatched receiver control")
+    a, b = on/"view-0", off/"view-0"
+    for plane in ("contact.png", "lighting.png", "gtao.png", "shadow.png", "normal.png",
+                  "albedo.png", "opaque-depth.f32.bin"):
+        check(sha(a/plane) == sha(b/plane), f"Spray changed underlying {plane}")
+    underlying = np.fromfile(b/"id.u32.bin", "<u4").reshape(SIZE)
+    z = np.fromfile(b/"depth.f32.bin", "<f4").reshape(SIZE)
+    mist = ids == 10
+    check(not (underlying == 10).any() and np.array_equal(underlying[~mist], ids[~mist]) and
+          np.array_equal(z[~mist], depth[~mist]) and np.all((z == 0) | (depth <= z)) and
+          np.array_equal(hdr(a)[~mist], hdr(b)[~mist]), "Spray and receiver coverage disagree")
+    with Image.open(b/"contact.png") as im:
+        contacts = np.asarray(im)[:, :, 0] < 255
+    covered = int((mist & (underlying == 6) & contacts).sum())
+    check(covered > 1000, "Missing contact shadows under spray")
+    return dict(covered_contacts=covered, gi_pixels=row["gi_pixels"])
+
+
 def beneath(root, capture):
     on, off = root/"beneath", root/"beneath-control"
     for folder in (on, off):
@@ -107,7 +147,8 @@ def beneath(root, capture):
         row = report["views"][0]
         check(all(report[key] == capture[key] for key in SCENE) and
               report["hashes"]["binary"] == capture["binary"] and report["motion_tick"] == 150 and
-              report["fog"] and report["spray_light"] == (folder == on) and row["exposure"] == 1 and
+              report["fog"] and report["spray_layer"] and report["spray_light"] == (folder == on) and
+              row["exposure"] == 1 and
               row["camera_pose"] == read(on)["views"][0]["camera_pose"], "Invalid upward view")
     a, b = on/"view-0", off/"view-0"
     for plane in ("id.u32.bin", "depth.f32.bin", "opaque-depth.f32.bin", "normal.png"):
@@ -120,8 +161,10 @@ def beneath(root, capture):
     with Image.open(a/"normal.png") as im:
         empty = ~np.asarray(im).any(axis=2)
     delta = hdr(a)-hdr(b)
-    spray(ids, delta, rgb(a)-rgb(b))
-    return against_sky(ids, z, opaque, empty, luma(delta))
+    display = rgb(a)-rgb(b)
+    spray(ids, delta, display)
+    return dict(**against_sky(ids, z, opaque, empty, luma(delta)),
+                edge=spray_edge(ids == 10, luma(display)), receiver=receiver(root, capture, ids, z))
 
 
 def clouds(ids, depth, dimming):

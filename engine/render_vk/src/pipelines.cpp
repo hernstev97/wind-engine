@@ -79,7 +79,7 @@ constexpr std::array types{
     buffer,  sampled, buffer,  sampled,      storage,      sampled, sampled, sampled, buffer,
     sampled, sampled, buffer,  storage,      sampled,      storage, sampled, storage, sampled,
     sampled, storage, storage, sampled,      sampler_type, storage, sampled, buffer,  buffer,
-    storage, sampled};
+    storage, sampled, storage};
 } // namespace
 
 void ScenePass::create_descriptors() {
@@ -236,6 +236,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(63, stabilized.handle ? stabilized : radiance);
   image(64, stabilized.handle ? stabilized : radiance);
   image(42, colors[1]);
+  image(65, colors[1]);
   image(56, froxels);
   image(57, froxels);
   images[58].sampler = clamp_;
@@ -503,8 +504,8 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
     }
   }
   if (pass == Pass::mist) {
-    // Accumulate premultiplied scatter and coverage. ID and parcel depth
-    // remain sample-matched, independent of the receiver's D32 surface.
+    // Keep the receiver's ID and depth intact for contact shadows and GI.
+    // Only the radiance and opacity blend. Parcel depth follows the last hit.
     auto& target_color = blend[0];
     target_color.blendEnable = VK_TRUE;
     target_color.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -517,13 +518,14 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   color.attachmentCount =
       shadow_only ? 0U : (reflection ? 1U : static_cast<std::uint32_t>(blend.size()));
   if (pass == Pass::mist) {
-    color.attachmentCount = 3;
+    color.attachmentCount = 2;
   }
   color.pAttachments = blend.data();
   auto rendering =
       info<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);
   rendering.colorAttachmentCount = color.attachmentCount;
-  rendering.pColorAttachmentFormats = formats.data();
+  constexpr std::array mist_formats{hdr, rgba8};
+  rendering.pColorAttachmentFormats = pass == Pass::mist ? mist_formats.data() : formats.data();
   rendering.depthAttachmentFormat = depth_format;
   auto pipeline =
       info<VkGraphicsPipelineCreateInfo>(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO);

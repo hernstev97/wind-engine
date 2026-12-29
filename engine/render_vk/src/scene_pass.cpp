@@ -245,10 +245,12 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
     }
   }
   for (std::size_t i = 0; i < formats.size(); ++i) {
-    colors[i].create(formats[i],
-                     VkImageUsageFlags{VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT} |
-                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                     extent);
+    VkImageUsageFlags usage = VkImageUsageFlags{VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT} |
+                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    if (i == 1) {
+      usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    }
+    colors[i].create(formats[i], usage, extent);
   }
   if (samples_ != VK_SAMPLE_COUNT_1_BIT) {
     for (std::size_t i = 0; i < formats.size(); ++i) {
@@ -734,6 +736,9 @@ void ScenePass::post_process(const Frame& frame, bool contacts_enabled, bool cap
   ImageTransitions compose;
   compose.add(visibility, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   compose.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
+  // Only after GI and contacts have read the unoccluded receiver IDs
+  // can composition publish the visible mist ID for TAA and capture.
+  compose.add(colors[1], VK_IMAGE_LAYOUT_GENERAL);
   // The composite shader statically references both storage descriptors.
   // Initialize their layouts even on a non-capture frame. Only readback
   // (or a TAA read of radiance) takes them out of GENERAL.
@@ -750,6 +755,7 @@ void ScenePass::post_process(const Frame& frame, bool contacts_enabled, bool cap
     radiance.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   if (history_.valid) {
+    colors[1].transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     stabilized.transition(VK_IMAGE_LAYOUT_GENERAL);
     vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(reprojection_), &reprojection_);
     dispatch(temporal_, groups_x, groups_y);
@@ -871,7 +877,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if ((view.shadows & 2U) && view.shadow_radius == 46.F && mesh_->static_height) {
     view.shadows |= overhead_weight(view, *mesh_->static_height) << 10U;
   }
-  if (mesh_->sph && mesh_->sph->bands()) {
+  if (frame.effects.spray_layer && mesh_->sph && mesh_->sph->bands()) {
     view.terrain_flags |= 1U << 27U;
   }
   temporal_view(view, frame);
