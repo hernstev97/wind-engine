@@ -34,25 +34,28 @@ namespace {
 // Only reuse the near tile when no visible receiver can reach its split.
 // Bound the swept frustum down to the lowest possible surface, including
 // a pixel of jitter. The light projection cannot increase this 3D radius.
-bool fits_overhead(const View& view, float height) {
-  if (view.eye.z - height <= 4.5F) {
-    return false;
+unsigned overhead_weight(const View& view, float height) {
+  const float clearance = view.eye.z - height - 4.5F;
+  if (clearance <= 0.F) {
+    return 0;
   }
+  float radius_sq = 0.F;
   for (float x : {-1.01F, 1.01F}) {
     for (float y : {-1.01F, 1.01F}) {
       const auto ray =
           view.forward + view.right * (x / view.scale_x) + view.up * (y / view.scale_y);
       if (ray.z >= 0) {
-        return false;
+        return 0;
       }
       const float t = -(view.eye.z + height) / ray.z;
       const Vec3 bound{ray.x * t, ray.y * t, height};
-      if (dot(bound, bound) > 3.3F * 3.3F) {
-        return false;
-      }
+      radius_sq = std::max(radius_sq, dot(bound, bound));
     }
   }
-  return true;
+  // Fade both at the height threshold and at the edge of the safe footprint.
+  const float margin = 3.3F - std::sqrt(radius_sq);
+  const float weight = std::clamp(std::min(clearance * .5F, margin), 0.F, 1.F);
+  return static_cast<unsigned>(std::lround(62.F * weight));
 }
 
 void viewport(VkCommandBuffer cmd, VkExtent2D size) {
@@ -727,7 +730,10 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
       dot(view.forward, previous.forward) > .94F && view.scale_y == previous.scale_y &&
       dot(view.toward_light, previous.toward_light) > .999998F &&
       view.features == previous.features && view.terrain_flags == previous.terrain_flags &&
-      view.shadows == previous.shadows && frame.snapshot.revision == history_.revision &&
+      // Preserve history during a gradual fade but reject cuts and mode toggles.
+      (view.shadows & 1023U) == (previous.shadows & 1023U) &&
+      std::abs(int(view.shadows >> 10U) - int(previous.shadows >> 10U)) <= 4 &&
+      frame.snapshot.revision == history_.revision &&
       frames_[1U - gpu.index].mesh->hash == frame.snapshot.world_hash &&
       frame.snapshot.playing == history_.playing && history_.grass == bool(frame.meadow) &&
       history_.robot == robot && frame.motion_tick >= history_.tick &&
@@ -797,6 +803,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if (mesh_->waves) {
     view.terrain_flags |= 4096U;
   }
+  if ((view.shadows & 2U) && view.shadow_radius == 46.F && mesh_->static_height) {
+    view.shadows |= overhead_weight(view, *mesh_->static_height) << 10U;
+  }
   temporal_view(view, frame);
   // A first splash changes individual samples, not the camera history.
   // Keep the images resident across that transition, even on dry ticks.
@@ -808,10 +817,6 @@ void ScenePass::record(const Frame& frame, bool capture) {
     }
   }
   if (view.shadows && (view.terrain_flags & 1U)) {
-    if ((view.shadows & 2U) && view.shadow_radius == 46.F && mesh_->static_height &&
-        fits_overhead(view, *mesh_->static_height)) {
-      view.shadows |= 32U;
-    }
     // At this azimuth the projected ground spans +/-44.8 m. Keep the
     // .6% PCF guard inside the 46 m radius while following the eye.
     // Quantize the centre, never the individual caster/receiver vertices.

@@ -128,13 +128,33 @@ def far_sweep(folder):
                 max_asymmetry=max(asymmetry), halo_pixels=max(halo))
 
 
+def overhead_sweep(folder):
+    report = read(folder)
+    views = report["views"]
+    check(len(views) == 131 and report["taa_frames"] == 130 and report["pcss"] and
+          report["shadow_cascades"] == 3, "Incomplete projection fade")
+    # Perspective scales projected area by 1/z². Track the full pair of
+    # shadows, including the instant the old near map becomes available.
+    area = []
+    for i, view in enumerate(views):
+        camera = view["camera_pose"]
+        height = camera["eye_m"][2]
+        check(abs(height-(5.2+i*.02)) < .001 and camera["vertical_fov_deg"] == 12,
+              "Wrong overhead path")
+        shadow = scalar(folder/f"view-{i}", "shadow")
+        area.append(float((255-shadow).sum()*height**2/255))
+    peak = float(np.max(abs(np.diff(area))/area[:-1]))
+    check(min(area) > 0 and peak < .01, f"Projection pop: {peak}")
+    return dict(frames=len(views), peak_area_fraction=peak)
+
+
 def distance_sweep(folder):
     report = read(folder)
     views = report["views"]
     check(len(views) == 121 and report["taa_frames"] == 120 and report["pcss"] and
           report["shadow_cascades"] == 3, "Incomplete gameplay sweep")
     feet = np.array([foot["point_m"] for foot in report["robot"]["feet"]])
-    distances = []
+    distances, edges = [], []
     for i, view in enumerate(views):
         camera = view["camera_pose"]
         distances.append(np.linalg.norm(feet-camera["eye_m"], axis=1))
@@ -142,9 +162,23 @@ def distance_sweep(folder):
         check(camera["vertical_fov_deg"] == 36 and view["grass"]["drawn"] > 0 and
               (ids == 7).sum() > 500 and (ids == report["object_ids"]["granite"]).sum() > 500,
               f"Missing robot, rock or grass at frame {i}")
+        # Follow the half-visibility edge cast by the granite onto grass.
+        # Average across five columns to avoid counting single grass blades.
+        _, x = np.where(ids.reshape(540, 960) == report["object_ids"]["granite"])
+        right, width = x.max()+1, x.max()-x.min()+1
+        band = np.s_[270-width//8:270+width//16, right:right+width]
+        check(np.all(np.isin(ids.reshape(540, 960)[band], [1, 5])), "Obstructed shadow edge")
+        shadow = scalar(folder/f"view-{i}", "shadow")[band]
+        profile = np.convolve(shadow.mean(0), np.ones(5)/5, mode="valid")
+        check(profile[0] < 127.5 < profile[-1], "Missing granite shadow")
+        j = np.flatnonzero(profile >= 127.5)[0]
+        edges.append(right+j+1+(127.5-profile[j-1])/(profile[j]-profile[j-1]))
+    peak = float(max(abs(np.diff(edges))))
+    check(peak < 2 and edges[0]-edges[-1] > 30, f"Granite shadow jumped or stalled: {peak}")
     check(max(distances[0]) < 10.5 and min(distances[-1]) > 13.5 and
           np.all(np.diff(distances, axis=0) > 0), "Incomplete gameplay crossing")
-    return dict(frames=len(views), start_m=distances[0].tolist(), end_m=distances[-1].tolist())
+    return dict(frames=len(views), start_m=distances[0].tolist(), end_m=distances[-1].tolist(),
+                peak_edge_step_px=peak)
 
 
 def slab(folder, contact, camera, sun):
@@ -213,7 +247,7 @@ def paired(on, off, index, component, boxes=()):
 
 def measure(root):
     test, fixed = root/"test", root/"fixed"
-    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "sweep", "far", "distance",
+    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "sweep", "far", "distance", "overhead",
                  "feet", "feet-off", "grass", "still"):
         data = read(root/name)
         live_metrics(data, True)
@@ -262,7 +296,7 @@ def measure(root):
     check(active > 100, "No grass contacts")
     return dict(profiles=sharp, negative=uniform, splits=splits, dynamic_split=dynamic,
                 far_sweep=far_sweep(root/"far"), distance=distance_sweep(root/"distance"),
-                static_frames=len(still),
+                overhead=overhead_sweep(root/"overhead"), static_frames=len(still),
                 grass=active, rock=paired(root/"after", root/"pcss", 0, on["object_ids"]["granite"]),
                 feet=paired(root/"feet", root/"feet-off", 2, 7,
                             [(235, 700, 760, 980), (865, 700, 1320, 980)]),
