@@ -780,6 +780,9 @@ float4 reflectionMain(Varying input, bool frontFace : SV_IsFrontFace,
     float column = immersion[0].x-input.world.z;
     bool reject = air ? column>0 : (underwater ? column<0 : input.world.z<camera.mirrorLevel);
     mirrorDepth = reject ? 1 : input.position.z;
+    // The depth test rejects this side of the interface. Skip its material,
+    // shadow taps and caustics, especially near the opposite chart pole.
+    if (reject) return 0;
     float3 n = normalize(input.normal);
     float3 delta = mirrorEye()-input.world;
     float3 v = normalize(delta);

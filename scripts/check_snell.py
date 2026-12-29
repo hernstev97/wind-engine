@@ -129,8 +129,12 @@ def measure(flat, wave, bare, sky, clear):
     sun = (hdr(flat, 1).max(axis=2) > 1000)
     check(sky47.sum() > 100 and rgb_flat[sky47].max(axis=1).min() > 12 and
           (water & air & hit).sum() > 10000 and sun.sum() > 10, "Missing sky, shore or solar disc")
-    check(sky47[235, 402] and not hit[155, 1525] and air[155, 1525],
-          "Unexpected foreground silhouette in the sky")
+    # The loupe samples a clear patch near 47 degrees. A single mixed
+    # coverage sample on a bank silhouette is ambiguous at probe resolution.
+    sky_patch = water & air & ~hit
+    check(sky47[291, 1442] and sky_patch[286:297, 1437:1448].all(),
+          "Missing continuous 47-degree sky in the loupe")
+    check(sky_patch[150:161, 1520:1531].all(), "Foreground spike in the sky")
     shore = shoreline(flat, bare)
     # Require the stone to disappear both without the model and without
     # the mirror pass. Screen-visible primary geometry cannot count as TIR.
