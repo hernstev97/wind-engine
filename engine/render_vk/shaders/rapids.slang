@@ -163,9 +163,9 @@ void sphJets(uint id : SV_DispatchThreadID) {
     jets.Store4(64+dst*32,asuint(float4(v,seed)));
 }
 
-float4 section(int2 c, int2 along, out float2 interval, out bool landed) {
+float4 section(int2 c, int2 along, out float youngest, out bool landed) {
     float4 sum = 0;
-    interval = float2(1e6,0);
+    youngest = 1e6;
     landed = false;
     uint k = indexOf(c);
     [unroll] for(int j=-5;j<=5;++j) {
@@ -177,8 +177,7 @@ float4 section(int2 c, int2 along, out float2 interval, out bool landed) {
         float3 q = float3(int(impacts[b+1]),int(impacts[b+2]),int(impacts[b+3]))/128;
         sum += weight*float4(q.xy,q.z+ground[i].x*count,count);
         landed = landed || impacts[b+6]>0;
-        interval.x = min(interval.x,asfloat(~impacts[b+5]));
-        interval.y = max(interval.y,asfloat(impacts[b+4]));
+        youngest = min(youngest,asfloat(~impacts[b+5]));
     }
     return float4(sum.xyz/max(1,sum.w),sum.w);
 }
@@ -186,7 +185,7 @@ float4 section(int2 c, int2 along, out float2 interval, out bool landed) {
 // A sheet thins under gravity. Measuring a cell's mass against the full
 // drop height mistakes fast, thin parts of that sheet for open edges.
 // Reconstruct support at the lip, over the same kernel as the trajectory.
-bool supportedSheet(int2 c, int2 along) {
+float sampledFlight(int2 c, int2 along) {
     uint center = indexOf(c);
     int2 across = along.yx;
     float bed = ground[center].x;
@@ -195,7 +194,7 @@ bool supportedSheet(int2 c, int2 along) {
     // even if the trajectory kernel still overlaps a falling column.
     float downstream = ground[indexOf(c+across)].x;
     float drop = bed-(option(16) ? downstream : min(ground[indexOf(c-across)].x,downstream));
-    if (drop<=1.5*p.dx) return false;
+    if (drop<=1.5*p.dx) return 0;
     float volume = 0, flight = 0;
     [unroll] for (int j=-5; j<=5; ++j) {
         uint k = indexOf(c+j*along);
@@ -209,7 +208,39 @@ bool supportedSheet(int2 c, int2 along) {
     // Subcell splashes stay in the spray stream, never an opaque fringe.
     float fall = .5*gravity*flight*flight;
     float height = film[center].y>p.dx ? 2*p.dx : max(2*p.dx,fall);
-    return flight>=.24 && p.volume*volume >= 36*p.dx*p.dx*height;
+    return p.volume*volume >= 36*p.dx*p.dx*height ? flight : 0;
+}
+
+// The oldest sampled parcel measures the leading front, not the lateral
+// boundary. A young column inside a wet spill must not create two free
+// edges that fan across each other and shade the rock over the sheet.
+float sheetFlight(int2 c, int2 along) {
+    float flight = sampledFlight(c,along);
+    if (flight>=.24) return flight;
+    uint center = indexOf(c);
+    if (!option(16) || flight<=0 || film[center].y<=p.dx) return 0;
+
+    // Interpolate only between established fronts within one launch
+    // kernel. Every intervening cell needs its own wet lip, drop and mass.
+    float2 front = 0;
+    int2 distance = 0;
+    [unroll] for (int j=0; j<2; ++j) {
+        int2 step = (2*j-1)*along;
+        [loop] for (int d=1; d<=5; ++d) {
+            int2 at = c+d*step;
+            uint k = indexOf(at);
+            if (film[k].y<=p.dx || abs(ground[k].x-ground[center].x)>.32) return 0;
+            float t = sampledFlight(at,along);
+            if (t<=0) return 0;
+            if (t>=.24) {
+                front[j] = t;
+                distance[j] = d;
+                break;
+            }
+        }
+        if (distance[j]==0) return 0;
+    }
+    return lerp(front.x,front.y,float(distance.x)/float(distance.x+distance.y));
 }
 
 [numthreads(128,1,1)]
@@ -224,28 +255,29 @@ void sphSheet(uint i : SV_DispatchThreadID) {
     float2 g = ground[i].yz;
     int2 along = option(16) || abs(g.x)>abs(g.y) ? int2(0,1) : int2(1,0);
     uint next = indexOf(c+along);
-    if(next==i || !supportedSheet(c,along) || !supportedSheet(c+along,along) ||
-       abs(ground[i].x-ground[next].x)>.32) return;
+    if(next==i || abs(ground[i].x-ground[next].x)>.32) return;
+    float2 front = float2(sheetFlight(c,along),sheetFlight(c+along,along));
+    if (any(front<=0)) return;
     uint dst;
     jets.InterlockedAdd(4,1,dst);
     uint address = 48+p.count*32+dst*80;
     [unroll] for(int j=0;j<2;++j) {
         int2 at = c+along*j;
         uint k = indexOf(at);
-        float2 interval;
+        float youngest;
         bool landed;
-        float4 mean = section(at,along,interval,landed);
+        float4 mean = section(at,along,youngest,landed);
         // A resolved wet lip supplies water continuously between launches.
         // The youngest sampled parcel can be much older than its neighbour
         // in a thin strand. Its age only bounds a detached leading edge.
         bool attached = option(16) && film[k].y>p.dx;
-        float start = attached ? 0 : max(0,interval.x-1./60);
+        float start = attached ? 0 : max(0,youngest-1./60);
         float h = lerp(ground[k].x+max(.002,film[k].y),mean.z,smoothstep(0,.1,start));
         // Intersect the reconstructed trajectory with the actual receiving
         // surface. A mean of neighbouring trajectories can otherwise stop
         // in mid-air at a sloping abutment. Keep a free leading edge until
         // this part of the sheet has actually reached the pool.
-        float end = interval.y+.012;
+        float end = front[j]+.012;
         if(landed) {
             for(int step=0;step<24;++step) {
                 int2 x = int2(round(float2(at)+mean.xy*end/p.dx));
@@ -259,7 +291,7 @@ void sphSheet(uint i : SV_DispatchThreadID) {
         [unroll] for (int side=-1; side<=1; side+=2) {
             [loop] for (int d=1; d<=8; ++d) {
                 uint q = indexOf(at+side*d*along);
-                if (!supportedSheet(at+side*d*along,along) || abs(ground[q].x-ground[k].x)>.32) {
+                if (sheetFlight(at+side*d*along,along)<=0 || abs(ground[q].x-ground[k].x)>.32) {
                     // Only a bank within the support of the launch filter
                     // can anchor this edge. Keep open edges in free flight.
                     float bank = ground[indexOf(at+side*(d+5)*along)].x;
