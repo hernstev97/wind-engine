@@ -1,5 +1,6 @@
 // Full-resolution linear opaque lighting, resolved before drawing the lake.
 // MIN depth covers every sample that can contribute to the resolved color.
+[[vk::binding(68,0)]] Texture2D<float4> airView;
 [[vk::binding(24,0)]] Texture2D<float4> mirror;
 [[vk::binding(33,0)]] Texture2D<float4> bedDirect;
 [[vk::binding(34,0)]] Texture2D<float4> bedIndirect;
@@ -132,35 +133,20 @@ float2 projectDirection(float3 d) {
          / max(.0001,dot(d,camera.forward));
 }
 
-// The opaque snapshot contains the bridge and opposite bank but no sky.
-// March the refracted line in world metres. Refine the first depth crossing
-// to avoid detaching a narrow ridge from its base at grazing incidence.
-float3 throughAir(float3 p, float3 direction, out bool solid) {
-    solid = false;
-    float3 delta = p-camera.eye;
-    float start = dot(delta,camera.forward);
-    float forward = dot(direction,camera.forward);
-    float lo = 0, hi = 0, t = .16;
-    int2 hit = 0;
-    [loop] for (int i=0; i<16; ++i) {
-        float z = start+t*forward;
-        if (z<camera.nearClip || z>camera.farClip) break;
-        float2 uv = .5+.5*(projectDirection(delta+direction*t)+jitterNdc());
-        if (any(uv<0) || any(uv>=1)) break;
-        int2 at = int2(uv*imageSize());
-        float depth = bedDepth[at];
-        float sampleZ = viewZ(depth);
-        if (depth<1 && sampleZ<z && rayAt(at).z*sampleZ>delta.z) {
-            hit = at;
-            hi = t;
-        } else lo = t;
-        if (hi>0) {
-            if (hi-lo<max(.015,.025*hi)) break;
-            t = (lo+hi)*.5;
-        } else t *= 1.8;
-    }
-    solid = hi>0;
-    return solid ? bedDirect[hit].rgb+bedIndirect[hit].rgb : atmosphere(direction);
+// Air has its own visibility from the waterline. A submerged foreground
+// object cannot punch holes in the far bank, and a ray leaving the main
+// frustum still sees the same bank. Alpha is coverage over a clear target.
+float3 throughAir(float3 direction, out bool solid) {
+    // A sloping facet can transmit a ray below the global horizon.
+    // Keep its azimuth and sample the last fully covered shoreline
+    // footprint, inside the rim of the finite stereographic chart.
+    float2 q = float2(direction.x,-direction.y)/max(.001,1+direction.z);
+    // Coarser channel walls span larger chords than the pond grid.
+    float radius = fieldEnabled(1024) ? .95 : .985;
+    q *= min(1,radius*rsqrt(max(1.e-8,dot(q,q))));
+    float4 hit = airView.SampleLevel(linearSampler,.5+.5*q,0);
+    solid = hit.a>.5;
+    return hit.rgb+(1-hit.a)*atmosphere(direction);
 }
 
 // Alpha in the reverse mirror is the distance from the virtual eye to
@@ -170,6 +156,16 @@ float3 reflectedBed(float3 p, float3 reflected, out bool found) {
     float3 fog = waterScatter();
     if (!terrainEnabled(8)) return fog;
     float3 delta = p-camera.eye;
+    if (fieldEnabled(1024)) {
+        // A ray reflected uphill by one facet meets the underside of
+        // the next crest. Fold its vertical component back at the mean
+        // tangent. An angular footprint regularizes grazing directions.
+        reflected.z = -sqrt(reflected.z*reflected.z+.0225);
+        float2 uv = .5+.5*reflected.xy/(length(reflected)-reflected.z);
+        float4 bed = mirror.SampleLevel(linearSampler,uv,0);
+        found = bed.a>0;
+        return found ? bed.rgb : fog;
+    }
     delta.z = 2*immersion[0].x-p.z-camera.eye.z;
     reflected.z = -reflected.z;
     float scale = wind[806].x;
@@ -181,6 +177,38 @@ float3 reflectedBed(float3 p, float3 reflected, out bool found) {
     float4 hit = mirror.SampleLevel(linearSampler,sampleUV,0);
     found = hit.a>0;
     return found ? hit.rgb : fog;
+}
+
+// A nearby wave can fill hundreds of pixels. Differentiate the cubic
+// B-spline of the simulated head so that the reflected ray has no crease
+// at a triangle edge. Keep the one-sided mesh slope at a bank or a drop.
+float4 waveWeights(float t, out float4 derivative) {
+    float u = 1-t;
+    derivative = .5*float4(-u*u,3*t*t-4*t,4*u-3*u*u,t*t);
+    return float4(u*u*u,4-6*t*t+3*t*t*t,4-6*u*u+3*u*u*u,t*t*t)/6;
+}
+
+float3 channelNormal(float3 p, float3 meshNormal) {
+    uint w,h;
+    shoreField.GetDimensions(w,h);
+    if (terrainEnabled(2048)) h = w;
+    float2 g = (p.xy-wind[0].xy)/wind[0].z-.5;
+    float4 dx,dy;
+    float4 wx = waveWeights(frac(g.x),dx);
+    float4 wy = waveWeights(frac(g.y),dy);
+    float2 slope = 0;
+    float support = 0;
+    [unroll] for (int j=0; j<4; ++j) {
+        [unroll] for (int i=0; i<4; ++i) {
+            float2 s = surfaceSample(int2(floor(g))+int2(i,j)-1,int2(w,h)-1);
+            float dz = s.x-(p.z-wind[0].w);
+            float valid = s.y*(1-smoothstep(.15,.22,abs(dz)));
+            slope += float2(dx[i]*wy[j],wx[i]*dy[j])*dz*valid;
+            support += wx[i]*wy[j]*valid;
+        }
+    }
+    float3 smoothNormal = normalize(float3(-slope,wind[0].z));
+    return normalize(lerp(meshNormal,smoothNormal,smoothstep(.94,1,support)));
 }
 
 Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) {
@@ -197,7 +225,7 @@ Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) 
         float rp = (ci-eta*ct)/(ci+eta*ct);
         F = .5*(rs*rs+rp*rp);
         float3 exitRay = eta*incidentRay+(ct-eta*ci)*n;
-        air = throughAir(input.world,terrainEnabled(32) ? exitRay : incidentRay,solid);
+        air = throughAir(terrainEnabled(32) ? exitRay : incidentRay,solid);
     }
     float3 bed = reflectedBed(input.world,reflect(incidentRay,n),found);
     Output o = (Output)0;
@@ -462,6 +490,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float3 face = cross(ddy(input.world),ddx(input.world));
         geometric = normalize(face.z < 0 ? -face : face);
         n = normalize(input.normal);
+        if (nearHeight(uint2(input.position.xy))<0) n = channelNormal(input.world,n);
         strength = 0;
         // The surface mesh cannot represent two levels at one XY.
         // Cut the bridging triangle at a discontinuity. Only the live
@@ -478,12 +507,14 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
             // Interpolate support across the triangle. A fragment
             // rejected here reveals the depth-tested sheet or rock,
             // never an opaque snapshot pasted over falling water.
-            if (gap <= .0005 || geometric.z < .15 || input.crest.z > .35) {
+            if (nearHeight(uint2(input.position.xy))>=0 &&
+                (gap <= .0005 || geometric.z < .15 || input.crest.z > .35)) {
                 mask = 0;
                 return (Output)0;
             }
         }
-        if (input.wetnessOrDepth <= (terrainEnabled(1048576) ? .012 : 0)) {
+        if (input.wetnessOrDepth <= (terrainEnabled(1048576) ? .012 : 0) &&
+            nearHeight(uint2(input.position.xy))>=0) {
             mask = 0;
             return (Output)0;
         }
@@ -557,7 +588,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
             n = normalize(n-float3(gradient*shore,0));
         }
     }
-    if (nearHeight(uint2(input.position.xy))<0 && dot(geometric,v)<0)
+    if (nearHeight(uint2(input.position.xy))<0)
         return underside(input,n,geometric,-v);
     Background bed = throughSurface(input,n);
     float fade = shore*smoothstep(0,fieldEnabled(1024) ? .018 : .092,bed.column);

@@ -96,6 +96,13 @@ private:
     std::optional<float> mirror_level;
     std::string hash;
   };
+  struct Mirror {
+    Mirror(Device& device, VkExtent2D size) : color(device), depth(device) {
+      color.create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, size);
+      depth.create(depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, size);
+    }
+    Image color, depth;
+  };
   struct Water {
     Water(Device& device, VkExtent2D size);
     void bound(std::span<const Vertex> surface);
@@ -110,15 +117,9 @@ private:
     void readback() const;
     void unpack(Readback& output) const;
 
+    Mirror air;
     Image direct, indirect, depth, ids;
     Buffer wind, samples;
-  };
-  struct Mirror {
-    Mirror(Device& device, VkExtent2D size) : color(device), depth(device) {
-      color.create(hdr, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, size);
-      depth.create(depth_format, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, size);
-    }
-    Image color, depth;
   };
   struct Resources {
     explicit Resources(Device& device) : depth(device), history(device), classes(device) {}
@@ -208,7 +209,7 @@ private:
   };
   void graphics_pipeline(Pass pass, VkPipeline& target, std::span<const std::uint32_t> vertex = {},
                          std::span<const std::uint32_t> fragment = {}) const;
-  void render_reflection(View view);
+  void render_reflection(View view, bool air);
   void render_depth(View view) const;
   void snapshot(VkRect2D area);
   void render_scene(const View& view, bool capture, bool gtao);

@@ -233,6 +233,8 @@ from the packed wave normals and reject a fixed window. Compare linear
 HDR at known path lengths with zero, one and two traversals. The single
 traversal must fit both the stone and the interface with per-channel RMS
 error below 0.001 and at least tenfold separation from both controls.
+Adding the submerged rock must leave all shared air paths unchanged.
+In the flat upward shot all refracted land must connect to the rim.
 
 The 480-frame dive must cross twice, have no empty rows, and keep the
 projected waterline and held RGB edge within one pixel. Require zero
@@ -240,6 +242,9 @@ accepted history in the guard, active TAA elsewhere, and exact agreement
 with the no-TAA control across the wet side plus eight air rows. Report
 any one-code deviations farther into the dry region. Check the 250k
 upper and lower pools, air below the datum and dry grid exterior separately.
+Require complete coverage and correct underside classification in both
+pools, with a mirror hit on every TIR pixel. The upper view contains
+open sky. The lower view looks into the enclosed canyon wall.
 
 ```bash
 python3 -B scripts/bench_underwater.py --out runs/underwater

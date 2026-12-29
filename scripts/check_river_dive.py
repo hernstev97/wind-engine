@@ -77,6 +77,17 @@ def check(root):
         below = water & (blue < 128) & (optics & (1 << 26) != 0)
         air = (optics & (1 << 27)) != 0
         tir = below & ~air & (((optics >> 8) & 255) == 255)
+        # Both views are enclosed by the bed and free surface. The lower
+        # camera looks into a canyon wall all the way to the Snell rim.
+        sky = below & air & ((optics & (1 << 25)) == 0)
+        row["uncovered"] = int((ids == 0).sum())
+        row["wrong_side"] = int((water & ~below).sum())
+        row["mirror_misses"] = int((below & ~air & ((optics >> 31) == 0)).sum())
+        row["sky"] = int(sky.sum())
+        require(row["uncovered"] == row["wrong_side"] == row["mirror_misses"] == 0 and
+                np.array_equal(tir, below & ~air), f"{name}: incomplete underside {row}")
+        require(row["sky"] > 0 if name == "upper" else row["sky"] == 0,
+                f"{name}: unexpected sky visibility at the bank {row}")
         counts = dict(transmitted=below & air, tir=tir, absorbed_surface=below & changed,
                       absorbed_solid=np.isin(ids, [1, 6]) & changed)
         row["pixels"] = {key: int(mask.sum()) for key, mask in counts.items()}

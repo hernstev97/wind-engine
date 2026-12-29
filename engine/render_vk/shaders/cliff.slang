@@ -41,6 +41,10 @@ Cliff cliffVertex(Corner v, uint tag : SV_VulkanInstanceID) {
     o.tag = (tag & ~1023u) | p.layer;
     o.fade = lodCoordinate(p);
     float3 rel = o.world-(terrainEnabled(1u<<31) ? mirrorEye() : camera.eye);
+    if (terrainEnabled(1u<<31) && (camera.brushTool==1 || terrainEnabled(1024))) {
+        o.position = hemispherePosition(rel,camera.brushTool==1);
+        return o;
+    }
     float z = dot(rel,camera.forward);
     o.position = float4(dot(rel,camera.right)*camera.scaleX,-dot(rel,camera.up)*camera.scaleY,
                         camera.farClip*(z-camera.nearClip)/(camera.farClip-camera.nearClip),z);
@@ -55,7 +59,7 @@ struct Finish {
 
 Output shadeCliff(Cliff input) {
     float3 n = normalize(input.normal);
-    float3 v = normalize(camera.eye-input.world);
+    float3 v = normalize((terrainEnabled(1u<<31) ? mirrorEye() : camera.eye)-input.world);
     Finish f = finishes[input.tag&1023];
     Material mat = cliffMaterial(input.uv,n,input.tangent,f.base);
     if (f.weight > 0) {
@@ -106,8 +110,10 @@ Output cliffPixel(Cliff input) {
 
 [shader("fragment")]
 float4 cliffMirror(Cliff input) : SV_Target0 {
-    bool submerged = immersion[0].y < 0;
-    if (submerged ? input.world.z>immersion[0].x : input.world.z<camera.mirrorLevel) discard;
+    bool air = camera.brushTool==1;
+    bool submerged = !air && immersion[0].y < 0;
+    if (air ? input.world.z<immersion[0].x :
+        (submerged ? input.world.z>immersion[0].x : input.world.z<camera.mirrorLevel)) discard;
     Output o = shadeCliff(input);
     float3 shaded = o.direct.rgb+o.indirect.rgb*o.normals.w;
     if (!submerged) return float4(shaded,1);
