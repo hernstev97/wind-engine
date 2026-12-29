@@ -37,6 +37,38 @@ void sampleHorizon(int2 at, float3 center, float2 pixelScale, float3 normal, flo
     }
 }
 
+void integrateSlice(int2 at, float3 center, float2 pixelScale, float3 normal, float3 v,
+                    float pixels, float radius, float jitter, float2 axis, int slice, int steps,
+                    inout float sum, inout float unoccluded) {
+    float3 t = float3(axis,0);
+    t = normalize(t - dot(v,t)*v);
+    float2 projected = float2(max(.001,dot(normal,v)),dot(normal,t));
+    float magnitude = length(projected);
+    projected /= magnitude;
+    float gamma = atan2(projected.y, projected.x);
+    float2 flat = float2(projected.y, -projected.y);
+    float2 horizon = flat;
+    int phase = (at.x ^ at.y ^ slice) & 1;
+    if (steps == 6) {
+        [ForceUnroll] for (int pair = 0; pair < 4; ++pair) {
+            int step = pair < 3 ? pair : 4;
+            sampleHorizon(at,center,pixelScale,normal,v,axis,pixels,radius,jitter,step,6,phase,flat,horizon);
+        }
+    } else {
+        [loop] for (int step = 0; step < 8; ++step) {
+            sampleHorizon(at,center,pixelScale,normal,v,axis,pixels,radius,jitter,step,8,phase,flat,horizon);
+        }
+    }
+    // cos(2*theta-gamma) from the horizon cosines already in registers.
+    // At the tangent limits the unoccluded integral is x + gamma*y.
+    float2 extent = acos(clamp(horizon,-1,1));
+    float2 sine = sqrt(max(0,1-horizon*horizon));
+    float aligned = (2-dot(horizon,horizon))*projected.x;
+    float tilted = extent.y-extent.x + horizon.x*sine.x-horizon.y*sine.y;
+    sum += .5*magnitude*(aligned+tilted*projected.y);
+    unoccluded += magnitude*(projected.x+gamma*projected.y);
+}
+
 float groundTruthAO(int2 at, float depth, float3 normal) {
     float2 xy = (float2(at)+.5-jitterPixels())*(2./float2(imageSize()))-1;
     float2 scale = 1./float2(camera.scaleX,camera.scaleY);
@@ -61,39 +93,17 @@ float groundTruthAO(int2 at, float depth, float3 normal) {
     // slice. Stagger the four outer radial strata between opposite
     // horizons, complementing the neighbouring pixel's pattern. This
     // evaluates 16 taps per pixel, without upsampling or temporal state.
-    int slices = imageSize().y >= 1080 ? 2 : 5;
-    int steps = imageSize().y >= 1080 ? 6 : 8;
-    [loop] for (int slice = 0; slice < slices; ++slice) {
-        float phi = angle + slice * pi/slices;
-        float2 axis = slices == 2 ? (slice == 0 ? first : float2(-first.y,first.x))
-                                  : float2(cos(phi),sin(phi));
-        float3 t = float3(axis,0);
-        t = normalize(t - dot(v,t)*v);
-        float2 projected = float2(max(.001,dot(normal,v)),dot(normal,t));
-        float magnitude = length(projected);
-        projected /= magnitude;
-        float gamma = atan2(projected.y, projected.x);
-        float2 flat = float2(projected.y, -projected.y);
-        float2 horizon = flat;
-        int phase = (at.x ^ at.y ^ slice) & 1;
-        if (steps == 6) {
-            [ForceUnroll] for (int pair = 0; pair < 4; ++pair) {
-                int step = pair < 3 ? pair : 4;
-                sampleHorizon(at,center,pixelScale,normal,v,axis,pixels,radius,jitter,step,6,phase,flat,horizon);
-            }
-        } else {
-            [loop] for (int step = 0; step < 8; ++step) {
-                sampleHorizon(at,center,pixelScale,normal,v,axis,pixels,radius,jitter,step,8,phase,flat,horizon);
-            }
+    if (imageSize().y >= 1080) {
+        // Expose both independent sets of depth taps to the scheduler.
+        [ForceUnroll] for (int slice = 0; slice < 2; ++slice)
+            integrateSlice(at,center,pixelScale,normal,v,pixels,radius,jitter,
+                           slice == 0 ? first : float2(-first.y,first.x),slice,6,sum,unoccluded);
+    } else {
+        [loop] for (int slice = 0; slice < 5; ++slice) {
+            float phi = angle + slice * pi/5;
+            integrateSlice(at,center,pixelScale,normal,v,pixels,radius,jitter,
+                           float2(cos(phi),sin(phi)),slice,8,sum,unoccluded);
         }
-        // cos(2*theta-gamma) from the horizon cosines already in registers.
-        // At the tangent limits the unoccluded integral is x + gamma*y.
-        float2 extent = acos(clamp(horizon,-1,1));
-        float2 sine = sqrt(max(0,1-horizon*horizon));
-        float aligned = (2-dot(horizon,horizon))*projected.x;
-        float tilted = extent.y-extent.x + horizon.x*sine.x-horizon.y*sine.y;
-        sum += .5*magnitude*(aligned+tilted*projected.y);
-        unoccluded += magnitude*(projected.x+gamma*projected.y);
     }
     return saturate(sum / max(.001, unoccluded));
 }
@@ -131,14 +141,18 @@ void gtaoMain(uint2 at : SV_DispatchThreadID) {
     rawVisibility[at] = float4(value,encoded);
 }
 
-float bilateralVisibility(int2 at, float3 n) {
+float bilateralVisibility(int2 at) {
     if (!enabled(2) || depthBuffer[at] >= 1 || directBuffer[at].a < .999) return 1;
     float z = distanceAt(at);
+    // gtaoMain preserved the resolved normal in the same footprint.
+    // Avoid another full-resolution geometry fetch in the composite.
+    float4 centre = visibility[at];
+    float3 n = normalize(centre.gba*2-1);
     float result = 0, weights = 0;
     [unroll] for (int j = -1; j <= 1; ++j) {
         [unroll] for (int i = -1; i <= 1; ++i) {
             int2 q = clamp(at+int2(i,j), int2(0), int2(imageSize())-1);
-            float4 tap = visibility[q];
+            float4 tap = i==0 && j==0 ? centre : visibility[q];
             float agreement = saturate(dot(tap.gba*2-1,n));
             float w = exp2(-.65*(i*i+j*j) - 48*abs(distanceAt(q)-z)/z) * agreement*agreement;
             result += w * tap.r;

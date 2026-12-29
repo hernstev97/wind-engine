@@ -152,7 +152,10 @@ float3 specularEnvironment(Material mat, float3 p, float3 v, float3 f0, float nv
     float3 stretched = normalize(localView * float3(alpha,alpha,1));
     float lambdaV = sqrt(1 + alpha*alpha*(1/(nv*nv)-1));
     float3 sum = 0, energy = 0;
-    const int count = 64;
+    // A Fibonacci endpoint closes the golden-angle pattern without
+    // clustering its last samples. Rough dielectric films see a smooth sky
+    // lobe. Keep full quadrature for sharp lobes, metals and the scan floor.
+    int count = !enabled(1) && mat.metal == 0 && mat.rough >= .2 ? 34 : 64;
     [loop] for (int i = 0; i < count; ++i) {
         float z = 1 - (1+stretched.z)*(i+.5)/count;
         float phi = i * 2.39996323;

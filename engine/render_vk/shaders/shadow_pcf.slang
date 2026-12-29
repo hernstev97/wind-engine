@@ -12,7 +12,7 @@ bool cascaded() { return (camera.shadows & 2u) != 0; }
 // projections follow the main eye, including for mirrored receivers.
 float3 shadowEye() {
     float3 eye = camera.eye;
-    if (camera.shadows & 8u) eye.z = 2*camera.mirrorLevel-eye.z;
+    if ((camera.shadows & 8u) != 0) eye.z = 2*camera.mirrorLevel-eye.z;
     return eye;
 }
 
@@ -55,7 +55,7 @@ float sampleTile(float3 p, uint tile) {
 
 // Small foliage and diffuse probes already integrate over a finite footprint.
 float coarseVisibility(float3 p) {
-    if (!camera.shadows) return 1;
+    if (camera.shadows == 0) return 1;
     if (!cascaded()) return sampleTile(p,0);
     float blend;
     uint tile = splitAt(length(p-shadowEye()),blend);
@@ -93,7 +93,7 @@ float filteredTile(float3 p, float3 n, float2 slope, float sine, float cosine,
     // actual texel centre, otherwise a sloping receiver blocks itself.
     float total = 0, blockers = 0;
     float search = clamp(.045/texel,2,12);
-    if (camera.shadows & 16u) {
+    if ((camera.shadows & 16u) != 0) {
         [unroll] for (int i=0; i<13; ++i) {
             float2 offset = i == 0 ? float2(0) : (i<=4 ? disk(i-1,4,axis)*1.5 : disk(i-5,8,axis)*search);
             int2 tap = int2(uv*2048+offset);
@@ -108,7 +108,7 @@ float filteredTile(float3 p, float3 n, float2 slope, float sine, float cosine,
     // A distant light subtends a fixed angle. Convert mean caster distance
     // back to metres before determining the projected disk in this tile.
     float separation = total/(max(1,blockers)*depthScale());
-    float width = (camera.shadows & 16u) ? clamp(.018*separation/texel,.62,13) : 2.1;
+    float width = (camera.shadows & 16u) != 0 ? clamp(.018*separation/texel,.62,13) : 2.1;
     float sum = 0;
     [unroll] for (int j=0; j<24; ++j) {
         float2 offset = disk(j,24,axis)*width;
