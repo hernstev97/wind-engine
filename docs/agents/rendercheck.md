@@ -435,7 +435,8 @@ rejection sentinel for moving IDs. The 3×3 YCoCg clip, reconstruction
 and display-only sharpening precede AgX. Independent shots, cuts, resize,
 quality restart, revision changes and playback transitions start clean.
 The benchmark's `taa_display_ms` is part of `passes_ms.composite`.
-Use `post_p95_ms` for the per-frame GTAO plus composite total.
+Apply [both post limits](fidelity-and-benchmarks.md) to `post_ms`, the
+per-frame sum of GTAO and composite. Verify `post_p95_ms` from that series.
 
 ## Output
 
@@ -1033,7 +1034,12 @@ Near gradient must exceed 1.5 times far gradient and far width must exceed
 twice near width. Fixed PCF must fail that distinction. At the two overlap
 centres (3.6 and 12 m), bound the range of half-strip means below two
 8-bit levels, gradient within four levels per pixel and width within three
-pixels. Contact pairs require matching geometry, GTAO and shadow maps,
+pixels. A 17-frame TAA sequence samples the centre at 12 m. A second
+181-frame sequence moves from 10.2 to 14.7 m across the entire blend.
+Reproject two ground strips, checking receiver IDs and shadow contrast
+throughout. Adjacent frames must differ by less than three levels on
+average and 32 at peak, with over 20 cm lateral travel beyond 13.5 m.
+Contact pairs require matching geometry, GTAO and shadow maps,
 changes directly below both planted soles and three stone silhouettes, and
 an independently reprojected depth hit for every attenuated pixel. These
 checks cover the sampled views. Inspect the moving sequence for other halos.

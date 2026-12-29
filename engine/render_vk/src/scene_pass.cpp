@@ -644,16 +644,20 @@ void ScenePass::post_process(bool gtao, bool gi, bool contacts_enabled) {
   ImageTransitions compose;
   compose.add(visibility, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   compose.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
-  compose.add(lighting, VK_IMAGE_LAYOUT_GENERAL);
-  compose.add(radiance, VK_IMAGE_LAYOUT_GENERAL);
+  // The composite shader statically references both storage descriptors.
+  // Initialize their layouts even on a non-capture frame. Only readback
+  // (or a TAA read of radiance) takes them out of GENERAL.
+  if (lighting.layout != VK_IMAGE_LAYOUT_GENERAL) {
+    compose.add(lighting, VK_IMAGE_LAYOUT_GENERAL);
+  }
+  if (radiance.layout != VK_IMAGE_LAYOUT_GENERAL) {
+    compose.add(radiance, VK_IMAGE_LAYOUT_GENERAL);
+  }
   compose.issue(gpu.cmd());
   dispatch(composite_, groups_x, groups_y);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 10);
   if (history_.valid) {
-    ImageTransitions taa;
-    taa.add(radiance, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    taa.add(final_color, VK_IMAGE_LAYOUT_GENERAL);
-    taa.issue(gpu.cmd());
+    radiance.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(reprojection_), &reprojection_);
     dispatch(temporal_, groups_x, groups_y);
   }

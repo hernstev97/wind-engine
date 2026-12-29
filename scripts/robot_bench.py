@@ -89,7 +89,7 @@ def cold(proof):
 
 
 def budgets(report, validated, ao):
-    verify_gameplay(report, validated, ao, grass=True, actor="robot")
+    median_ms = verify_gameplay(report, validated, ao, grass=True, actor="robot")
     b = report["benchmark"]
     heap, bridge = b["heap"], b["bridge"]
     a, z = b["grass_first"], b["grass_last"]
@@ -123,16 +123,16 @@ def budgets(report, validated, ao):
           min(passes["grass_cull"]) > 0 and min(passes["grass_draw"]) > 0 and
           np.array_equal(total, b["grass_ms"]) and p95(total) == b["grass_p95_ms"],
           "Inactive or miscounted indirect draw")
-    costs = dict(b["passes_p95_ms"], water=b["water_p95_ms"], post=b["post_p95_ms"],
+    costs = dict(b["passes_p95_ms"], water=b["water_p95_ms"],
                  cull=p95(np.add(passes["cull"], passes["grass_cull"])), grass=b["grass_p95_ms"])
-    for key, limit in {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1., "post": .7,
+    for key, limit in {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1.,
                        "grass": 1.8}.items():
         check(costs[key] <= limit, f"{key} P95 {costs[key]} > {limit} ms")
     check(max(b["frame_ms"]) < 33.33, "Frame exceeded 33.33 ms")
     return dict(**{k: b[k] for k in ("fps", "gpu_p95_ms", "passes_p95_ms", "water_p95_ms",
                 "post_p95_ms", "sim_p95_ms", "prepare_p95_ms", "frame_p99_ms", "water_pixels",
                 "min_headroom_bytes", "heap", "moving_frames", "robot_pixels")},
-                gtao=ao, peak_bytes=report["vram_peak_bytes"], frame_max_ms=max(b["frame_ms"]),
+                post_p50_ms=median_ms, gtao=ao, peak_bytes=report["vram_peak_bytes"], frame_max_ms=max(b["frame_ms"]),
                 grass_roots=a["valid"], grass_drawn=a["drawn"], **intervals(b))
 
 

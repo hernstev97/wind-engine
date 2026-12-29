@@ -56,6 +56,51 @@ def crossing(folder, indices, split):
     return dict(radius_m=split, heights=heights, range=delta, profiles=samples)
 
 
+def far_sweep(folder):
+    report = read(folder)
+    views = report["views"]
+    check(report["taa"] and report["taa_frames"] == 180 and len(views) == 181 and
+          report["shadow_cascades"] == 3 and report["pcss"], "Incomplete far sweep")
+    # Track both shadow flanks on the same ground strips as the eye moves.
+    u, v = np.meshgrid(np.r_[-390:-110:2, 110:390:2]*.001, np.arange(20, 62, 2)*.001)
+    ground = np.stack([-.6*u+.8*v, .8*u+.6*v, np.zeros_like(u)], axis=2)
+    samples, distances, lateral = [], [], []
+    for i, view in enumerate(views):
+        camera = view["camera_pose"]
+        eye = np.asarray(camera["eye_m"])
+        forward = camera["target_m"] - eye
+        forward /= np.linalg.norm(forward)
+        right = np.cross(forward, [0, 0, 1])
+        right /= np.linalg.norm(right)
+        relative = ground - eye
+        distances.append(np.linalg.norm(relative, axis=2))
+        lateral.append(eye @ right)
+        scale = 270/np.tan(np.deg2rad(camera["vertical_fov_deg"]*.5))/(relative @ forward)
+        x = 479.5 + (relative @ right)*scale
+        y = 269.5 + (relative @ np.cross(forward, right))*scale
+        check(x.min() >= 0 and x.max() < 959 and y.min() >= 0 and y.max() < 539, "Clipped sweep")
+        path = folder/f"view-{i}"
+        ids = np.fromfile(path/"id.u32.bin", "<u4").reshape(540, 960)
+        shadow = np.asarray(Image.open(path/"shadow.png").convert("L"), dtype=float)
+        values = np.zeros_like(x)
+        for a in (x.astype(int), x.astype(int)+1):
+            for b in (y.astype(int), y.astype(int)+1):
+                check(np.all(ids[b, a] == 1), "Obstructed far receiver")
+                values += shadow[b, a]*(1-abs(x-a))*(1-abs(y-b))
+        check(all(side.min() < 70 and side.max() > 240 for side in np.hsplit(values, 2)),
+              "Missing far shadow")
+        samples.append(values)
+    far = np.flatnonzero(np.min(distances, axis=(1, 2)) >= 13.5)
+    check(distances[0].max() < 10.5 and distances[-1].min() > 14.6 and
+          np.all(np.diff(distances, axis=0) > 0) and len(far) >= 48 and
+          abs(lateral[-1]-lateral[far[0]]) > .2, "Did not traverse the far cascade")
+    delta = abs(np.diff(samples, axis=0))
+    means = delta.mean(axis=(1, 2))
+    check(means.max() < 3 and delta.max() < 32 and
+          len({v["hashes"]["shadow.png"] for v in views}) == len(views), "Far shadow jump or freeze")
+    return dict(far_frames=len(far), peak=float(delta.max()), mean_steps=means.tolist())
+
+
 def slab(folder, contact, camera, sun):
     # Independently reproject the eight possible hits using the D32 readback.
     # No normal/ID test here. Even one valid depth is necessary for a hit.
@@ -122,7 +167,8 @@ def paired(on, off, index, component, boxes=()):
 
 def measure(root):
     test, fixed = root/"test", root/"fixed"
-    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "feet", "feet-off", "grass", "still"):
+    for name in ("after", "before", "pcss", "nogi", "test", "fixed", "split", "sweep", "far",
+                 "feet", "feet-off", "grass", "still"):
         data = read(root/name)
         live_metrics(data, True)
         check(data["hashes"]["binary"] == read(test)["hashes"]["binary"], "Mixed renderers")
@@ -147,6 +193,12 @@ def measure(root):
     sharp, uniform = profile(test, 0), profile(fixed, 0)
     check(penumbra(sharp) and not penumbra(uniform), "PCSS or fixed-PCF negative failed")
     splits = [crossing(test, (1, 2), 3.6), crossing(root/"split", (0, 1, 2), 12)]
+    sweep = read(root/"sweep")
+    check(sweep["taa"] and sweep["taa_frames"] == 16 and len(sweep["views"]) == 17 and
+          sweep["shadow_cascades"] == 3 and sweep["pcss"], "Incomplete temporal split sweep")
+    dynamic = crossing(root/"sweep", range(17), 12)
+    check(np.all(np.diff(dynamic["heights"]) > 0) and
+          len({v["hashes"]["shadow.png"] for v in sweep["views"]}) == 17, "Frozen split sweep")
     still = read(root/"still")["views"]
     check(len(still) == 16 and all(v["hashes"] == still[0]["hashes"] for v in still), "Static crawl")
     feet = read(root/"feet")["robot"]["feet"]
@@ -162,7 +214,8 @@ def measure(root):
     blades = np.fromfile(grass/"id.u32.bin", "<u4").reshape(contacts.shape) == 5
     active = int((blades & (contacts < 255)).sum())
     check(active > 100, "No grass contacts")
-    return dict(profiles=sharp, negative=uniform, splits=splits, static_frames=len(still),
+    return dict(profiles=sharp, negative=uniform, splits=splits, dynamic_split=dynamic,
+                far_sweep=far_sweep(root/"far"), static_frames=len(still),
                 grass=active, rock=paired(root/"after", root/"pcss", 0, on["object_ids"]["granite"]),
                 feet=paired(root/"feet", root/"feet-off", 2, 7,
                             [(235, 700, 760, 980), (865, 700, 1320, 980)]),

@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from post_budget import P50_LIMIT, P95_LIMIT, post_median
 from setup_deps import require
 from wind_eyes import shimmer, heatmap
 
@@ -315,15 +316,17 @@ def performance(path):
     parts = np.asarray([post[key] for key in ("gtao", "compose", "taa_display")])
     require(parts.shape == (3, 1800) and np.all(parts > 0) and
             np.allclose(parts.sum(0), samples[:, 3], rtol=0, atol=1e-8), "Post timing mismatch")
-    limits = dict(frame_ms=16.67, gpu_ms=8, water_ms=3.5, post_ms=.7, prepare_ms=3,
+    median_ms = post_median(samples[:, 3])
+    limits = dict(frame_ms=16.67, gpu_ms=8, water_ms=3.5, post_ms=P95_LIMIT, prepare_ms=3,
                   compute_ms=3.5, opaque_ms=1.8, shadows_ms=1.1)
     p = {name: float(np.sort(a)[1781 if name == "frame_ms" else 1709])
          for name, a in zip(limits, samples.T)}
     result = {k: r[k] for k in ("fps", "headroom", "heap", "peak_bytes", "active_bands", "active_foam")}
     spikes = int((samples[:, 0] > 33.33).sum())
-    passed = (combined <= 1.2 and gi_p95 <= 1.2 and all(p[k] <= v for k, v in limits.items()) and spikes < 2 and r["fps"] >= 100 and
+    passed = (combined <= 1.2 and gi_p95 <= 1.2 and median_ms <= P50_LIMIT and
+              all(p[k] <= v for k, v in limits.items()) and spikes < 2 and r["fps"] >= 100 and
               r["heap"] == 0 and r["headroom"] >= 2**30 and r["peak_bytes"] <= 4*2**30)
-    return dict(**result, **p, shadow_contact_ms=combined, gi_ms=gi_p95, spikes=spikes, passed=passed)
+    return dict(**result, **p, post_p50_ms=median_ms, shadow_contact_ms=combined, gi_ms=gi_p95, spikes=spikes, passed=passed)
 
 
 def main():

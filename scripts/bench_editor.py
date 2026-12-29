@@ -12,6 +12,7 @@ from bench_capture import p95
 from editor_asset import replace
 from editor_window import (CLOCK, EXAMPLE, POND, Editor, changed, check, decoded, ms, safe_gpu,
                            save, sha)
+from post_budget import P50_LIMIT, P95_LIMIT, post_median
 from terrain_pixels import planes
 from verify_gpu import Proof as CaptureProof
 
@@ -206,11 +207,15 @@ def verify_gameplay(report, validated, ao, *, grass=False, actor="ball"):
         check(p95(times) == metrics[f"{name}_p95_ms"], f"Wrong {name} aggregate")
         if name == "post":
             check(np.array_equal(times, metrics["post_ms"]), "Wrong post-processing series")
+    median_ms = post_median(metrics["post_ms"])
+    check(median_ms <= P50_LIMIT, f"post P50 {median_ms} > {P50_LIMIT} ms")
+    check(metrics["post_p95_ms"] <= P95_LIMIT, f"post P95 {metrics['post_p95_ms']} > {P95_LIMIT} ms")
     check(math.isclose(1000/statistics.mean(metrics["frame_ms"]), metrics["fps"], rel_tol=.01)
           and sum(t > 33.33 for t in metrics["frame_ms"]) == metrics["over_33_ms"] <= 1
           and metrics["fps"] >= 100 and metrics["gpu_p95_ms"] <= 8 and
           metrics["frame_p99_ms"] <= 16.67 and metrics["sim_p95_ms"] <= 3 and
           metrics["prepare_p95_ms"] <= 3, "1080p budget exceeded")
+    return median_ms
 
 
 def gameplay(proof):
@@ -228,13 +233,13 @@ def gameplay(proof):
             report = proof.run("rendercheck", "capture", SCENE, *args, timeout=70)
             name = f"{round_index}-{'A' if ao else 'B'}"
             save(folder/f"{name}.json", report)
-            verify_gameplay(report, validated, ao)
+            median_ms = verify_gameplay(report, validated, ao)
             if not validated:
                 item = {key: value for key, value in report["benchmark"].items()
                         if key != "passes_ms" and (not isinstance(value, list) or len(value) < 10)}
-                budgets = {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1., "post": .7}
-                measured = dict(item["passes_p95_ms"], water=item["water_p95_ms"],
-                                post=item["post_p95_ms"])
+                budgets = {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1.}
+                item["post_p50_ms"] = median_ms
+                measured = dict(item["passes_p95_ms"], water=item["water_p95_ms"])
                 item["over_pass_budget_ms"] = {key: measured[key]-limit
                                                for key, limit in budgets.items() if measured[key] > limit}
                 rows.append(dict(name=name, peak_bytes=report["vram_peak_bytes"], **item))
