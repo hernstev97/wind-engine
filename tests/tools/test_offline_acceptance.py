@@ -81,6 +81,13 @@ class OfflineAcceptance(unittest.TestCase):
         self.path.write_text(json.dumps(data))
         (self.bundle / "bundle.sha256").write_text(digest(self.path))
 
+    def test_review_requires_native_evidence(self):
+        error = self.cli(*self.label, "--showcase-review", exit_code=2)
+        self.assertIn("requires --label and --evidence", error.stderr)
+        self.assertFalse(self.bundle.exists())
+        self.cli(*self.label, "--robot", "--showcase-review", "--evidence", "runs/input", exit_code=2)
+        self.assertFalse(self.bundle.exists())
+
     def test_resume_reuses_only_unchanged_successes(self):
         self.stop.touch()
 

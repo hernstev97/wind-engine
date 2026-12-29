@@ -237,21 +237,25 @@ def terrain_summary(proof, feedback, files, metrics, version):
     return {"changed_scene_pixels": pixels, "water_to_terrain_pixels": count}
 
 
-def robot_summary(root, files):
-    from check_robot_evidence import verify as check_robot
-
-    measured = check_robot(root / "proof", root / "bin", root / "source")
-    feedback = measured["feedback"]
+def rebuild_p95(root):
     rebuild = read(root / "rebuild.json")
     samples = rebuild["samples"]
     times = sorted(duration(sample["ms"], "rebuild") for sample in samples)
     require(len(times) == 30 and times[28] == rebuild["nearest_rank_p95_ms"] < 3000 and
             all(s["test_exit"] == 0 for s in samples) and len({s["binary_sha256"] for s in samples}) == 30,
-            "incomplete robot rebuild series")
+            "incomplete rebuild series")
+    return times[28]
+
+
+def robot_summary(root, files):
+    from check_robot_evidence import verify as check_robot
+
+    measured = check_robot(root / "proof", root / "bin", root / "source")
+    feedback = measured["feedback"]
     gameplay = [row for row in measured["gameplay"] if row["gtao"]]
     metrics = {key: feedback[key] for key in ("e2e_change_to_window_ms", "e2e_change_to_png_ms")}
     metrics.update(capture_p95_ms=measured["capture_p95_ms"], reload_p95_ms=measured["warm"]["p95_ms"],
-                   rebuild_p95_ms=times[28], fps_min=min(row["fps"] for row in gameplay),
+                   rebuild_p95_ms=rebuild_p95(root), fps_min=min(row["fps"] for row in gameplay),
                    **{key: max(row[key] for row in gameplay)
                       for key in ("gpu_p95_ms", "post_p95_ms", "frame_max_ms")})
     return {"binaries_sha256": {name[4:]: digest for name, digest in files.items() if name.startswith("bin/")},
@@ -259,7 +263,24 @@ def robot_summary(root, files):
             "changed_rgb_pixels": feedback["pixels"], "metrics": metrics, "robot": measured}
 
 
+def review_summary(root, files):
+    from showcase_review import feedback, measure
+
+    review = measure(root)
+    require(review == read(root / "review.json"), "inconsistent showcase review")
+    sample = feedback(root)
+    metrics = {key: duration(sample[key], key) for key in
+               ("e2e_change_to_window_ms", "e2e_change_to_png_ms")}
+    require(metrics["e2e_change_to_window_ms"] <= metrics["e2e_change_to_png_ms"], "invalid feedback times")
+    metrics["rebuild_p95_ms"] = rebuild_p95(root)
+    return {"binaries_sha256": {name[4:]: digest for name, digest in files.items() if name.startswith("bin/")},
+            "revisions": {side: state[1] for side, state in zip(("before", "after"), sample["editor"])},
+            "changed_rgb_pixels": sample["changed_rgb_pixels"], "metrics": metrics, "showcase_review": review}
+
+
 def summary(root, files):
+    if "review.json" in files:
+        return review_summary(root, files)
     proof = root / "proof"
     if "proof/robot.json" in files:
         return robot_summary(root, files)
@@ -336,7 +357,7 @@ def verified_bundle(path, pin=None):
         require((root / "evidence/git-tree").read_text().strip() == data["git_tree"],
                 "stale supplemental evidence")
     measured = summary(root, files)
-    for kind in ("pbr", "terrain", "robot"):
+    for kind in ("pbr", "terrain", "robot", "showcase_review"):
         require((kind in data) == (kind in measured), f"inconsistent {kind} evidence")
     for key, value in measured.items():
         require(data[key] == value, f"inconsistent {key}")
@@ -389,7 +410,7 @@ def run_script(root, script, *args):
 
 
 def create(label, pbr=False, reference=None, look=None, *, terrain=False, evidence=None, strace=None,
-           resume=False, robot=False):
+           resume=False, robot=False, showcase_review=False):
     require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", label), "invalid label")
     require(BUNDLES.resolve() == ROOT / BUNDLES, "unsafe bundles directory")
     root = BUNDLES / label
@@ -397,6 +418,9 @@ def create(label, pbr=False, reference=None, look=None, *, terrain=False, eviden
     commit, committed_tree = head()
     workload = {"scene": "pbr" if pbr else "terrain" if terrain else "robot" if robot else "calibration",
                 "evidence": bool(evidence), "look": bool(look)}
+    if showcase_review:
+        require(evidence, "showcase review requires --evidence")
+        workload["scene"] = "showcase_review"
     continuing = resume and root.exists()
     if not continuing:
         root.mkdir(parents=True, exist_ok=False)
@@ -405,7 +429,8 @@ def create(label, pbr=False, reference=None, look=None, *, terrain=False, eviden
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         phases = Phases(root, continuing, workload)
-        collect(phases, source, pbr, reference, look, terrain, evidence, strace, robot=robot)
+        collect(phases, source, pbr, reference, look, terrain, evidence, strace,
+                robot=robot, showcase_review=showcase_review)
         require(source == tree() and head() == [commit, committed_tree], "source changed during run")
         files = phases.files()
         data = {"schema": 1, "git_head": commit, "git_head_tree": committed_tree, "git_tree": source,
@@ -423,7 +448,8 @@ def create(label, pbr=False, reference=None, look=None, *, terrain=False, eviden
         os.close(directory)
 
 
-def collect(phases, source, pbr, reference, look, terrain, evidence, strace, *, robot=False):
+def collect(phases, source, pbr, reference, look, terrain, evidence, strace, *,
+            robot=False, showcase_review=False):
     root = phases.root
 
     def checked_tree():
@@ -457,7 +483,13 @@ def collect(phases, source, pbr, reference, look, terrain, evidence, strace, *, 
 
     tools = {name: root / "bin" / name for name in binaries}
     tools["python"] = Path(sys.executable)
-    if pbr:
+    if showcase_review:
+        from showcase_review import measure
+
+        phases.run("showcase_review", lambda: [checked_tree(), phases.records["evidence"]["inputs_sha256"]],
+                   tools, ["review.json"],
+                   lambda: atomic_write(root / "review.json", json.dumps(measure(root), allow_nan=False)))
+    elif pbr:
         from pbr_bundle import collect as outdoor
         inputs = [p for p in (reference, look) if p]
         require(all(p.resolve().is_relative_to(ROOT / "runs") and
@@ -486,6 +518,7 @@ def collect(phases, source, pbr, reference, look, terrain, evidence, strace, *, 
 
 def handoff(path, pin=None):
     data, digest = verified_bundle(path, pin)
+    require("showcase_review" not in data, "review-only snapshot cannot be handed off")
     commit = data.get("git_head")
     note = ""
     if commit is None and "evidence/commit" in data["files"]:
@@ -590,6 +623,8 @@ def main():
     scenes.add_argument("--pbr", action="store_true", help="measure the scanned outdoor scene")
     scenes.add_argument("--terrain", action="store_true", help="use the hill and lake proof")
     scenes.add_argument("--robot", action="store_true", help="use native unit-07 editor and lake gameplay")
+    scenes.add_argument("--showcase-review", action="store_true",
+                        help="freeze native tour and benchmark evidence for review only, including failed launches")
     parser.add_argument("--reference", type=Path, help="existing render_reference.py output under runs")
     parser.add_argument("--look-references", type=Path, help="local-only PNG/JPEG folder under runs")
     parser.add_argument("--evidence", type=Path, help="additional run directory with a git-tree file")
@@ -597,6 +632,8 @@ def main():
     args = parser.parse_args()
     if args.sha256 is not None and not (args.verify or args.handoff):
         parser.error("--sha256 requires --verify or --handoff")
+    if args.showcase_review and not (args.label and args.evidence):
+        parser.error("--showcase-review requires --label and --evidence")
     if args.resume and not args.label:
         parser.error("--resume requires --label")
     if not args.label and (args.terrain or args.robot or args.evidence or args.strace):
@@ -613,10 +650,14 @@ def main():
             os.chdir(ROOT)
         path = args.verify or create(args.label, args.pbr, args.reference, args.look_references,
                                      terrain=args.terrain, evidence=args.evidence, strace=args.strace,
-                                     resume=args.resume, robot=args.robot)
+                                     resume=args.resume, robot=args.robot, showcase_review=args.showcase_review)
         data, digest = verified_bundle(path, args.sha256)
         result = {"bundle": os.path.relpath(path), "sha256": digest, "file_count": len(data["files"]),
                   "metrics": data["metrics"], "changed_rgb_pixels": data["changed_rgb_pixels"]}
+        if "showcase_review" in data:
+            print(json.dumps({"status": "REVIEW_ONLY", **result,
+                              "failed_launches": data["showcase_review"]["failed_launches"]}, indent=2))
+            return
         for kind in ("pbr", "terrain", "robot"):
             if kind in data:
                 result[kind] = data[kind]

@@ -198,6 +198,14 @@ recorder and counts calls from the executable and static archives. The timed
 workload uses the same scene with a walking robot and active river, without
 UI or readback during the measured 1,800 frames.
 
+For a native review, `scripts/acceptance_bundle.py --label NAME --showcase-review
+--evidence runs/NAME` takes the above outputs in `tour` and `bench`, the atmosphere
+and underwater runs in `verify/release/{regression,underwater}`, the valley
+reference in `verify/release/meshlets/hero`, and the matching editor and CLI
+readbacks in `switch`. Include the exported tree ID in `git-tree`. Verification
+replays the measurements, reports failed launches and returns `REVIEW_ONLY`.
+Exit zero confirms integrity. These snapshots cannot produce a release handoff.
+
 ## Interactive editor
 
 The [editor quick start](../human/overview.md#try-the-editor) uses a private
