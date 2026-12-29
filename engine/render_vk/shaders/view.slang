@@ -39,8 +39,18 @@ float3 rayAt(int2 pixel) {
 // displacement (or the full hydraulic head in a multi-level channel).
 float3 mirrorEye() {
     float3 eye = camera.eye;
-    if (immersion[0].y < 0) eye.z += 2*(immersion[0].x-camera.mirrorLevel);
+    if (camera.brushTool == 1 || terrainEnabled(1024)) eye.z = immersion[0].x;
+    else if (immersion[0].y < 0) eye.z += 2*(immersion[0].x-camera.mirrorLevel);
     return eye;
+}
+
+// Stereographic charts at the local interface. The visible hemisphere
+// occupies the unit disc. Keep the opposite pole outside the near clip.
+// The two charts have opposite winding for the mirrored cliff pipeline.
+float4 hemispherePosition(float3 relative, bool air) {
+    float signZ = air ? 1 : -1;
+    float w = length(relative)+signZ*relative.z;
+    return float4(relative.x,-signZ*relative.y,w-.004,w);
 }
 
 float3 waterExtinction(float sediment) {

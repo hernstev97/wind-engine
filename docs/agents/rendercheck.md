@@ -1357,14 +1357,26 @@ the submerged viewer. In the **underside** water probe, bit 26 marks
 this branch, bits 8–15 store Fresnel in UNORM8, bit 27 indicates an air
 ray, bit 25 a refracted opaque hit and bit 31 a reverse mirror hit.
 
-A bounded depth march projects the air ray into the opaque snapshot.
-Misses see the Hillaire sky and solar disc. The half-resolution planar
-mirror clips to submerged casters, including cliff meshlets. Its alpha
-stores virtual-eye distance for a parallax correction along the local
-reflected direction. Missing mirror coverage falls back to water
-in-scattering. This approximation cannot recover off-screen refracted
-geometry or multiple specular bounces. One local tangent plane describes
-the clipped near-plane split, even where a wave spans several triangles.
+For submerged views, binding 68 holds a 768² stereographic view of
+above-water casters from the local waterline. The air ray samples this
+hemisphere independently of the primary depth buffer. Coverage blends
+the shaded bank over the Hillaire sky and solar disc. At grazing angles
+the lookup preserves azimuth and limits the sample radius to 0.985
+(0.95 for the coarser channel walls) to stay inside the projected rim.
+The mirror pass reuses the inactive brush selector to choose the chart.
+
+The half-resolution lake mirror clips to submerged casters, including
+cliff meshlets. Its alpha stores virtual-eye distance for a parallax
+correction along the local reflected direction. River facets can reflect
+well outside the camera frustum. They use a second stereographic chart
+of the lower hemisphere. A cubic B-spline derivative of the hydraulic
+head smooths the optical normal across triangle seams, fading back to
+one-sided slopes at banks and drops. For uphill reflections the next
+crest is approximated by a fold about the mean tangent with a finite
+angular footprint. Missing mirror coverage falls back to in-scattering.
+Each chart has one origin per view, so nearby hits have approximate
+parallax. There is no recursive ray tracing. One local tangent plane
+describes the near-plane split, even across several wave triangles.
 
 Keep the water leg to a reflected hit and the solar path to the bed
 separate. Only the composite integrates the eye segment. Forward depth

@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from PIL import Image, ImageDraw
 
 from check_rapids import plane, read, rgb
 from editor_window import check, safe_gpu
@@ -65,6 +66,29 @@ def attenuation(wet, clear, view, valid):
                 rmse_once=once.tolist(), rmse_twice=twice.tolist(), rmse_zero=zero.tolist())
 
 
+def shoreline(flat, bare):
+    # In these two views the submerged stone may change the mirror, but
+    # cannot occlude *any* transmitted air ray shared by the two captures.
+    counts = []
+    for view in (0, 1):
+        wet = (plane(flat, view=view) == 2) & (plane(bare, view=view) == 2)
+        raw = plane(flat, "water-optics", view=view)
+        control = plane(bare, "water-optics", view=view)
+        air = wet & ((raw & (1 << 27)) != 0)
+        changed = wet & (((raw ^ control) & ((1 << 25) | (1 << 27))) != 0)
+        check(air.sum() > 100000 and not changed.any(),
+              f"View {view}: submerged model changed {changed.sum()} air paths")
+        counts.append(int(air.sum()))
+    # In the upward shot every solid silhouette joins the rim. Flood from
+    # outside the disc to find pieces that float in clear sky.
+    sky = (plane(flat, view=1) == 2) & ((raw & (1 << 27)) != 0) & ((raw & (1 << 25)) == 0)
+    land = Image.fromarray(np.pad((~sky).astype(np.uint8), 1, constant_values=1)).copy()
+    ImageDraw.floodfill(land, (0, 0), 2)
+    islands = int((np.asarray(land) == 1).sum())
+    check(islands == 0, f"Detached bank fragments: {islands} pixels")
+    return dict(invariant_air_pixels=counts, detached_land_pixels=islands)
+
+
 def measure(flat, wave, bare, sky, clear):
     reports = [read(folder) for folder in (flat, wave, bare, sky, clear)]
     for data in reports:
@@ -105,6 +129,9 @@ def measure(flat, wave, bare, sky, clear):
     sun = (hdr(flat, 1).max(axis=2) > 1000)
     check(sky47.sum() > 100 and rgb_flat[sky47].max(axis=1).min() > 12 and
           (water & air & hit).sum() > 10000 and sun.sum() > 10, "Missing sky, shore or solar disc")
+    check(sky47[235, 402] and not hit[155, 1525] and air[155, 1525],
+          "Unexpected foreground silhouette in the sky")
+    shore = shoreline(flat, bare)
     # Require the stone to disappear both without the model and without
     # the mirror pass. Screen-visible primary geometry cannot count as TIR.
     tir = water & ~air & mirror & (angle >= 50) & (angle <= 60) & (plane(bare) == 2)
@@ -125,7 +152,7 @@ def measure(flat, wave, bare, sky, clear):
     check(np.allclose(surface["scatter"], stone["scatter"], atol=.001), "Inconsistent path scatter")
     return dict(binary=reports[0]["hashes"]["binary"], critical_deg=CRITICAL, bracket_deg=bracket,
                 max_fresnel_error_unorm8=error.max(), sky_at_47=int(sky47.sum()), sun_pixels=int(sun.sum()),
-                refracted_solid=int((water & hit & air).sum()),
+                refracted_solid=int((water & hit & air).sum()), shoreline=shore,
                 transmission_pixels_ge_50=int((water & air & (angle >= 50)).sum()),
                 tir_stone_pixels=int(rock.sum()), changed_window_pixels=int(changed.sum()),
                 wave_span_deg=span, wave_classified=int(reliable.sum()), surface=surface, stone=stone)

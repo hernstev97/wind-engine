@@ -575,9 +575,6 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                         Buffer::Memory::readback);
   if (next->mirror_level && !mirror_) {
-    if (!reflect_) {
-      graphics_pipeline(Pass::reflection, reflect_);
-    }
     mirror_ = std::make_unique<Mirror>(gpu, mirror_extent);
   } else if (!next->mirror_level) {
     mirror_.reset();
@@ -602,6 +599,9 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (next->caster_draws < next->draw_count) {
     if (frame.rapids.falls && !mist_pipeline_) {
       graphics_pipeline(Pass::mist, mist_pipeline_);
+    }
+    if (!reflect_) {
+      graphics_pipeline(Pass::reflection, reflect_);
     }
     auto& liquid = field ? water_pipeline_ : lake_pipeline_;
     if (!liquid) {
@@ -658,10 +658,13 @@ void ScenePass::render_depth(View view) const {
   vkCmdEndRendering(gpu.cmd());
 }
 
-void ScenePass::render_reflection(View view) {
-  auto& mesh_ = frames_[gpu.index].mesh;
-  auto& water_ = frames_[gpu.index].water;
-  auto& mirror_ = frames_[gpu.index].mirror;
+void ScenePass::render_reflection(View view, bool air) {
+  auto& slot = frames_[gpu.index];
+  auto& mesh_ = slot.mesh;
+  auto& water_ = slot.water;
+  auto* mirror_ = air ? &water_->air : slot.mirror.get();
+  const auto size = mirror_->color.dimensions;
+  viewport(gpu.cmd(), size);
   // Keep the reflection independent of the preceding frame's sampled scene depth.
   ImageTransitions targets;
   targets.add(mirror_->color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true);
@@ -671,12 +674,15 @@ void ScenePass::render_reflection(View view) {
   auto z = attachment(mirror_->depth);
   z.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
   auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
-  rendering.renderArea.extent = mirror_extent;
+  rendering.renderArea.extent = size;
   rendering.layerCount = 1;
   rendering.colorAttachmentCount = 1;
   rendering.pColorAttachments = &color;
   rendering.pDepthAttachment = &z;
-  const auto region = water_->footprint(view, true);
+  // Brush controls are unused in optical views. Select the upper hemisphere
+  // separately from the reverse mirror, even with reflection disabled.
+  view.brush_tool = air ? 1U : 0U;
+  const auto region = air || mesh_->field ? VkRect2D{{}, size} : water_->footprint(view, true);
   view.shadows |= view.shadows ? 8U : 0U;
   view.terrain_flags |= 1U << 31U; // Mirror projection only.
   view.eye.z = 2.0F * view.mirror_level - view.eye.z;
@@ -1137,8 +1143,16 @@ void ScenePass::record(const Frame& frame, bool capture) {
       view.mirror_level = *mesh_->mirror_level;
     }
     view.terrain_flags |= 8U;
-    viewport(gpu.cmd(), mirror_extent);
-    render_reflection(view);
+    render_reflection(view, false);
+  }
+  if (water_) {
+    // Rivers use the same GPU predicate as the reverse mirror. A dry lake
+    // view never samples this map and needs only a valid descriptor layout.
+    if (mesh_->field || (local_lake && view.eye.z <= view.mirror_level + view.near_clip)) {
+      render_reflection(view, true);
+    } else {
+      water_->air.color.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
     vkCmdPushConstants(gpu.cmd(), layout_, stages, 0, sizeof(view), &view);
   }
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 3);

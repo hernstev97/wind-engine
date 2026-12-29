@@ -89,14 +89,15 @@ constexpr std::array types{
     buffer,  sampled, buffer,  sampled,      storage,      sampled, sampled, sampled, buffer,
     sampled, sampled, buffer,  storage,      sampled,      storage, sampled, storage, sampled,
     sampled, storage, storage, sampled,      sampler_type, storage, sampled, buffer,  buffer,
-    storage, sampled, storage, buffer,       buffer};
+    storage, sampled, storage, buffer,       buffer,       sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if ((i == 45 || i == 46) || (i >= 2 && i <= 7) || i == 24 || i == 26 || (i >= 33 && i <= 37)) {
+    if ((i == 45 || i == 46) || (i >= 2 && i <= 7) || i == 68 || i == 24 || i == 26 ||
+        (i >= 33 && i <= 37)) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     if (i == 2 || i == 3) {
@@ -227,6 +228,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(23, colors[2]);
   image(26, mesh.texture ? mesh.texture->image : sky);
   image(24, mirror_ ? mirror_->color : sky);
+  image(68, water_ ? water_->air.color : sky);
   image(33, water_ ? water_->direct : sky);
   image(34, water_ ? water_->indirect : sky);
   image(35, water_ ? water_->depth : shadow);

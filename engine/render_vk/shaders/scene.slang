@@ -467,6 +467,10 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         result.uv = v.position.xy;
     }
     float3 rel = result.world - (terrainEnabled(1u<<31) ? mirrorEye() : camera.eye);
+    if (terrainEnabled(1u<<31) && (camera.brushTool==1 || terrainEnabled(1024))) {
+        result.position = hemispherePosition(rel,camera.brushTool==1);
+        return result;
+    }
     float z = dot(rel, camera.forward);
     float depth = camera.farClip * (z - camera.nearClip) / (camera.farClip - camera.nearClip);
     // Resolve coplanar decals in D32 only. World-space receiver, shadow,
@@ -771,9 +775,10 @@ float3 directLight(Varying input, Material mat, float3 n, float3 v, out float sh
 [shader("fragment")]
 float4 reflectionMain(Varying input, bool frontFace : SV_IsFrontFace,
                       out float mirrorDepth : SV_DepthGreaterEqual) : SV_Target0 {
-    bool underwater = immersion[0].y<0;
+    bool air = camera.brushTool==1;
+    bool underwater = !air && immersion[0].y<0;
     float column = immersion[0].x-input.world.z;
-    bool reject = underwater ? column<0 : input.world.z<camera.mirrorLevel;
+    bool reject = air ? column>0 : (underwater ? column<0 : input.world.z<camera.mirrorLevel);
     mirrorDepth = reject ? 1 : input.position.z;
     float3 n = normalize(input.normal);
     float3 delta = mirrorEye()-input.world;
