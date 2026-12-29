@@ -558,19 +558,31 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         mat.normal = normalize(n-.55*detail*(gradient-n*dot(n,gradient)));
         mat.base = lerp(float3(.122,.101,.079),mat.base,smoothstep(.46,.93,n.z))*
                    (.53+.48*grain+.48*layer);
+    } else if (terrainEnabled(1u<<30) && input.id==1) {
+        wet = terrainEnabled(4) ? smoothstep(0,1,input.wetnessOrDepth) : 0;
+        rock = 1-smoothstep(.72,.93,n.z);
+        float shore = smoothstep(.38,.82,input.wetnessOrDepth);
+        mat = groundMaterial(input.world,n,8);
+        if (shore > 0) {
+            Material bed = groundMaterial(input.world,n,6);
+            mat.base = lerp(mat.base,bed.base,shore);
+            mat.rough = lerp(mat.rough,bed.rough,shore);
+            mat.normal = normalize(lerp(mat.normal,bed.normal,shore));
+            mat.ao = lerp(mat.ao,bed.ao,shore);
+        }
+        if (rock > 0) {
+            Material face = groundMaterial(input.world,n,7);
+            mat.base = lerp(mat.base,face.base,rock);
+            mat.rough = lerp(mat.rough,face.rough,rock);
+            mat.normal = normalize(lerp(mat.normal,face.normal,rock));
+            mat.ao = lerp(mat.ao,face.ao,rock);
+        }
+        mat.base *= 1-.55*wet;
+        mat.rough = lerp(mat.rough,min(mat.rough,.20),wet);
     } else if (terrainEnabled(1048576) && (input.id == 6 || input.id == 1)) {
         rock = input.id == 6 ? 1 : 0;
         if (abs(input.tangent.w)==1) {
-            float3 uv = float3(input.uv,input.metal);
-            float level = max(0,12.65+.5*log2(max(1e-12,max(dot(ddx(uv.xy),ddx(uv.xy)),dot(ddy(uv.xy),ddy(uv.xy))))));
-            float4 color = riverColor.SampleLevel(linearSampler,uv,level);
-            float4 map = riverNormal.SampleLevel(linearSampler,uv,level);
-            mat.base = color.rgb;
-            mat.rough = color.a;
-            mat.metal = 0;
-            mat.ao = map.a;
-            float3 t = normalize(input.tangent.xyz-n*dot(n,input.tangent.xyz));
-            if (enabled(8)) mat.normal = mappedNormal(n,t,input.tangent.w,map.xyz);
+            mat = cliffMaterial(input.uv,n,input.tangent,uint(input.metal));
         } else {
             // The bed and the banks meet on shared triangles. Pick the rock
             // projection by slope and height, independent of the chunk ID.

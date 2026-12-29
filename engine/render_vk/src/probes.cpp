@@ -40,26 +40,23 @@ float support(Vec3 n) {
 }
 } // namespace
 
-std::vector<unsigned> surface_probes(const Geometry& mesh, bool scanned, bool river) {
+std::vector<unsigned> surface_probes(const Geometry& mesh, bool scanned, bool river,
+                                     std::span<const RiverRock> cliffs,
+                                     std::span<const assets::Rock> rocks, CliffProbes* cache) {
   // Conservative triangle/cell overlap. A missed thin wall is worse than
   // a slightly enlarged occluder. Work only on static opaque triangles.
   std::vector<unsigned> cells(std::size_t{128} * 128 * 64);
   const float scale = scanned ? 20.F : river ? 8.F : 2.F;
   auto grid = [scale](Vec3 p) { return p * scale + Vec3{64, 64, 32}; };
-  const auto& last = mesh.draws[mesh.caster_draws - 1];
-  for (std::size_t i = 0; i + 2 < last.first + last.count; i += 3) {
-    const auto& v = mesh.vertices[mesh.indices[i]];
-    if (v.moving != 0) {
-      continue;
-    }
-    const Vec3 a = grid(v.position), b = grid(mesh.vertices[mesh.indices[i + 1]].position),
-               c = grid(mesh.vertices[mesh.indices[i + 2]].position);
+  auto raster = [&](const Vertex& v, Vec3 second, Vec3 third) {
+    const Vec3 a = grid(v.position), b = grid(second), c = grid(third);
     const auto h = cross(b - a, c - a);
     if (dot(h, h) < 1.e-14F) {
-      continue;
+      return;
     }
     const Vec3 n = unit(h);
-    const auto packed = pack(v, dot(n, v.normal) < 0 ? n * -1.F : n, scanned, river);
+    const auto packed =
+        pack(v, dot(n, v.normal) < 0 ? n * -1.F : n, scanned, river || !cliffs.empty());
     const auto range = [](float p, float q, float r, int end) {
       return std::pair{int(std::clamp(std::floor(std::min({p, q, r})), 0.F, float(end))),
                        int(std::clamp(std::floor(std::max({p, q, r})) + 1, 0.F, float(end)))};
@@ -78,6 +75,47 @@ std::vector<unsigned> surface_probes(const Geometry& mesh, bool scanned, bool ri
                   static_cast<unsigned>(x)] = packed;
           }
         }
+      }
+    }
+  };
+  // The immutable cliff layout is shared between flights. Terrain edits
+  // only need to rasterize the changing world. Keep the same overwrite
+  // order as a fresh build and invalidate on a change of probe pitch.
+  if (cache && cache->scale != scale) {
+    for (const auto& item : cliffs) {
+      const auto& stone = rocks[item.layer];
+      const auto corners = stone.lod(2);
+      const auto c = std::cos(item.yaw), s = std::sin(item.yaw);
+      auto rotate = [=](Vec3 v) { return Vec3{c * v.x - s * v.y, s * v.x + c * v.y, v.z}; };
+      auto point = [&](Vec3 p) {
+        return item.center + rotate(p - stone.proxy.center) * item.scale;
+      };
+      Vertex v{};
+      v.metal = static_cast<float>(item.layer);
+      v.tangent[3] = 1;
+      for (std::size_t i = 0; i + 2 < corners.size(); i += 3) {
+        v.position = point(corners[i].position);
+        v.normal = rotate(corners[i].normal);
+        raster(v, point(corners[i + 1].position), point(corners[i + 2].position));
+      }
+    }
+    cache->cells = cells;
+    cache->scale = scale;
+    std::ranges::fill(cells, 0U);
+  }
+  const auto& last = mesh.draws[mesh.caster_draws - 1];
+  for (std::size_t i = 0; i + 2 < last.first + last.count; i += 3) {
+    const auto& v = mesh.vertices[mesh.indices[i]];
+    if (v.moving != 0) {
+      continue;
+    }
+    raster(v, mesh.vertices[mesh.indices[i + 1]].position,
+           mesh.vertices[mesh.indices[i + 2]].position);
+  }
+  if (cache) {
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+      if (cache->cells[i] != 0) {
+        cells[i] = cache->cells[i];
       }
     }
   }

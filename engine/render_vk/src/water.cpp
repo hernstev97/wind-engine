@@ -1,3 +1,4 @@
+#include "cliffs.hpp"
 #include "error.hpp"
 #include "scene_pass.hpp"
 #include "sph.hpp"
@@ -292,11 +293,11 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     water_->indirect.transition(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     water_->depth.transition(VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
   }
-  const auto begin = [&](bool opaque) {
+  const auto begin = [&](bool opaque, bool resume = false) {
     std::array<VkRenderingAttachmentInfo, formats.size()> targets{};
     const auto target = [&](Image& single, Image& multi, VkResolveModeFlagBits mode) {
       auto config = water_ && opaque && msaa ? attachment(multi) : resolved(single, multi, mode);
-      if (!opaque) {
+      if (!opaque || resume) {
         config.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
       }
       return config;
@@ -346,6 +347,23 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
   vkCmdDrawIndexedIndirect(gpu.cmd(), mesh_->commands.handle, 0, mesh_->caster_draws,
                            sizeof(VkDrawIndexedIndirectCommand));
   vkCmdSetDepthCompareOp(gpu.cmd(), VK_COMPARE_OP_LESS);
+  if (mesh_->cliffs) {
+    auto& cliffs = *mesh_->cliffs;
+    cliffs.draw(layout_, cliff_, mesh_->vertices, mesh_->index_offset, false);
+    if (cliffs.two_pass()) {
+      vkCmdEndRendering(gpu.cmd());
+      depth.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+      cliffs.recover(view, layout_, reduce_, recover_);
+      ImageTransitions resume;
+      resume.add(depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+      for (auto& color : colors) {
+        resume.add(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+      }
+      resume.issue(gpu.cmd());
+      begin(true, true);
+      cliffs.draw(layout_, cliff_, mesh_->vertices, mesh_->index_offset, false, 1);
+    }
+  }
   if (mesh_->grass) {
     vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 12);
     mesh_->grass->draw(grass_draw_);

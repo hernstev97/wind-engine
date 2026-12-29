@@ -1,3 +1,4 @@
+#include "meshlet.hpp"
 #include "robot_asset.hpp"
 
 #include <algorithm>
@@ -6,6 +7,53 @@
 #include <filesystem>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <span>
+#include <vector>
+
+namespace {
+using Index = std::uint32_t;
+auto sorted_faces(const std::vector<Index>& indices) {
+  std::vector<std::array<Index, 3>> faces;
+  faces.reserve(indices.size() / 3);
+  for (std::size_t i = 0; i < indices.size(); i += 3) {
+    faces.push_back({indices[i], indices.at(i + 1), indices.at(i + 2)});
+  }
+  std::ranges::sort(faces);
+  return faces;
+}
+
+bool check_rigid_clusters(const wind::render::RobotAsset& mesh, nlohmann::json& result) {
+  std::vector<wind::assets::RigidVertex> vertices;
+  vertices.reserve(mesh.vertices.size());
+  for (const auto& v : mesh.vertices) {
+    vertices.push_back({v.vertex.position, v.joint});
+  }
+  wind::assets::RigidClusters a, b;
+  if (!wind::assets::build_rigid_clusters(vertices, mesh.indices, a) ||
+      !wind::assets::build_rigid_clusters(vertices, mesh.indices, b) || a.indices != b.indices ||
+      a.clusters != b.clusters || sorted_faces(mesh.indices) != sorted_faces(a.indices)) {
+    return false;
+  }
+  std::size_t offset = 0;
+  for (const auto& c : a.clusters) {
+    if (c.first_index != offset || !c.index_count || c.index_count % 3 || c.index_count > 124 * 3 ||
+        offset + c.index_count > a.indices.size()) {
+      return false;
+    }
+    const auto joint = vertices.at(a.indices.at(offset)).joint;
+    for (Index id : std::span(a.indices).subspan(offset, c.index_count)) {
+      const auto& v = vertices.at(id);
+      if (v.joint != joint || !(std::hypot(v.position.x - c.center.x, v.position.y - c.center.y,
+                                           v.position.z - c.center.z) <= c.radius)) {
+        return false;
+      }
+    }
+    offset += c.index_count;
+  }
+  result["meshlets"] = a.clusters.size();
+  return offset == mesh.indices.size();
+}
+} // namespace
 
 int main(int argc, char** argv) try {
   if (argc != 3) {
@@ -26,6 +74,9 @@ int main(int argc, char** argv) try {
                         {"sha256", mesh.mesh_hash},
                         {"emissive_triangles", mesh.emissive_triangles},
                         {"peak_mm", mesh.max_pivot_error_mm}};
+  if (!check_rigid_clusters(mesh, result)) {
+    return 1;
+  }
   for (std::size_t j = 0; j < Rig::count; ++j) {
     const auto p = model.rig.bind_m[j];
     result["joints"][Rig::names[j]] = {{"parent", j ? Rig::names[Rig::parent[j]] : "World"},

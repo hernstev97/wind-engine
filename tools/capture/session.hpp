@@ -32,7 +32,7 @@ inline constexpr std::uint32_t scene_changed = 1U;
 struct Arguments {
   fs::path scene{"examples/calibration/scene.json"};
   fs::path views, ipc, presets, asset, movement, route;
-  bool robot{}, fixed_camera{}, custom_views{};
+  bool robot{}, fixed_camera{}, custom_views{}, valley{}, film{};
   fs::path output, inputs, shader, script, video;
   render::Options gpu;
   render::Effects effects;
@@ -66,6 +66,7 @@ struct Session {
   AllocationCounter counter{};
   Arguments config;
   Cameras cameras{};
+  std::vector<render::RiverRock> cliffs;
   std::unique_ptr<world::World> world{std::make_unique<world::World>()};
   Cameras presets{}, draft_cameras{};
   struct ViewState {

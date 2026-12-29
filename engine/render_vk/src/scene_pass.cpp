@@ -1,5 +1,6 @@
 #include "scene_pass.hpp"
 
+#include "cliffs.hpp"
 #include "error.hpp"
 #include "shaders/grassCompact.hpp"
 #include "shaders/grassCull.hpp"
@@ -119,7 +120,13 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {river_depth_,
+  for (auto pipeline : {cliff_,
+                        cliff_shadow_,
+                        cliff_mirror_,
+                        classify_,
+                        recover_,
+                        reduce_,
+                        river_depth_,
                         lake_pipeline_,
                         water_pipeline_,
                         mist_pipeline_,
@@ -154,6 +161,9 @@ ScenePass::~ScenePass() {
   if (pool_) {
     vkDestroyDescriptorPool(gpu.handle, pool_, nullptr);
   }
+  if (cluster_bindings_) {
+    vkDestroyDescriptorSetLayout(gpu.handle, cluster_bindings_, nullptr);
+  }
   if (bindings_) {
     vkDestroyDescriptorSetLayout(gpu.handle, bindings_, nullptr);
   }
@@ -172,11 +182,11 @@ void ScenePass::init(const Options& options) {
   asset_root_ = options.asset_root;
   constexpr VkImageUsageFlags sampled_storage =
       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-  sky.create(hdr, sampled_storage, sky_extent, VK_SAMPLE_COUNT_1_BIT, 1, 1, true);
+  sky.create(hdr, sampled_storage, sky_extent);
   coefficients.create(sizeof(float) * 11U * 4U, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                       Buffer::Memory::local);
   froxels.create(hdr, sampled_storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, fog_grid,
-                 VK_SAMPLE_COUNT_1_BIT, 1, 1, false, fog_slices);
+                 VK_SAMPLE_COUNT_1_BIT, 1, 1, fog_slices);
   exposure.create(8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                   Buffer::Memory::local);
   meter_readback.create(VkDeviceSize{8} * (1 + fog_slices + bloom_levels),
@@ -211,6 +221,9 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
     image->reset();
   }
   for (auto& slot : frames_) {
+    if (slot.mesh && slot.mesh->cliffs) {
+      slot.mesh.reset();
+    }
     slot.depth.reset();
     slot.history.reset();
     slot.classes.reset();
@@ -358,8 +371,12 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto solver =
       sph && previous && previous->sph && previous->sph->matches(frame) ? previous->sph : nullptr;
   const bool crests = sph && waves;
-  if (mesh_ && mesh_->horizon == frame.effects.horizon && bool(mesh_->bounce) == frame.effects.gi &&
-      mesh_->crests == crests && bool(mesh_->waves) == pond &&
+  const auto same_cliffs = [&](const Mesh& mesh) {
+    return mesh.cliffs ? mesh.cliffs->matches(frame.cliffs) : frame.cliffs.empty();
+  };
+  if (mesh_ && same_cliffs(*mesh_) && mesh_->horizon == frame.effects.horizon &&
+      bool(mesh_->bounce) == frame.effects.gi && mesh_->crests == crests &&
+      bool(mesh_->waves) == pond &&
       (!pond || (mesh_->waves->image.dimensions.width == lake.grid.columns &&
                  mesh_->waves->image.dimensions.height == lake.grid.rows &&
                  (!frame.terrain.reflections ||
@@ -379,8 +396,10 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (has_scan(frame.snapshot) && !materials_) {
     load_materials();
   }
-  if (!frame.river_rocks.empty() && !river_) {
+  if ((!frame.river_rocks.empty() || !frame.cliffs.empty()) && !river_) {
     load_river();
+  }
+  if (!frame.river_rocks.empty() && !river_depth_) {
     graphics_pipeline(Pass::river_depth, river_depth_);
   }
   auto scene = geometry(frame, materials_ ? &materials_->package.rock : nullptr,
@@ -391,14 +410,27 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
+  if (!frame.cliffs.empty()) {
+    cliff_pipelines();
+    if (previous && same_cliffs(*previous)) {
+      next->cliffs = previous->cliffs;
+    } else {
+      auto cliffs = std::make_shared<Cliffs>(gpu);
+      cliffs->init(frame.cliffs, river_->rocks, cluster_bindings_, extent);
+      next->cliffs = std::move(cliffs);
+    }
+  }
   if (frame.effects.gi) {
     create_bounce(*next);
     upload_buffer(next->probes,
                   surface_probes(scene, !scene.relief && has_scan(frame.snapshot),
-                                 !frame.river_rocks.empty()),
+                                 !frame.river_rocks.empty(), frame.cliffs,
+                                 river_ ? std::span<const assets::Rock>{river_->rocks}
+                                        : std::span<const assets::Rock>{},
+                                 next->cliffs ? &next->cliffs->probes() : nullptr),
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
   }
-  if (scene.caster_draws == scene.draws.size() && !frame.meadow) {
+  if (scene.caster_draws == scene.draws.size() && !frame.meadow && !next->cliffs) {
     next->static_height = 0.F;
     for (const auto& v : scene.vertices) {
       if (v.moving != 0.F) {
@@ -609,6 +641,9 @@ void ScenePass::render_depth(View view) const {
     vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, sun_);
     // Camera-frustum culling would discard off-screen casters.
     vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
+    if (mesh_->cliffs) {
+      mesh_->cliffs->draw(layout_, cliff_shadow_, mesh_->vertices, mesh_->index_offset, true);
+    }
     if (mesh_->grass) {
       mesh_->grass->shadows(grass_shadow_);
     }
@@ -648,6 +683,9 @@ void ScenePass::render_reflection(View view) {
   vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, reflect_);
   vkCmdSetScissor(gpu.cmd(), 0, 1, &region);
   vkCmdDrawIndexed(gpu.cmd(), mesh_->caster_indices, 1, 0, 0, 0);
+  if (mesh_->cliffs) {
+    mesh_->cliffs->draw(layout_, cliff_mirror_, mesh_->vertices, mesh_->index_offset, true);
+  }
   vkCmdEndRendering(gpu.cmd());
   mirror_->color.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
@@ -880,6 +918,12 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if (frame.effects.spray_layer && mesh_->sph && mesh_->sph->bands()) {
     view.terrain_flags |= 1U << 27U;
   }
+  if (mesh_->cliffs) {
+    view.terrain_flags |= 1U << 30U;
+  }
+  if (mesh_->cliffs && frame.effects.meshlet_debug) {
+    view.terrain_flags |= 1U << 29U;
+  }
   temporal_view(view, frame);
   // A first splash changes individual samples, not the camera history.
   // Keep the images resident across that transition, even on dry ticks.
@@ -1031,6 +1075,10 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if (mesh_->grass) {
     mesh_->grass->upload();
   }
+  if (mesh_->cliffs) {
+    mesh_->cliffs->classify(view, frame.effects, layout_, classify_,
+                            samples_ == VK_SAMPLE_COUNT_1_BIT);
+  }
   dispatch(cull_, (mesh_->draw_count + 63) / 64, 1);
   buffer_barrier(gpu.cmd(), mesh_->commands, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                  VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
@@ -1077,6 +1125,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
   const bool contacts_enabled = (view.shadows & 4U) != 0;
   render_scene(view, capture, frame.effects.gtao || frame.effects.gi || contacts_enabled);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 5);
+  if (mesh_->cliffs) {
+    mesh_->cliffs->readback();
+  }
   post_process(frame, contacts_enabled, capture);
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 7);
   final_color.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -1119,6 +1170,7 @@ void ScenePass::record(const Frame& frame, bool capture) {
 void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* output) {
   auto& mesh_ = frames_[gpu.index].mesh;
   auto& water_ = frames_[gpu.index].water;
+  gpu.metrics.meshlets = mesh_->cliffs ? mesh_->cliffs->results() : MeshletMetrics{};
   gpu.metrics.grass = {};
   mesh_->transfer.reset();
   if (mesh_->texture) {
@@ -1233,7 +1285,11 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   }
   output->thin_spray_contacts = 0;
   output->terrain.clear();
-  if (capture_landscape_ || water_) {
+  output->cluster_coverage.clear();
+  if (mesh_->cliffs) {
+    output->cluster_coverage.resize(output->ids.size());
+  }
+  if (capture_landscape_ || water_ || mesh_->cliffs) {
     output->terrain.resize(output->ids.size());
     for (std::size_t i = 0; i < output->ids.size(); ++i) {
       auto& id = output->ids[i];
@@ -1242,11 +1298,20 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
         const auto rock = static_cast<std::uint8_t>(id >> 16U);
         const auto raw = id;
         id &= 0xffU;
+        if (id == rock_id && mesh_->cliffs) {
+          const auto instance = (raw >> 8U) & 1023U;
+          output->cluster_coverage[i] =
+              static_cast<std::uint16_t>((instance << 3U) | ((raw >> 24U) & 7U));
+        }
         if (id == 0x82U) {
           id = water_id;
         }
         if (id == terrain_id || id == rock_id || id == 10U) {
-          output->terrain[i] = {mask, rock, 0};
+          if (id == rock_id && mesh_->cliffs) {
+            output->terrain[i] = {0, 255, 0};
+          } else {
+            output->terrain[i] = {mask, rock, 0};
+          }
           // Compose marks accumulated alpha in [0.0007, 0.05) on capture.
           if (id == 10U && (raw & (1U << 24U)) && !output->contacts.empty() &&
               (output->contacts[i] >> 24U) < 255U) {

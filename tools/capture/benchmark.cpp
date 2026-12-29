@@ -60,8 +60,10 @@ void active(bool condition) {
 
 Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Frame frame,
                bool validation, AllocationCounter counter, const PreviewMaterials& materials,
-               bool return_trip) {
+               bool return_trip, const render::Camera& destination) {
   active(frame.snapshot.playing);
+  const bool valley = !frame.cliffs.empty();
+  const auto from = frame.camera;
   const auto initial_calls = counter ? counter() : 0U;
   std::size_t setup_calls = 0, allocated = 0, sampled = 0;
   // The meadow needs a full 600 ticks per run for the downhill pass and
@@ -86,6 +88,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       upload{};
   Series ball_x{}, ball_y{}, ground_impulse{};
   std::array<std::uint32_t, lap * runs> drawn{};
+  std::vector<render::MeshletMetrics> clusters(valley && !validation ? gpu.size() : 0U);
   std::array<Series, render::Metrics::pass_count> passes{};
   unsigned moved = 0, spikes = 0;
   const auto deck =
@@ -123,6 +126,9 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     grass_draw[i] = metrics.grass_draw_ms;
     grass[i] = grass_cull[i] + grass_draw[i];
     drawn[i] = metrics.grass.drawn;
+    if (valley) {
+      clusters[i] = metrics.meshlets;
+    }
   };
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
@@ -146,6 +152,15 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       frame.waves = preview.waves();
       frame.meadow = preview.meadow();
       frame.motion_tick = tick + 1;
+      if (valley) {
+        const auto f = static_cast<float>(tick) / static_cast<float>(ticks - 1);
+        const auto lerp = [f](world::Vec3 a, world::Vec3 b) {
+          return world::Vec3{std::lerp(a.x, b.x, f), std::lerp(a.y, b.y, f),
+                             std::lerp(a.z, b.z, f)};
+        };
+        frame.camera.eye = lerp(from.eye, destination.eye);
+        frame.camera.target = lerp(from.target, destination.target);
+      }
       if (bridge) {
         min_clearance = std::min(min_clearance, clearance(*deck, frame.ball.center));
         const auto& beam = preview.planks()[placement::weak_plank];
@@ -250,6 +265,17 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
   add_optics(result, last);
+  if (valley) {
+    result["camera_from"] = pose(from, first.far_clip);
+    result["camera_to"] = pose(frame.camera, last.far_clip);
+    result["rock_pixels"] = {std::ranges::count(first.ids, render::rock_id),
+                             std::ranges::count(last.ids, render::rock_id)};
+    result["gi_pixels"] = {first.gi_pixels, last.gi_pixels};
+    auto& rows = result["meshlets"] = Json::array();
+    for (const auto& stats : clusters) {
+      rows.push_back(meshlet_counts(stats));
+    }
+  }
   if (counter) {
     result["heap"] = {
         {"setup_calls", setup_calls}, {"steady_calls", allocated}, {"frames", sampled}};
@@ -314,7 +340,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       result["grass_instances"] = drawn;
       result["ground_impulse_ns"] = ground_impulse;
     }
-    if (meadow) {
+    if (meadow || valley) {
       result[robot ? "robot_x_m" : "ball_x_m"] = ball_x;
       result[robot ? "robot_y_m" : "ball_y_m"] = ball_y;
     }

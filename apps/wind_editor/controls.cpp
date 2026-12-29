@@ -404,7 +404,7 @@ void Controls::tools() {
   const auto rows = panel_size_.height          ? panel_size_.height
                     : panel_ == Panel::path     ? 257
                     : panel_ == Panel::place    ? 257
-                    : panel_ == Panel::camera   ? 176
+                    : panel_ == Panel::camera   ? (state_.valley ? 306 : 176)
                     : panel_ == Panel::lighting ? 366
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
@@ -442,6 +442,22 @@ void Controls::tools() {
     camera_hint("Rechts ziehen", "Drehen");
     camera_hint("Mitte ziehen", "Schwenken");
     camera_hint("Mausrad", "Zoomen");
+    if (state_.valley) {
+      ImGui::Separator();
+      draw_text(muted, "FELSSICHTBARKEIT");
+      auto effects = state_.effects;
+      if (checkbox("Meshlet-Culling", effects.meshlets)) {
+        send(Action::toggle_meshlets);
+      }
+      ImGui::BeginDisabled(!effects.meshlets);
+      if (checkbox("Hi-Z", effects.hiz)) {
+        send(Action::toggle_hiz);
+      }
+      ImGui::EndDisabled();
+      if (checkbox("Clusterfarben", effects.meshlet_debug)) {
+        send(Action::toggle_meshlet_debug);
+      }
+    }
     ImGui::EndDisabled();
   } else if (panel_ == Panel::lighting) {
     ImGui::BeginDisabled(state_.paused);

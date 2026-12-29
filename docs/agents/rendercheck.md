@@ -1247,3 +1247,89 @@ cmp runs/editor/fixed/scene.png runs/editor/restored/scene.png
   in `frames.rgba` plus camera, motion and metering data in `report.json`.
   Check the same firefly limit across every pixel in the 478 interior frames.
   Inspect the encoded film and matched crops in addition to the counters.
+
+## WIND-30 valley visibility
+
+`--valley` selects the authored cliff layout, lake, cameras and 1080p
+single-sample path with temporal AA during motion. For a fixed view the
+ordinary capture writes unjittered diagnostic planes. `--no-hiz` leaves
+the frustum and cone tests on. `--no-meshlets` bypasses all three
+visibility tests and emits every selected cluster. The reference keeps
+the same LOD, complementary coverage, indexed geometry and indirect draw
+format. `--meshlet-debug` colours clusters and highlights pass-two draws
+in orange. The editor exposes the same controls under Meshlet-Culling,
+Hi-Z and Clusterfarben.
+
+The camera pass dispatches one lane per instance cluster. The projected
+proxy diameter is `radius * projectionScaleY * height / viewDepth`.
+Full detail blends with the medium level over 310–420 pixels. Medium
+blends with the coarse level over 122–178 pixels. Adjacent levels use
+one complementary screen-space threshold. The projected size is also
+the point where later far-field grouping can be added. There is no
+distance cutoff, impostor substitution or voxel terrain in this path.
+
+Pass one tests against the previous frame's depth pyramid using the
+previous view. It draws survivors with `vkCmdDrawIndexedIndirectCount`.
+A compute pass reads the current D32 attachment and builds a maximum
+pyramid for LESS depth, starting with 4×4 tiles and reducing 2×2 to
+one value. Odd extents round up. A near-plane crossing cannot be
+occluded. The projected sphere's bounding box includes a pixel guard.
+Every overlapping tile at the selected level must be nearer than the
+closest possible cluster depth. Pass two retests the entire deferred
+list against this current pyramid and appends survivors to a separate
+indirect range. Rendering resumes with LOAD on the existing attachments.
+The retained pyramid omits the late draws, which can only reduce the
+next frame's culling efficiency. A sample-zero MSAA resolve never serves
+as a conservative depth source.
+
+### Reproduce the visibility checks
+
+Use a fresh output directory. The native wrapper observes host windows
+while removing display access from the process. Run each GPU command
+serially from the repository root after verifying the nature cache.
+
+```bash
+set -e
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+out=runs/valley
+mkdir "$out"
+native() {
+  local name=$1
+  shift
+  python3 -B scripts/headless_window.py --native --report "$out/$name.desktop.json" -- "$@"
+}
+native hero "$tool" capture --headless --valley --quality native --tick 0 --validate --out "$out/hero"
+python3 -B scripts/preflight_visual.py "$out/hero" --require-id 6 --min-pixels 100000
+native debug "$tool" capture --headless --valley --quality native --tick 0 --validate --meshlet-debug --out "$out/debug"
+native editor build/release/bin/wind_editor --headless --valley --height 1080 --validate --tick 0 \
+  --script examples/valley/editor.json --out "$out/editor"
+for label in reveal no-hiz reference lod lod-ref; do
+  flags=()
+  route=reveal
+  n=8
+  if [[ $label == lod* ]]; then route=lod; n=48; fi
+  if [[ $label == no-hiz ]]; then flags+=(--no-hiz); fi
+  if [[ $label == reference || $label == lod-ref ]]; then flags+=(--no-meshlets); fi
+  native "$label" "$tool" capture --headless --valley --quality native --views "examples/valley/$route.json" \
+    --sequence "$n" --validate "${flags[@]}" --out "$out/$label"
+done
+native sync "${tool}_allocations" capture --headless --valley --benchmark --validate >"$out/sync.json"
+for i in 1 2 3; do
+  native "launch-$i" "${tool}_allocations" capture --headless --valley --benchmark >"$out/launch-$i.json"
+done
+python3 -B scripts/check_meshlets.py "$out" --benchmark
+native film "$tool" capture --headless --valley --quality native --sequence 480 --film --validate --out "$out/film"
+```
+
+Sequence reports pin object IDs, linear depth and `meshlets.u16` by
+SHA-256. Coverage is little-endian. Bits 0–1 hold level plus one, bit 2
+marks recovery, bits 3–12 hold the placement index. Zero means no cliff.
+The checker compares every depth and public object ID exactly, including
+rock in front of rock. At equal D32 depth, intersecting instances may
+win in different indirect execution orders. The checker counts those
+ties separately and requires unchanged LOD on the same winning instance.
+
+The film uses the third camera as a quadratic control point and writes
+1920×1080 RGBA8 in frame order. Encode at 60 Hz. Capture, readback and
+encoding times are separate from regular gameplay timestamps.

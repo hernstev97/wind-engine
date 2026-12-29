@@ -1,5 +1,6 @@
 #include "benchmark.hpp"
 #include "failure.hpp"
+#include "fingerprint.hpp"
 #include "output.hpp"
 #include "playback.hpp"
 #include "reload.hpp"
@@ -147,6 +148,17 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.effects.contacts = false;
     } else if (key == "--horizon") {
       config.effects.horizon = true;
+    } else if (key == "--valley") {
+      config.valley = true;
+      config.effects.horizon = true;
+    } else if (key == "--no-hiz") {
+      config.effects.hiz = false;
+    } else if (key == "--no-meshlets") {
+      config.effects.meshlets = false;
+    } else if (key == "--meshlet-debug") {
+      config.effects.meshlet_debug = true;
+    } else if (key == "--film" && !editor) {
+      config.film = true;
     } else if (key == "--no-fog") {
       config.effects.fog = false;
     } else if (key == "--no-clouds") {
@@ -229,8 +241,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.verify_motion = true;
     } else if (key == "--no-motion") {
       config.freeze = true;
-    } else if (key == "--headless" && editor) {
-      config.headless = true;
+    } else if (key == "--headless") {
+      config.headless = editor; // rendercheck is always offscreen.
     } else if (key == "--script" && editor) {
       config.script = value();
     } else if (key == "--video" && editor) {
@@ -288,6 +300,23 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   if (config.robot && !explicit_scene) {
     config.scene = "examples/robot/scene.json";
   }
+  if (config.valley) {
+    if (!explicit_scene) {
+      config.scene = "examples/valley/scene.json";
+    }
+    if (!editor && config.views.empty()) {
+      config.views = config.film ? "examples/valley/film.json" : "examples/valley/views.json";
+    }
+    if ((config.bench || config.verify_motion) && config.inputs.empty() && !explicit_scene) {
+      config.tick = config.tick.value_or(0);
+      config.inputs = "examples/valley/play.json";
+    }
+  } else if (!config.effects.hiz || !config.effects.meshlets || config.effects.meshlet_debug) {
+    invalid("Meshlet diagnostics require --valley");
+  }
+  if (config.film && (!config.valley || !config.sequence || config.orbit_sun)) {
+    invalid("Film requires --valley and --sequence without a solar orbit");
+  }
   if ((!config.effects.draw_robot && (config.bench || config.verify_motion)) ||
       (!config.robot && (!config.effects.robot_maps || !config.effects.robot_lights ||
                          !config.effects.draw_robot))) {
@@ -329,6 +358,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       (!config.contact_waves || config.gpu.single_sample || config.terrain.water_probe)) {
     invalid("Probe readback and forced single sampling are capture controls");
   }
+  // Both Hi-Z and its unculled control read the same single-sample depth.
+  config.gpu.single_sample |= config.valley;
   if (config.bench && (!config.output.empty() || config.freeze || config.verify_motion ||
                        config.tick.value_or(0) != 0)) {
     invalid("Benchmark requires a moving scene at tick 0 and no capture output");
@@ -365,27 +396,27 @@ world::Vec3 vector_mm(const Json& value) {
   return {component(0), component(1), component(2)};
 }
 
-Cameras load_cameras(const fs::path& path) {
+Json read_config(const fs::path& path, const char* missing) {
   if (!fs::is_regular_file(path)) {
-    throw Failure{{5, "MISSING_VIEWS", "Cannot read camera configuration", {}, {}}};
+    throw Failure{{5, missing, "Cannot read capture configuration", {}, {}}};
   }
   const auto size = fs::file_size(path);
   if (size > 65536) {
-    invalid("Oversized camera configuration");
+    invalid("Oversized capture configuration");
   }
   std::ifstream input(path, std::ios::binary);
   std::string bytes(static_cast<std::size_t>(size), '\0');
   if (!input.read(bytes.data(), static_cast<std::streamsize>(size)) ||
       input.peek() != std::char_traits<char>::eof() || input.bad()) {
-    throw Failure{{5, "MISSING_VIEWS", "Unreadable or changing camera configuration", {}, {}}};
+    throw Failure{{5, missing, "Unreadable or changing capture configuration", {}, {}}};
   }
   if (bytes.find('\0') != std::string::npos) {
-    invalid("Unexpected NUL in camera configuration");
+    invalid("Unexpected NUL in capture configuration");
   }
   std::vector<std::set<std::string>> keys;
   const auto check_keys = [&](int depth, Json::parse_event_t event, const Json& value) {
     if (depth > 8) {
-      invalid("Excessive camera nesting");
+      invalid("Excessive capture configuration nesting");
     }
     if (event == Json::parse_event_t::object_start) {
       keys.emplace_back();
@@ -393,11 +424,42 @@ Cameras load_cameras(const fs::path& path) {
       keys.pop_back();
     } else if (event == Json::parse_event_t::key &&
                !keys.back().insert(value.get<std::string>()).second) {
-      invalid("Duplicate camera field");
+      invalid("Duplicate capture configuration field");
     }
     return true;
   };
-  const auto data = Json::parse(bytes, check_keys);
+  return Json::parse(bytes, check_keys);
+}
+
+std::vector<render::RiverRock> load_cliffs() {
+  const auto data = read_config("examples/valley/cliffs.json", "MISSING_CLIFFS");
+  const auto& rows = data.at("cliffs");
+  if (data.size() != 2 || camera_integer(data.at("schema"), 1, 1) != 1 || !rows.is_array() ||
+      rows.empty() || rows.size() > 256) {
+    invalid("Expected 1..256 valley scans");
+  }
+  std::vector<render::RiverRock> cliffs;
+  const auto scans = std::span(render::river_materials).first<6>();
+  for (const auto& row : rows) {
+    const auto id = row.at("scan").get<std::string>();
+    auto it = std::ranges::find(scans, id);
+    const auto& finishes = render::cliff_finishes;
+    const auto finish = std::ranges::find(finishes, row.at("finish").get<std::string>());
+    if (it == scans.end() || finish == finishes.end() || row.size() != 5) {
+      invalid("Unknown valley scan or field");
+    }
+    const auto scale = camera_integer(row.at("scale_milli"), 1, 100000);
+    const auto yaw = camera_integer(row.at("yaw_deg"), -360, 360);
+    cliffs.push_back({static_cast<unsigned>(it - scans.begin()), 0, vector_mm(row.at("center_mm")),
+                      static_cast<float>(scale) * .001F,
+                      static_cast<float>(yaw) * (std::numbers::pi_v<float> / 180.F),
+                      static_cast<unsigned>(finish - finishes.begin())});
+  }
+  return cliffs;
+}
+
+Cameras load_cameras(const fs::path& path) {
+  const auto data = read_config(path, "MISSING_VIEWS");
   Cameras views{};
   const bool grid = data.contains("metric_grid");
   if (!data.is_object() || data.size() != (grid ? 3U : 2U) ||
@@ -439,6 +501,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
                       active.layout.get(), active.deck(),  active.meadow(),
                       active.robot_frame()};
   frame.waves = config.contact_waves ? active.waves() : nullptr;
+  frame.cliffs = cliffs;
   frame.exposure_dt_s = exposure_dt_s;
   frame.effects.taa &= config.sequence || (show_tool && !config.freeze && !config.tick);
   brush_visible = tool.tool != render::BrushTool::off;
@@ -454,6 +517,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   shot.frame_ms = metrics.frame_ms;
   shot.gpu_ms = metrics.gpu_ms;
   shot.visible_draws = metrics.visible_draws;
+  shot.meshlets = metrics.meshlets;
 }
 
 void Session::offscreen(render::Renderer& renderer) {
@@ -474,6 +538,7 @@ void Session::offscreen(render::Renderer& renderer) {
                              moved.layout.get(), moved.deck(),    moved.meadow(),
                              moved.robot_frame()};
     next_frame.waves = config.contact_waves ? moved.waves() : nullptr;
+    next_frame.cliffs = cliffs;
     next_frame.exposure_dt_s = 0.F;
     require(renderer.draw(next_frame, &next));
     const auto ticks = advanced - motion_tick;
@@ -539,7 +604,7 @@ Json Session::report(const Status& status) const {
   for (std::size_t i = 0; i < reload_count && i < reload_usage.size(); ++i) {
     usage.push_back(reload_usage[i]);
   }
-  return {
+  Json result{
       {"schema", 1},
       {"status", status ? "ok" : "error"},
       {"code", status.code},
@@ -688,6 +753,21 @@ Json Session::report(const Status& status) const {
       {"tip_displacement_m", snapshot && (preview.has_actor() || render::has_scan(*snapshot))
                                  ? 0.0F
                                  : motion.tip_displacement_m}};
+  if (config.valley) {
+    result["meshlets_enabled"] = config.effects.meshlets;
+    result["hiz_enabled"] = config.effects.meshlets && config.effects.hiz;
+    result["meshlet_debug"] = config.effects.meshlet_debug;
+    result["meshlets"] = meshlet_counts(metrics.meshlets);
+    auto& instances = result["cliffs"] = Json::array();
+    for (const auto& rock : cliffs) {
+      instances.push_back({{"asset_id", render::river_materials[rock.layer]},
+                           {"center_m", coordinates(rock.center)},
+                           {"scale", rock.scale},
+                           {"finish", render::cliff_finishes.at(rock.finish)},
+                           {"yaw_rad", rock.yaw}});
+    }
+  }
+  return result;
 }
 
 struct WindowLifetime {
@@ -701,12 +781,16 @@ struct WindowLifetime {
 
 Json Session::execute(std::span<char*> args) {
   parse(config, args, editor != nullptr);
+  if (config.valley) {
+    cliffs = load_cliffs();
+  }
   std::optional<Script> script;
   if (config.headless) {
     script.emplace(config);
   }
   std::optional<PendingDirectory> series;
   Json samples = Json::array();
+  Fingerprint film_hash;
   {
     std::optional<platform::GpuLock> lock(std::in_place);
     if (!lock->held()) {
@@ -728,6 +812,9 @@ Json Session::execute(std::span<char*> args) {
       if (config.views.empty() && fs::is_regular_file(config.presets)) {
         config.views = config.presets;
       }
+      if (config.views.empty() && config.valley) {
+        config.views = "examples/valley/views.json";
+      }
     }
     config.custom_views = !config.views.empty();
     if (config.views.empty()) {
@@ -748,6 +835,10 @@ Json Session::execute(std::span<char*> args) {
       }
     }
     cameras = load_cameras(config.views);
+    if (config.bench && config.valley &&
+        cameras.front().vertical_fov_deg != cameras[1].vertical_fov_deg) {
+      invalid("Valley benchmark endpoints must use the same field of view");
+    }
     presets = cameras;
     if (preview.robot() && !config.custom_views) {
       focus_robot();
@@ -774,6 +865,10 @@ Json Session::execute(std::span<char*> args) {
       if (from.vertical_fov_deg != to.vertical_fov_deg) {
         invalid("Sequence endpoints must use the same field of view");
       }
+      std::ofstream film;
+      if (config.film) {
+        film.open(series->path() / "frames.rgba", std::ios::binary);
+      }
       for (std::uint64_t i = 0; i < config.sequence; ++i) {
         const auto interpolate = [&](world::Vec3 a, world::Vec3 b) {
           const auto f = static_cast<float>(i) / static_cast<float>(config.sequence - 1);
@@ -782,6 +877,14 @@ Json Session::execute(std::span<char*> args) {
         };
         cameras[0].eye = interpolate(from.eye, to.eye);
         cameras[0].target = interpolate(from.target, to.target);
+        if (config.film) {
+          // A quadratic dolly around the promontory. View 3 supplies the control point.
+          const auto arc = [&](world::Vec3 a, world::Vec3 b, world::Vec3 control) {
+            return interpolate(interpolate(a, control), interpolate(control, b));
+          };
+          cameras[0].eye = arc(from.eye, to.eye, cameras[2].eye);
+          cameras[0].target = arc(from.target, to.target, cameras[2].target);
+        }
         if (config.orbit_sun) {
           const auto f = static_cast<float>(i) / static_cast<float>(config.sequence - 1);
           const world::Vec3 a{from.eye.x - from.target.x, from.eye.y - from.target.y, 0};
@@ -799,22 +902,33 @@ Json Session::execute(std::span<char*> args) {
         }
         // A camera move over a paused world still advances the 60 Hz exposure clock.
         capture(renderer, 0, Capture::scene, i ? 1.F / 60.F : 0.F);
-        const auto folder = series->path() / ("view-" + std::to_string(i));
-        samples.push_back(write_sample(folder, shots.back(), motion_tick));
+        if (config.film) {
+          const auto bytes = std::as_bytes(std::span(shots.back().image.rgba));
+          if (!film.write(reinterpret_cast<const char*>(bytes.data()),
+                          static_cast<std::streamsize>(bytes.size()))) {
+            throw Failure{{5, "WRITE_FAILED", "Valley film frame", {}, {}}};
+          }
+          film_hash.update(bytes);
+          samples.push_back(film_sample(shots.back(), motion_tick));
+        } else {
+          const auto folder = series->path() / ("view-" + std::to_string(i));
+          samples.push_back(write_sample(folder, shots.back(), motion_tick));
+        }
         samples.back()["sun_elevation_deg"] = config.effects.sun_elevation_deg;
         shots.clear();
       }
+      if (config.film) {
+        film.close();
+        if (!film) {
+          throw Failure{{5, "WRITE_FAILED", "Valley film close", {}, {}}};
+        }
+      }
     } else if (config.bench) {
-      performance = benchmark(renderer, metrics,
-                              {*world->snapshot(),
-                               cameras.front(),
-                               0,
-                               config.shadows,
-                               config.effects,
-                               config.terrain,
-                               {},
-                               model},
-                              config.gpu.validation, counter, config.materials, config.return_trip);
+      render::Frame frame{*world->snapshot(), cameras.front(), 0,  config.shadows,
+                          config.effects,     config.terrain,  {}, model};
+      frame.cliffs = cliffs;
+      performance = benchmark(renderer, metrics, frame, config.gpu.validation, counter,
+                              config.materials, config.return_trip, cameras[1]);
     } else {
       offscreen(renderer);
     }
@@ -832,6 +946,10 @@ Json Session::execute(std::span<char*> args) {
     auto data = report({});
     data["views"] = std::move(samples);
     data["hashes"]["binary"] = binary_hash();
+    if (config.film) {
+      data["hashes"]["frames.rgba"] = film_hash.result();
+      data["film_fps"] = 60;
+    }
     write_report(series->path(), data);
     series->publish(config.output);
     return data;

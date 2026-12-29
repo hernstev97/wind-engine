@@ -1,5 +1,6 @@
 #include "failure.hpp"
 #include "lod.hpp"
+#include "meshlet.hpp"
 #include "scan.hpp"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <mikktspace.h>
 #include <nlohmann/json.hpp>
@@ -230,21 +232,62 @@ Mesh decode(const wind::assets::Sources& inputs, const std::string& id) {
 
 struct Stage {
   fs::path directory;
+  explicit Stage(const fs::path& output) {
+    auto name = (output.parent_path() / ".wind-import-XXXXXX").string();
+    if (!mkdtemp(name.data())) {
+      throw wind::Failure{{5, "WRITE_FAILED", "missing destination directory", {}, {}}};
+    }
+    directory = name;
+  }
   ~Stage() {
     std::error_code ec;
     fs::remove_all(directory, ec);
   }
 };
 
+// Separate inspection export. Renderer setup uses the same builder directly
+// on the verified scan. No second trusted cache or alternate source of truth.
+Json export_clusters(const fs::path& source, const fs::path& output, const std::string& model) {
+  wind::assets::Rock rock;
+  check(wind::assets::load_rock(source, model, rock));
+  const Stage stage(output);
+  Json levels = Json::array();
+  for (std::size_t level = 0; level < rock.levels.size(); ++level) {
+    wind::assets::ClusterMesh mesh;
+    check(wind::assets::build_clusters(rock.lod(level), mesh));
+    const std::array header{static_cast<std::uint32_t>(mesh.vertices.size()),
+                            static_cast<std::uint32_t>(mesh.indices.size()),
+                            static_cast<std::uint32_t>(mesh.clusters.size())};
+    std::string data = "WM01";
+    const auto append = [&data](const auto& items) {
+      data.append(reinterpret_cast<const char*>(items.data()), std::span(items).size_bytes());
+    };
+    append(header);
+    append(mesh.vertices);
+    append(mesh.indices);
+    append(mesh.clusters);
+    const auto file = stage.directory / ("lod" + std::to_string(level) + ".meshlets");
+    check(wind::world::save_atomic(file, data));
+    std::ifstream input(file, std::ios::binary);
+    std::string copy(data.size(), '\0');
+    if (!input.read(copy.data(), static_cast<std::streamsize>(copy.size())) ||
+        input.peek() != std::char_traits<char>::eof() || input.bad() || copy != data) {
+      throw wind::Failure{{5, "WRITE_FAILED", "meshlet readback", {}, model}};
+    }
+    levels.push_back({{"vertices", mesh.vertices.size()},
+                      {"triangles", mesh.indices.size() / 3},
+                      {"meshlets", mesh.clusters.size()},
+                      {"sha256", wind::assets::digest(copy)}});
+  }
+  fs::rename(stage.directory, output);
+  return {{"asset_id", model}, {"lods", std::move(levels)}};
+}
+
 Json cook(const fs::path& source, const fs::path& output, const std::string& model) {
   wind::assets::Sources inputs;
   check(wind::assets::sources(source, inputs, model));
   auto corners = decode(inputs, model.empty() ? "boulder_01" : model);
-  auto name = (output.parent_path() / ".wind-import-XXXXXX").string();
-  if (!mkdtemp(name.data())) {
-    throw wind::Failure{{5, "WRITE_FAILED", "missing destination directory", {}, model}};
-  }
-  const Stage stage{name};
+  const Stage stage(output);
   Json levels = Json::array();
   const auto original = corners.size() / 3;
   for (unsigned level = 0; level < (model.empty() ? 1U : 3U); ++level) {
@@ -302,9 +345,12 @@ int main(int argc, char** argv) try {
   wind::world::Status status;
   const std::string model = argc == 5 ? argv[4] : "";
   try {
-    require(argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--lods" && !model.empty()),
-            "usage: wind_import SOURCE DESTINATION [--lods MODEL]");
-    report.update(cook(argv[1], argv[2], model));
+    const bool meshlets = argc == 5 && std::string_view(argv[3]) == "--meshlets";
+    require(argc == 3 || (argc == 5 && (meshlets || std::string_view(argv[3]) == "--lods") &&
+                          !model.empty()),
+            "usage: wind_import SOURCE DESTINATION [--lods MODEL | --meshlets MODEL]");
+    report.update(meshlets ? export_clusters(argv[1], argv[2], model)
+                           : cook(argv[1], argv[2], model));
   } catch (wind::Failure& error) {
     status = std::move(error.status);
   } catch (const std::bad_alloc&) {

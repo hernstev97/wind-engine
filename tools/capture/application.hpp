@@ -35,6 +35,9 @@ enum class Action : std::uint8_t {
   toggle_clouds,
   toggle_bloom,
   toggle_auto_exposure,
+  toggle_meshlets,
+  toggle_hiz,
+  toggle_meshlet_debug,
   toggle_grass,
   toggle_gpu,
   preview,
@@ -77,6 +80,7 @@ struct State {
   std::size_t roots{};
   float max_depth_mm{};
   bool robot{};
+  bool valley{};
 };
 
 // Values from the last submitted overlay, for live clients and window QA.

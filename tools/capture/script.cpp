@@ -30,6 +30,9 @@ std::string_view action_name(Action action) {
                              "toggle_clouds",
                              "toggle_bloom",
                              "toggle_auto_exposure",
+                             "toggle_meshlets",
+                             "toggle_hiz",
+                             "toggle_meshlet_debug",
                              "toggle_grass",
                              "toggle_gpu",
                              "preview",
@@ -212,6 +215,12 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
            {"diagnostic", session.diagnostic},
            {"camera_pose", pose(session.cameras[session.selected], config_.far_clip())}};
   row["character"] = session.preview.robot() ? "robot" : "ball";
+  if (config_.valley) {
+    row["meshlets_enabled"] = config_.effects.meshlets;
+    row["hiz_enabled"] = config_.effects.meshlets && config_.effects.hiz;
+    row["meshlet_debug"] = config_.effects.meshlet_debug;
+    row["meshlets"] = meshlet_counts(session.metrics.meshlets);
+  }
   if (session.preview.robot()) {
     row["robot"] = session.robot_report();
   }

@@ -116,6 +116,10 @@ void Reloads::start(Session& session) {
     watch(session, source_, shader_changed);
   } else {
     for (const auto* name : {"srgb",
+                             "cliff",
+                             "clusters",
+                             "cluster_cull",
+                             "hiz",
                              "view",
                              "sky_hillaire",
                              "shadow_pcf",

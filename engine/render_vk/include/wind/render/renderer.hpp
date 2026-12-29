@@ -59,6 +59,11 @@ struct GrassMetrics {
   std::uint32_t valid{}, drawn{}, detail{}, sampled{}, untouched{}, deflected{}, pressed{};
 };
 
+struct MeshletMetrics {
+  std::uint32_t source_triangles{}, candidates{}, lod_rejected{}, frustum{}, cone{}, deferred{},
+      recovered{}, visible{}, triangles{}, lod0{}, lod1{}, lod2{}, transitions{};
+};
+
 using FlowProbe = world::FlowProbe;
 struct Metrics {
   std::array<FlowProbe, 8> flow{};
@@ -66,6 +71,7 @@ struct Metrics {
   std::uint64_t flow_tick{};
   std::uint32_t flow_revision{};
   GrassMetrics grass{};
+  MeshletMetrics meshlets{};
   std::string device;
   std::string validation_message;
   std::uint64_t vram_used_bytes{}, vram_budget_bytes{}, allocation_bytes{}, peak_bytes{};
@@ -92,6 +98,7 @@ struct Effects {
   bool csm{true}, contacts{true}, pcss{true};
   bool fog{true}, clouds{true}, bloom{true}, auto_exposure{true}, spray_light{true}, horizon{};
   bool volume_shadows{true}, spray_layer{true};
+  bool hiz{true}, meshlets{true}, meshlet_debug{};
 };
 
 struct TerrainEffects {
@@ -131,11 +138,14 @@ inline constexpr std::array river_materials{"boulder_01",
                                             "rock_07",
                                             "rock_09",
                                             "ganges_river_pebbles",
-                                            "mossy_rock"};
+                                            "mossy_rock",
+                                            "forest_floor"};
+inline constexpr std::array cliff_finishes{"bare", "moss", "scree", "humus"};
 struct RiverRock {
   unsigned layer, lod;
   world::Vec3 center; // world position of the local proxy center
   float scale, yaw;
+  unsigned finish{};
 };
 
 struct Rapids {
@@ -172,8 +182,9 @@ struct Frame {
   Rapids rapids{};
   // Immutable for the snapshot revision, like the water seed.
   std::span<const RiverRock> river_rocks{};
-  float exposure_dt_s{1.F / 60}; // presentation time, zero holds the meter
-  bool freeze_at_preset{};       // Software pause source at the startup dimensions.
+  float exposure_dt_s{1.F / 60};       // presentation time, zero holds the meter
+  bool freeze_at_preset{};             // Software pause source at the startup dimensions.
+  std::span<const RiverRock> cliffs{}; // Scanned instances with projected-size LOD selection.
 };
 
 struct TerrainSample {
@@ -203,6 +214,7 @@ struct Readback {
   std::vector<std::uint32_t> opaque_ids, water_optics;
   std::vector<float> opaque_depth_m;
   std::vector<TerrainSample> terrain;
+  std::vector<std::uint16_t> cluster_coverage; // Bits 0-1: LOD+1, bit 2: recovered in pass two.
   std::vector<std::uint32_t> presented_rgba;
 };
 
@@ -225,7 +237,7 @@ inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 
 struct ShaderModule {
-  static constexpr std::size_t generation_size = 25;
+  static constexpr std::size_t generation_size = 32;
   std::string entry, signature;
   std::vector<std::uint32_t> code;
 };
