@@ -183,39 +183,44 @@ float4 section(int2 c, int2 along, out float2 interval, out bool landed) {
     return float4(sum.xyz/max(1,sum.w),sum.w);
 }
 
-// Sub-cell side splashes on a sloping abutment belong to the spray,
-// not to a second free-standing curtain. Compare airborne volume per
-// unit width to the area of a resolved column along the flight path.
-bool resolvedJet(uint cell) {
-    uint b = binBase(cell);
-    float t = asfloat(impacts[b+4]);
-    return impacts[b] > 0 && p.volume*impacts[b] >= p.dx*p.dx*max(2*p.dx,.5*gravity*t*t);
-}
-
-// Reconstruct short gaps only between two resolved launch columns on
-// the same lip. Use the same stencil for connectivity and edge taper.
-bool connectedJet(int2 c, int2 along) {
-    uint i = indexOf(c);
-    if (resolvedJet(i)) return true;
-    [unroll] for (int side=-1; side<=1; side+=2) {
-        bool supported = false;
-        [unroll] for (int j=1; j<=4; ++j) {
-            uint k = indexOf(c+side*j*along);
-            supported = supported || (abs(ground[k].x-ground[i].x)<=.32 && resolvedJet(k));
-        }
-        if (!supported) return false;
+// A sheet thins under gravity. Measuring a cell's mass against the full
+// drop height mistakes fast, thin parts of that sheet for open edges.
+// Reconstruct support at the lip, over the same kernel as the trajectory.
+bool supportedSheet(int2 c, int2 along) {
+    uint center = indexOf(c);
+    int2 across = along.yx;
+    float bed = ground[center].x;
+    float drop = bed-min(ground[indexOf(c-across)].x,ground[indexOf(c+across)].x);
+    if (drop<=1.5*p.dx) return false;
+    float volume = 0, flight = 0;
+    [unroll] for (int j=-5; j<=5; ++j) {
+        uint k = indexOf(c+j*along);
+        uint b = binBase(k);
+        if (impacts[b]==0 || abs(ground[k].x-bed)>.32) continue;
+        volume += (6-abs(j))*impacts[b];
+        flight = max(flight,asfloat(impacts[b+4]));
     }
-    return true;
+    // A wet, actively spilling lip needs only a resolved launch column.
+    // A detached jet must still resolve its airborne cross-section.
+    // Subcell splashes stay in the spray stream, never an opaque fringe.
+    float fall = .5*gravity*flight*flight;
+    float height = film[center].y>p.dx ? 2*p.dx : max(2*p.dx,fall);
+    return flight>=.24 && p.volume*volume >= 36*p.dx*p.dx*height;
 }
 
 [numthreads(128,1,1)]
 void sphSheet(uint i : SV_DispatchThreadID) {
     if(i>=p.side*p.side) return;
     int2 c = int2(i%p.side,i/p.side);
+    // In a two-level reach the common face of the upper and lower grids
+    // owns the free fall. Hops off sloping banks still contribute their
+    // mass, foam and spray, but a second strip there would replace the
+    // main fall with the opaque background where its fringe fades out.
+    if (option(16) && c.x+1!=int(p.side)/2) return;
     float2 g = ground[i].yz;
-    int2 along = abs(g.x)>abs(g.y) ? int2(0,1) : int2(1,0);
+    int2 along = option(16) || abs(g.x)>abs(g.y) ? int2(0,1) : int2(1,0);
     uint next = indexOf(c+along);
-    if(next==i || !connectedJet(c,along) || !connectedJet(c+along,along) ||
+    if(next==i || !supportedSheet(c,along) || !supportedSheet(c+along,along) ||
        abs(ground[i].x-ground[next].x)>.32) return;
     uint dst;
     jets.InterlockedAdd(4,1,dst);
@@ -246,7 +251,7 @@ void sphSheet(uint i : SV_DispatchThreadID) {
         [unroll] for (int side=-1; side<=1; side+=2) {
             [loop] for (int d=1; d<=8; ++d) {
                 uint q = indexOf(at+side*d*along);
-                if (!connectedJet(at+side*d*along,along) || abs(ground[q].x-ground[k].x)>.32) {
+                if (!supportedSheet(at+side*d*along,along) || abs(ground[q].x-ground[k].x)>.32) {
                     // Only a bank within the support of the launch filter
                     // can anchor this edge. Keep open edges in free flight.
                     float bank = ground[indexOf(at+side*(d+5)*along)].x;

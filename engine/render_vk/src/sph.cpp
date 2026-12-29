@@ -146,7 +146,7 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   rapids = frame.rapids;
   channel = frame.overwash->grid.open_west && frame.overwash->grid.open_east;
   p.flags = (rapids.foam ? 1U : 0U) | (rapids.falls ? 2U : 0U) | (channel ? 4U : 0U) |
-            (rapids.tracer ? 8U : 0U);
+            (rapids.tracer ? 8U : 0U) | (downstream_sill < sill ? 16U : 0U);
   p.current = rapids.current_m_s;
   const auto data = rasterize_water(frame, scene);
   const auto g = surface_grid(frame);

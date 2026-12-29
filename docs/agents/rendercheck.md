@@ -169,8 +169,15 @@ with a gallery name. The older `--valley` route remains available.
   device, window, shader pipelines and loaded material libraries survive.
 - Showcase and **Stromschnellen** share the [river fixture](../../tools/capture/river.cpp)
   with `rendercheck rapids`. The editor advances 80 real 250K solver steps
-  offscreen before presenting the falls. Showcase adds a deeper channel,
-  a lower bank contour, a six-plank crossing, wind grass, scans and unit-07.
+  offscreen before presenting the falls. Both reaches have a lower sill
+  downstream. Showcase adds a deeper channel, a six-plank crossing, wind
+  grass, scans and unit-07.
+- Run `python3 -B scripts/check_river_surface.py runs/tour` on a complete
+  two-resolution gallery tour. It follows dark traces between the bright
+  shoulders of the falls, reconstructs the downstream surface height from
+  depth and checks the pool's reflection bands and submerged terrain.
+  These image thresholds supplement visual review. Use `--profile` and
+  `--movie` for the matching flight readbacks and the Snell view.
 - Fly with WASD, Shift, Q/E and right drag. H toggles the interface. C
   cycles cameras. **Kamera** holds Hi-Z and cluster controls for the two
   meshlet scenes. **Licht** contains the sun slider and effect switches.

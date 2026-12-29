@@ -109,6 +109,28 @@ float localHead(int2 a, float2 f, int2 last) {
         + surfaceSample(a+(f.x>f.y ? int2(1,0) : int2(0,1)),last).x*abs(f.x-f.y);
 }
 
+// Smooth minimum with matching unit and zero tangents at the two ends.
+float bankHead(float head, float ceiling, float radius) {
+    float x = max(0,radius-abs(head-ceiling));
+    return min(head,ceiling)-.25*x*x/radius;
+}
+
+// Continue the live centre-channel head under the banks. Average both
+// along and across the current so a single column cannot tilt the shelf.
+float poolCeiling(int x, int2 last, float sill) {
+    float head = 0, weight = 0;
+    int middle = (last.x+1)/2;
+    [unroll] for (int i=-2; i<=2; ++i) {
+        [unroll] for (int j=-2; j<=2; ++j) {
+            float2 s = surfaceSample(int2(max(middle,x+i),middle+j),last);
+            float k = s.y*(3-abs(i))*(3-abs(j));
+            head += k*s.x;
+            weight += k;
+        }
+    }
+    return weight>0 ? bankHead(head/weight+2*wind[0].z,sill,wind[0].z) : sill;
+}
+
 void displace(int2 at, inout Varying result) {
     uint w,h;
     shoreField.GetDimensions(w,h);
@@ -128,7 +150,7 @@ void displace(int2 at, inout Varying result) {
     // is represented by the ballistic strips, not the SWE surface.
     bool lower = rockField && at.x>=int(w)/2 && wind[2].y < sill;
     if (lower) sill = wind[2].y;
-    if (rockField && column.x > sill-.14) {
+    if (rockField && !lower && column.x > sill-.14) {
         float head = 0, weight = 0;
         [unroll] for (int j=-3;j<=3;++j) {
             [unroll] for (int i=-3;i<=3;++i) {
@@ -166,18 +188,15 @@ void displace(int2 at, inout Varying result) {
             z = min(column.x-.003,level);
     }
     if (lower) {
-        // Deep banks can carry a thin wet film far above the connected
-        // pool. Bound run-up by the live cross-section head instead of
-        // turning those isolated deposits into a steep second surface.
-        float head = 0, weight = 0;
-        [unroll] for (int j=-2;j<=2;++j) {
-            float2 sample = surfaceSample(int2(at.x,int(w)/2+j),last);
-            float k = sample.y*(3-abs(j));
-            head += k*sample.x;
-            weight += k;
-        }
-        float limit = weight>0 ? min(sill,head/weight+2*wind[0].z) : sill;
-        z = min(z,limit);
+        // Differentiate the very same bounded interface we rasterize.
+        // Raw wet film far up a wall is not a second air/water boundary.
+        float ceiling = poolCeiling(at.x,last,sill);
+        float radius = wind[0].z;
+        z = bankHead(z,ceiling,radius);
+        l.x = bankHead(l.x,poolCeiling(at.x-1,last,sill),radius);
+        r.x = bankHead(r.x,poolCeiling(at.x+1,last,sill),radius);
+        b.x = bankHead(b.x,ceiling,radius);
+        t.x = bankHead(t.x,ceiling,radius);
     }
     // Estimate a one-sided tangent at a waterfall lip. The pool across
     // the open face is not a neighbour on this surface.
@@ -191,6 +210,12 @@ void displace(int2 at, inout Varying result) {
     result.wetnessOrDepth = z-column.x;
     float2 slope = float2((r.x-z)*r.y-(l.x-z)*l.y, (t.x-z)*t.y-(b.x-z)*b.y);
     slope /= max(1,float2(l.y+r.y,b.y+t.y))*wind[0].z;
+    if (lower) {
+        // Unresolved wall run-up is a contact film. Fade its optical
+        // slope to the mean tangent before the head reaches the sill.
+        float rise = shoreField[at].x+shoreField[at].y-z;
+        slope *= 1-smoothstep(0,wind[0].z,rise);
+    }
     result.normal = normalize(float3(-slope,1));
     // Unresolved slope spread at a hydraulic jump, in radians for small
     // slopes. Do not mix dry cliff samples into the water highlight.
@@ -853,7 +878,13 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
         direct *= 1+causticGain(bed,terrainEnabled(1024) ? 1 : saturate(length(wind[0].xy)*.37),
                                 length(fwidth(input.world)));
     }
-    float3 indirect = indirectBrdf(mat,input.world,v);
+    // A submerged mineral surface sees diffuse water radiance, not the
+    // air-side sky lobe of a wet coating. In particular a grazing normal
+    // map texel cannot look directly into the sky through the pool.
+    bool submerged = terrainEnabled(1048576) && (input.id==1 || input.id==6) &&
+                     nearHeight(uint2(input.position.xy))<0;
+    float3 indirect = submerged ? mat.base*skyIrradiance(mat.normal)/pi :
+                                  indirectBrdf(mat,input.world,v);
     if (terrainEnabled(1048576) && input.id==6 && wet>0 && nearHeight(uint2(input.position.xy))>=0) {
         float3 r = reflect(-v,mat.normal);
         float sky = smoothstep(-.17,.54,r.z);
