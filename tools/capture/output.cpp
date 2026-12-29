@@ -297,6 +297,7 @@ Json write_view(const fs::path& folder, const Shot& shot) {
            {"grass", grass_counts(image.grass)},
            {"gtao_pixels", occluded},
            {"gi_pixels", image.gi_pixels},
+           {"thin_spray_contacts", image.thin_spray_contacts},
            {"shadow_pixels", shadowed},
            {"contact_pixels",
             std::ranges::count_if(image.contacts, [](auto v) { return (v >> 24U) < 255U; })},

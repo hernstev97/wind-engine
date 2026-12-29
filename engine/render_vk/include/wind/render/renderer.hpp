@@ -192,7 +192,7 @@ struct Readback {
   std::vector<std::uint32_t> grass_detail_reference, grass_detail_drawn;
   std::vector<std::array<float, 4>> grass_tips;
   std::vector<std::byte> grass_rows;
-  std::size_t gi_pixels{};
+  std::size_t gi_pixels{}, thin_spray_contacts{};
   float far_clip{far_m}, exposure{1.F};
   std::uint32_t fog_froxels{}, bloom_levels{}, exposure_samples{};
   std::vector<std::uint32_t> rgba, ids, albedo_roughness, normals, lighting, geometry, contacts;

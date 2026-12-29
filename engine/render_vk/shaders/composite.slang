@@ -183,7 +183,18 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     }
     // This thread owns the pixel. Publish the transient class only once
     // the receiver's material, wet film, contacts and GI have been applied.
-    if (spray.a>0) visibleIds[at] = 10;
+    if (spray.a>0) {
+        uint id = 10;
+        if (enabled(64)) {
+            // Readback needs the receiver's two UNORM masks even through
+            // spray. Never reinterpret water optics or a placement as soil.
+            uint receiver = visibleIds[at];
+            uint kind = receiver & 0x600000ffu;
+            if (kind==1 || kind==6) id |= receiver & 0x00ffff00u;
+            if (spray.a>=.0007 && spray.a<.05) id |= 1u<<24;
+        }
+        visibleIds[at] = id;
+    }
     hdr = spray.rgb+(1-spray.a)*hdr;
     coverage += (1-coverage)*spray.a;
     bool deferred = enabled(512) || terrainEnabled((1u<<23)|(1u<<24));

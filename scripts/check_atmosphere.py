@@ -125,7 +125,7 @@ def receiver(root, capture, ids, depth):
           "Mismatched receiver control")
     a, b = on/"view-0", off/"view-0"
     for plane in ("contact.png", "lighting.png", "gtao.png", "shadow.png", "normal.png",
-                  "albedo.png", "opaque-depth.f32.bin"):
+                  "albedo.png", "opaque-depth.f32.bin", "wetness.png", "triplanar_rock.png"):
         check(sha(a/plane) == sha(b/plane), f"Spray changed underlying {plane}")
     underlying = np.fromfile(b/"id.u32.bin", "<u4").reshape(SIZE)
     z = np.fromfile(b/"depth.f32.bin", "<f4").reshape(SIZE)
@@ -136,8 +136,15 @@ def receiver(root, capture, ids, depth):
     with Image.open(b/"contact.png") as im:
         contacts = np.asarray(im)[:, :, 0] < 255
     covered = int((mist & (underlying == 6) & contacts).sum())
-    check(covered > 1000, "Missing contact shadows under spray")
-    return dict(covered_contacts=covered, gi_pixels=row["gi_pixels"])
+    thin = reference["thin_spray_contacts"]
+    check(covered > 1000 and 0 < thin <= int((mist & contacts).sum()) and
+          row["thin_spray_contacts"] == 0, "Missing contact shadows under thin spray")
+    masks = {}
+    for name in ("wetness", "triplanar_rock"):
+        with Image.open(a/(name+".png")) as im:
+            masks[name] = int(np.count_nonzero(np.asarray(im)[:, :, 0][mist]))
+        check(masks[name] > 1000, f"Missing {name} under spray")
+    return dict(covered_contacts=covered, thin_contacts=thin, gi_pixels=row["gi_pixels"], **masks)
 
 
 def beneath(root, capture):

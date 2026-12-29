@@ -1226,6 +1226,12 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   if (capture_water_) {
     water_->unpack(*output);
   }
+  if (gpu.flights[gpu.index].time_contacts) {
+    read_plane(staging, 9, output->contacts);
+  } else {
+    output->contacts.clear();
+  }
+  output->thin_spray_contacts = 0;
   output->terrain.clear();
   if (capture_landscape_ || water_) {
     output->terrain.resize(output->ids.size());
@@ -1239,8 +1245,13 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
         if (id == 0x82U) {
           id = water_id;
         }
-        if (id == terrain_id || id == rock_id) {
+        if (id == terrain_id || id == rock_id || id == 10U) {
           output->terrain[i] = {mask, rock, 0};
+          // Compose marks accumulated alpha in [0.0007, 0.05) on capture.
+          if (id == 10U && (raw & (1U << 24U)) && !output->contacts.empty() &&
+              (output->contacts[i] >> 24U) < 255U) {
+            ++output->thin_spray_contacts;
+          }
         } else if (id == water_id) {
           output->terrain[i].reactive = (raw & 0x80U) ? 255 : 0;
           output->terrain[i].reflection = (raw & 0x80000000U) ? 255 : 0;
@@ -1256,11 +1267,6 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   read_plane(staging, 6, output->lighting);
   read_plane(staging, 7, output->depth_m);
   read_plane(staging, 8, output->geometry);
-  if (gpu.flights[gpu.index].time_contacts) {
-    read_plane(staging, 9, output->contacts);
-  } else {
-    output->contacts.clear();
-  }
   output->linear_rgba.resize(output->ids.size() * 4);
   std::memcpy(output->linear_rgba.data(), staging.mapped, 2 * plane_bytes);
   // Invert the camera projection on the *actual* D32 samples. Zero is reserved for sky.
