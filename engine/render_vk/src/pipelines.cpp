@@ -16,6 +16,7 @@
 #include "shaders/grassShadow.hpp"
 #include "shaders/grassVertex.hpp"
 #include "shaders/gtaoMain.hpp"
+#include "shaders/mistMain.hpp"
 #include "shaders/pixelMain.hpp"
 #include "shaders/projectMain.hpp"
 #include "shaders/reflectionMain.hpp"
@@ -306,12 +307,12 @@ VkPipeline make_compute(Device& gpu, VkPipelineLayout layout_, const char* name,
 void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
   // Reflection covers descriptors, strides, push constants, stage IO and
   // workgroup sizes for *every* emitted entry, including unused passes.
-  constexpr std::array names{"composeMain",    "gtaoMain",     "cullMain",     "skyMain",
-                             "projectMain",    "vertexMain",   "shadowMain",   "pixelMain",
-                             "reflectionMain", "grassVertex",  "grassShadow",  "grassPixel",
-                             "grassCull",      "grassCompact", "waterMain",    "taaMain",
-                             "giMain",         "giResolve",    "contactMain",  "fogMain",
-                             "bloomDown",      "bloomUp",      "exposureMain", "displayMain"};
+  constexpr std::array names{
+      "composeMain", "gtaoMain",   "cullMain",     "skyMain",        "projectMain",
+      "vertexMain",  "shadowMain", "pixelMain",    "reflectionMain", "grassVertex",
+      "grassShadow", "grassPixel", "grassCull",    "grassCompact",   "waterMain",
+      "taaMain",     "giMain",     "giResolve",    "contactMain",    "fogMain",
+      "bloomDown",   "bloomUp",    "exposureMain", "displayMain",    "mistMain"};
   constexpr std::array interfaces{
       spirv::composeMain_signature, spirv::gtaoMain_signature,     spirv::cullMain_signature,
       spirv::skyMain_signature,     spirv::projectMain_signature,  spirv::vertexMain_signature,
@@ -320,7 +321,8 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       spirv::grassCull_signature,   spirv::grassCompact_signature, spirv::waterMain_signature,
       spirv::taaMain_signature,     spirv::giMain_signature,       spirv::giResolve_signature,
       spirv::contactMain_signature, spirv::fogMain_signature,      spirv::bloomDown_signature,
-      spirv::bloomUp_signature,     spirv::exposureMain_signature, spirv::displayMain_signature};
+      spirv::bloomUp_signature,     spirv::exposureMain_signature, spirv::displayMain_signature,
+      spirv::mistMain_signature};
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
   }
@@ -371,9 +373,9 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       graphics_pipeline(Pass::river_depth, next[16], code[5], code[7]);
     }
     if (mist_pipeline_) {
-      graphics_pipeline(Pass::mist, next[14], code[5], code[14]);
+      graphics_pipeline(Pass::mist, next[14], code[5], code.back());
     }
-    for (std::size_t i = 16; i < names.size(); ++i) {
+    for (std::size_t i = 16; i + 1 < names.size(); ++i) {
       next[i + 1] = compute_pipeline(names[i], code[i]);
     }
     next[13] = compute_pipeline(names[15], code[15]);
@@ -406,16 +408,18 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
   if (vertex.empty()) {
     vertex = shadow_only ? std::span<const std::uint32_t>(spirv::shadowMain)
                          : std::span<const std::uint32_t>(spirv::vertexMain);
-    fragment = liquid       ? std::span<const std::uint32_t>(spirv::waterMain)
-               : reflection ? std::span<const std::uint32_t>(spirv::reflectionMain)
-                            : std::span<const std::uint32_t>(spirv::pixelMain);
+    fragment = pass == Pass::mist ? std::span<const std::uint32_t>(spirv::mistMain)
+               : liquid           ? std::span<const std::uint32_t>(spirv::waterMain)
+               : reflection       ? std::span<const std::uint32_t>(spirv::reflectionMain)
+                                  : std::span<const std::uint32_t>(spirv::pixelMain);
   }
   const Shader vs(gpu.handle, vertex);
   const Shader fs(gpu.handle, fragment);
   std::array shaders{
       vs.stage(VK_SHADER_STAGE_VERTEX_BIT, grass ? (shadow_only ? "grassShadow" : "grassVertex")
                                                  : (shadow_only ? "shadowMain" : "vertexMain")),
-      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, grass ? "grassPixel"
+      fs.stage(VK_SHADER_STAGE_FRAGMENT_BIT, pass == Pass::mist ? "mistMain"
+                                             : grass            ? "grassPixel"
                                              : liquid
                                                  ? "waterMain"
                                                  : (reflection ? "reflectionMain" : "pixelMain"))};
@@ -468,7 +472,7 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
       .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
       .pNext = nullptr,
       .flags = 0,
-      .rasterizationSamples = main_view ? samples_ : VK_SAMPLE_COUNT_1_BIT,
+      .rasterizationSamples = main_view && pass != Pass::mist ? samples_ : VK_SAMPLE_COUNT_1_BIT,
       .sampleShadingEnable = VK_FALSE,
       .minSampleShading = 0.0F,
       .pSampleMask = nullptr,
@@ -498,11 +502,8 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
     }
   }
   if (pass == Pass::mist) {
-    // Mist attenuates direct radiance without stamping a disc into the receiver's
-    // normal, AO, depth or indirect lighting. Preserve its ID for temporal rejection.
-    for (std::size_t i = 2; i < blend.size(); ++i) {
-      blend[i].colorWriteMask = 0;
-    }
+    // Accumulate premultiplied scatter and coverage. ID and parcel depth
+    // remain sample-matched, independent of the receiver's D32 surface.
     auto& target_color = blend[0];
     target_color.blendEnable = VK_TRUE;
     target_color.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
@@ -514,6 +515,9 @@ void ScenePass::graphics_pipeline(Pass pass, VkPipeline& target,
       VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
   color.attachmentCount =
       shadow_only ? 0U : (reflection ? 1U : static_cast<std::uint32_t>(blend.size()));
+  if (pass == Pass::mist) {
+    color.attachmentCount = 3;
+  }
   color.pAttachments = blend.data();
   auto rendering =
       info<VkPipelineRenderingCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO);

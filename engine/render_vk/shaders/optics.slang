@@ -108,7 +108,9 @@ void exposureMain(uint lane : SV_GroupIndex) {
         // Soft shoulders at +/-1.35 stops, rate limited in EV, never
         // overshooting the metered value on a long or interrupted frame.
         float target = 1.35*tanh((log2(.18)-ev/(.9*total))/1.35);
-        float old = settings.reset!=0 ? 0 : log2(meter[0]);
+        // The first dispatch has no previous sample in device memory.
+        float old = 0;
+        [branch] if (settings.reset==0) old = log2(meter[0]);
         float t = settings.seconds;
         float delta = (target-old)*(1-exp2(-t*(target<old ? 3.2 : 1.8)));
         meter[0] = exp2(old+clamp(delta,-1.8*t,1.2*t));

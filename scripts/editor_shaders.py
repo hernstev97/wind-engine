@@ -33,6 +33,7 @@ ENTRIES = (
     ("bloomUp", "compute", "optics.slang"),
     ("exposureMain", "compute", "optics.slang"),
     ("displayMain", "compute", "optics.slang"),
+    ("mistMain", "fragment", "scene.slang"),
 )
 SOURCES = ("srgb.slang", "view.slang", "sky_hillaire.slang", "shadow_pcf.slang", "pbr_metallic_roughness.slang",
            "landscape.slang", "water.slang", "gtao.slang", "tonemap_agx.slang", "scene.slang", "composite.slang",

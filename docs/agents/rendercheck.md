@@ -891,8 +891,8 @@ It does not remove mass or implement a general open-world source network.
   trickles still transfer their mass. A half-cell offset between the
   sample and the face is included in the impact error allowance.
   The two indirect draws use the scene depth test, with IDs 9 and 10
-  for bands and mist. Mist blends into direct radiance and leaves the
-  underlying depth, normals and indirect light intact. The central
+  for bands and mist. Mist accumulates in a separate premultiplied layer
+  and leaves the underlying D32 depth, normals and indirect light intact. The central
   3 m step test excludes the banks. The wall
   control must obscure both IDs in a shot that otherwise shows both.
 * Sediment scales additional extinction by ln(2) per metre and changes
@@ -1085,10 +1085,29 @@ The 160 × 90 × 48 RGBA16F volume stores cumulative radiance and
 transmittance on logarithmic forward-depth boundaries. It integrates
 Hillaire sunlight and sky, height falloff, Henyey–Greenstein scattering
 and filtered cascade visibility. The cloud field is stationary in world
-space. Composition samples the volume at the current pixel's depth
-before adding uncovered sky. GI and contact lighting remain on surfaces.
-Droplets use their own shadow visibility, opacity and depth test.
+space. Its projected transmission modulates direct sunlight on solids,
+grass, probes, the water surface and spray. The refracted bed already
+contains this modulation. Sky and emissive light remain independent.
+Composition samples the volume at the current pixel's depth before
+adding uncovered sky. GI and contact lighting remain on surfaces.
 `fog_froxels` is checked against a readback of the central column.
+
+The mist draw depth-tests against sample zero of the resolved water and
+scene. It accumulates premultiplied radiance and opacity in the HDR output
+before composition. The lighting output temporarily carries the four bytes
+of the last contributing parcel's forward depth. Neither buffer aliases
+the ID plane. Composition reads each pixel before writing its final values,
+integrating air separately to the receiver and to the spray. This uses
+one representative depth for overlapping translucent parcels. Capture
+exports parcel metres for ID 10, including against clear sky. The D32
+receiver remains intact for occlusion and TAA rejects spray history.
+
+Optics resources stay resident across editor toggles to keep descriptors
+valid and avoid allocations on a live frame. At 1080p the volume and
+packed bloom levels reserve 5,529,600 and 1,572,480 bytes respectively,
+plus 8 bytes of metering state and 424 bytes for diagnostics before
+allocator alignment. Disabled effects skip their dispatches. The first
+meter sample branches around the previous-state read on reset.
 
 The linear TAA result feeds four normalized Dual-Kawase levels from
 quarter resolution to 1/32. The first reduction uses Karis weighting
@@ -1158,10 +1177,11 @@ cmp runs/editor/fixed/scene.png runs/editor/restored/scene.png
   It emits three matched views, isolated controls and a repeated view.
   The checker compares geometry and debug planes, near gradients, blue
   depth ordering, spray contribution, cloud variation, halo falloff and
-  byte-identical fixed exposure. The spray-only control permits a small
-  positive GI response on diffuse rock or ground in the linear plane.
-  An independent matched pair with GI disabled requires exactly zero
-  difference outside the visible droplets before bloom. Each pair uses
+  byte-identical fixed exposure. The upward `beneath` controls require
+  foreground parcels over both bare sky and opaque receivers. Check
+  that parcel depth stays positive, near and in front of the solids.
+  With GI both enabled and disabled, require exactly zero difference
+  outside the droplets before bloom in each spray-only control. Each pair uses
   its own frozen particles since parallel splat sums can vary by launch.
 * `atmosphere-test` records 64 frames per run, first held and then
   moving 1 mm/frame. The on/off comparison holds particles fixed.

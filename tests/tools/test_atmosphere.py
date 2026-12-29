@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from check_atmosphere import clouds, exposure, layers, spray, spread
+from check_atmosphere import against_sky, clouds, exposure, layers, spray, spread
 
 
 class Atmosphere(unittest.TestCase):
@@ -38,14 +38,12 @@ class Atmosphere(unittest.TestCase):
         ids[0] = 6
         delta = (ids == 10)[..., None] * np.full((40, 40, 3), .05)
         display = delta * 100
+        self.assertEqual(spray(ids, delta, display)["outside_pixels"], 0)
         delta[0, 0, 0] = .0002
-        self.assertEqual(spray(ids, delta, display)["outside_pixels"], 1)
         for kind in (6, 1, 2):
             ids[0, 0] = kind
             with self.assertRaisesRegex(RuntimeError, "leaked"):
-                spray(ids, delta, display, gi=False)
-        with self.assertRaisesRegex(RuntimeError, "leaked"):
-            spray(ids, delta, display)
+                spray(ids, delta, display)
         ids[0, 0] = 6
         for value, error in ((-.01, "darkening"), (.03, "leaked")):
             delta[0, 0, 0] = value
@@ -53,6 +51,27 @@ class Atmosphere(unittest.TestCase):
                 spray(ids, delta, display)
         with self.assertRaisesRegex(RuntimeError, "Insufficient spray"):
             spray(ids, np.zeros_like(delta), display)
+
+    def test_near_spray_over_sky_and_ridge(self):
+        ids = np.zeros((3, 11000), dtype=np.uint32)
+        ids[:2] = 10
+        z = np.where(ids == 10, .7, 0.)
+        opaque = np.zeros_like(z)
+        opaque[1] = 1800.
+        gain = (ids == 10)*.02
+
+        def measure():
+            return against_sky(ids, z, opaque, opaque == 0, gain)
+
+        self.assertEqual(measure()["sky_pixels"], 11000)
+        for row, depth in ((0, 0.), (1, 1800.)):
+            z[row, 0] = depth
+            with self.assertRaisesRegex(RuntimeError, "separated spray"):
+                measure()
+            z[row, 0] = .7
+        gain[2, 0] = .01
+        with self.assertRaisesRegex(RuntimeError, "over sky"):
+            measure()
 
     def test_halo_must_reach_neighbours(self):
         ids = np.full((64, 64), 6)

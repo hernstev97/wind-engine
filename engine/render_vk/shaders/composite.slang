@@ -1,6 +1,7 @@
 #include "view.slang"
 #include "sky_hillaire.slang"
 #include "gtao.slang"
+#include "scattering.slang"
 #include "gi.slang"
 #include "tonemap_agx.slang"
 
@@ -13,11 +14,11 @@
 [[vk::binding(52,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> contactOut;
 [[vk::binding(53,0)]] Texture2D<float4> contactIn;
 
-// Trace toward the sun in camera space. A foreground depth discontinuity
-// is not a hit unless the sampled surface actually lies inside the slab.
 [[vk::binding(57,0)]] Texture3D<float4> integrated;
 [[vk::binding(58,0)]] SamplerState postSampler;
 
+// Trace toward the sun in camera space. A foreground depth discontinuity
+// is not a hit unless the sampled surface actually lies inside the slab.
 float contactVisibility(int2 at) {
     float z = distanceAt(at);
     float4 surface = geometryBuffer[at];
@@ -67,10 +68,30 @@ float3 diffuseVisibility(float visibility, float3 albedo) {
     return saturate(max(visibility, ((visibility*a + b)*visibility + c)*visibility));
 }
 
+float4 volumeAt(uint2 at, float z) {
+    float2 uv = (float2(at)+.5-jitterPixels())/float2(imageSize());
+    float slice = saturate(log2(1+z)/log2(1+camera.farClip));
+    uint w,h,layers;
+    integrated.GetDimensions(w,h,layers);
+    return integrated.SampleLevel(postSampler,float3(uv,(.5+slice*(layers-1))/layers),0);
+}
+
 [shader("compute")]
 [numthreads(16,8,1)]
 void composeMain(uint2 at : SV_DispatchThreadID) {
     if (any(at >= imageSize())) return;
+    // Each invocation reads its own temporary values before overwriting
+    // either output. Do not mix the receiver's sky or fog into the spray.
+    float4 spray = 0;
+    if (terrainEnabled(1u<<27) && giIds[at]==10) {
+        spray = sceneRadiance[at];
+        if (terrainEnabled(1u<<21)) {
+            uint4 bytes = uint4(round(debugLighting[at]*255));
+            float z = asfloat(bytes.x|(bytes.y<<8)|(bytes.z<<16)|(bytes.w<<24));
+            float4 air = volumeAt(at,z);
+            spray.rgb = spray.rgb*air.a+spray.a*air.rgb;
+        }
+    }
     float4 direct = directBuffer[at];
     float coverage = direct.a;
     // With no indirect radiance the entire visibility term vanishes.
@@ -131,12 +152,7 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     }
     float3 ray = rayAt(int2(at));
     if (terrainEnabled(1u<<21) && coverage > 0) {
-        float z = distanceAt(int2(at));
-        float2 uv = (float2(at)+.5-jitterPixels())/float2(imageSize());
-        float slice = saturate(log2(1+z)/log2(1+camera.farClip));
-        uint w,h,layers;
-        integrated.GetDimensions(w,h,layers);
-        float4 air = integrated.SampleLevel(postSampler,float3(uv,(.5+slice*(layers-1))/layers),0);
+        float4 air = volumeAt(at,distanceAt(int2(at)));
         hdr = hdr*air.a+coverage*air.rgb;
     }
     if (terrainEnabled(1) && enabled(4) && !terrainEnabled(1u<<26)) {
@@ -152,6 +168,8 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
             if (coverage < 1) hdr += (1-coverage) * (ray.z > 0 ? atmosphere(direction) : air);
         }
     } else if (coverage < 1) hdr += (1-coverage) * atmosphere(normalize(ray));
+    hdr = spray.rgb+(1-spray.a)*hdr;
+    coverage += (1-coverage)*spray.a;
     bool deferred = enabled(512) || terrainEnabled((1u<<23)|(1u<<24));
     if (enabled(64) || deferred) sceneRadiance[at] = float4(hdr,coverage);
     if (deferred) return; // taaMain or displayMain owns the display transform.

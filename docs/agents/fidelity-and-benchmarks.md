@@ -63,11 +63,11 @@ launch with `gpu_ms` to 1e-8 ms before ranking.
 | 1 → 11 → 2 | Grass cull, then shadow atlas. Without grass the atlas starts at 1 |
 | 2 → 3 | Reflection |
 | 3 → 12 → 13 → 4 | Opaque with grass draw (12 → 13) removed. Without grass use 3 → 4 |
-| 4 → 8 → 9 | Water snapshot and draw |
+| 4 → 8 → 9 | Water snapshot and draw, including resolved-depth mist when active |
 | 9 → 5 | Final resolve, charged to scene alongside opaque |
 | 5 → 6 | GTAO |
 | 6 → 37 → 38 → 39 | GI, sun contacts, then froxel integration including its sampled transition |
-| 39 → 10 | Composition including depth-aware volume lookup |
+| 39 → 10 | Composition including separate receiver and spray volume lookups |
 | 10 → 7 | Temporal reconstruction, metering, bloom, display transform |
 | 0 → 7 | Direct GPU total |
 

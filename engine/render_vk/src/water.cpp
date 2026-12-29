@@ -304,9 +304,9 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     for (std::size_t i = 0; i < targets.size(); ++i) {
       const auto mode = i == 1 ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_AVERAGE_BIT;
       targets[i] = target(colors[i], msaa_colors_[i], mode);
-      if (!capture &&
-          ((i == 1 && !history_.valid && !(view.features & 32768U) && !(view.shadows & 4U)) ||
-           (i == 4 && !gtao))) {
+      if (!capture && ((i == 1 && !(view.terrain_flags & (1U << 27U)) && !history_.valid &&
+                        !(view.features & 32768U) && !(view.shadows & 4U)) ||
+                       (i == 4 && !gtao))) {
         targets[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         targets[i].resolveMode = VK_RESOLVE_MODE_NONE;
         targets[i].resolveImageView = VK_NULL_HANDLE;
@@ -398,17 +398,41 @@ void ScenePass::render_scene(const View& view, bool capture, bool gtao) {
     const VkRect2D full{{}, extent};
     vkCmdSetScissor(gpu.cmd(), 0, 1, &full);
     vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), 0, 1, sizeof(VkDrawIndirectCommand));
-    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, mist_pipeline_);
-    vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), sizeof(VkDrawIndirectCommand), 1,
-                      sizeof(VkDrawIndirectCommand));
-    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, water_pipeline_);
   }
   if (water_->airborne) {
     const VkRect2D full{{}, extent};
     vkCmdSetScissor(gpu.cmd(), 0, 1, &full);
     vkCmdDraw(gpu.cmd(), 6, water_->airborne, mesh_->spray_first, 0);
   }
+  if (mesh_->sph && mesh_->sph->bands()) {
+    vkCmdEndRendering(gpu.cmd());
+    // Reuse two outputs before composition. The single-sample depth is
+    // the same sample as the ID resolve, including at a rock silhouette.
+    ImageTransitions overlay;
+    overlay.add(radiance, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    overlay.add(lighting, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    overlay.add(colors[1], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    overlay.add(depth, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    overlay.issue(gpu.cmd());
+    std::array targets{attachment(radiance), attachment(colors[1]), attachment(lighting)};
+    auto z = attachment(depth);
+    targets[1].loadOp = z.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    auto rendering = info<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
+    rendering.renderArea.extent = extent;
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = targets.size();
+    rendering.pColorAttachments = targets.data();
+    rendering.pDepthAttachment = &z;
+    vkCmdBeginRendering(gpu.cmd(), &rendering);
+    vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, mist_pipeline_);
+    vkCmdDrawIndirect(gpu.cmd(), mesh_->sph->bands(), sizeof(VkDrawIndirectCommand), 1,
+                      sizeof(VkDrawIndirectCommand));
+  }
   vkCmdWriteTimestamp2(gpu.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, gpu.times(), 9);
   vkCmdEndRendering(gpu.cmd());
+  if (capture && mesh_->sph && mesh_->sph->bands()) {
+    lighting.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    lighting.copy_to(staging, 13 * plane_bytes);
+  }
 }
 } // namespace wind::render::detail
