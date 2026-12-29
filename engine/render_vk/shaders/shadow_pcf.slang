@@ -21,13 +21,15 @@ float splitRadius(uint tile) {
     return tile == 0 ? min(4.5,camera.shadowRadius*.48) : min(15,camera.shadowRadius*.80);
 }
 
-// Tight overhead frusta have no near receivers. Keep the whole-world
-// projection in tile zero for indirect probes outside the camera frustum.
-bool overhead() { return (camera.shadows & 32u) != 0; }
+// Two continuous fades share three tiles. Beyond the near split, bring in
+// a tighter middle projection on tile 0. Once it carries the entire weight,
+// tile 1 is free for the tighter far projection. Tile 2 always covers GI.
+float focusWeight() { return float((camera.shadows >> 10) & 63u)/31; }
 
 float radiusOf(uint tile) {
-    if (!overhead()) return splitRadius(tile);
-    return tile == 0 ? camera.shadowRadius : (tile == 1 ? 3.5 : 5.0);
+    if (tile == 0 && focusWeight() > 0) return 3.5;
+    if (tile == 1 && focusWeight() > 1) return 5.0;
+    return splitRadius(tile);
 }
 
 float2 projectLight(float3 p) {
@@ -38,9 +40,9 @@ float2 projectLight(float3 p) {
 float3 projectTile(float3 p, uint tile) {
     float radius = radiusOf(tile);
     float2 snap = float2(int(camera.shadows << 8) >> 24, int(camera.shadows) >> 24);
-    if (overhead() && tile != 0)
+    if (focusWeight() > float(tile))
         snap = round(projectLight(float3(camera.eye.xy,0))*(1024/radius));
-    else if (!overhead() && cascaded() && tile < 2)
+    else if (cascaded() && tile < 2)
         snap = round(projectLight(shadowEye())*(1024/radius));
     return float3(projectLight(p)/radius - snap/1024, .5-dot(p,camera.towardLight)*depthScale());
 }
@@ -67,11 +69,13 @@ float sampleTile(float3 p, uint tile) {
 // Small foliage and diffuse probes already integrate over a finite footprint.
 float coarseVisibility(float3 p) {
     if (camera.shadows == 0) return 1;
-    if (!cascaded() || overhead()) return sampleTile(p,0);
+    if (!cascaded()) return sampleTile(p,0);
+    if (focusWeight() >= 1) return sampleTile(p,2);
     float blend;
     uint tile = splitAt(length(p-shadowEye()),blend);
     float v = sampleTile(p,tile);
     if (blend > 0) v = lerp(v,sampleTile(p,tile+1),blend);
+    if (focusWeight() > 0) v = lerp(v,sampleTile(p,2),focusWeight());
     return v;
 }
 
@@ -161,11 +165,19 @@ float sunVisibility(float3 p, float3 n) {
     float sine = sqrt(saturate(1-cosine*cosine));
     float2 slope = projectLight(n)/max(cosine,.2);
     float blend;
-    uint tile = splitAt(length(p-shadowEye()),blend);
+    float distance = length(p-shadowEye());
+    uint tile = splitAt(distance,blend);
+    float focus = focusWeight();
+    if (focus >= 1) {
+        tile = 0;
+        blend = (focus-1)*smoothstep(.70,.90,distance/splitRadius(1));
+    }
     float angle = rotation(p);
     float2 axis = float2(cos(angle),sin(angle));
     float v = filteredTile(p,n,slope,sine,cosine,axis,tile);
     if (blend > 0)
         v = lerp(v,filteredTile(p,n,slope,sine,cosine,axis,tile+1),blend);
+    if (focus > 0 && focus < 1)
+        v = lerp(v,filteredTile(p,n,slope,sine,cosine,axis,0),focus);
     return v;
 }

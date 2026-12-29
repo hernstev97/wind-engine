@@ -1005,10 +1005,12 @@ own light-space texels. Receivers blend visibility from 70% to 90% of
 each inner radius, using distance from the main eye even in reflections.
 For static, dry terrain viewed from above, all receivers may be beyond
 the first split and inside a 3.3 m sphere around the eye's ground point.
-In that case the unused near tile covers the world for off-screen probes.
-The middle and far tiles cover radii of 3.5 and 5 m at the ground point.
-The second blend still runs from 10.5 to 13.5 m. The fit requires all
-four padded frustum corners to fit over the full mesh height range.
+The fit requires all four padded frustum corners to fit over the full
+mesh height range. As clearance grows beyond 4.5 m, the unused near tile
+fades in a 3.5 m projection at the ground point. Only once the original
+middle tile contributes nothing can it be reused for a 5 m projection.
+The second distance blend still runs from 10.5 to 13.5 m. Off-screen
+probes retain the world tile. Both fades reverse as the frustum expands.
 
 The blocker search compares 13 raw depths to the receiver plane. Mean
 light-space separation drives a 24-tap comparison disk with a world-anchored
@@ -1050,6 +1052,10 @@ Require less than six levels of mean left-right difference on the raised
 shadow and zero pixels below 245 in the 24 ground rows directly above
 the grounded sphere. A separate 121-frame 36° sweep keeps the robot,
 rock and meadow visible through the same blend at normal field of view.
+Track the shadow edge on grass beyond the rock. It must travel over 30
+pixels with less than two pixels of movement per frame. A 131-frame
+overhead rise from 5.2 to 7.8 m bounds the change in perspective-normalized
+shadow area to less than 1% per frame as the projections change.
 Contact pairs require matching geometry, GTAO and shadow maps,
 changes directly below both planted soles and three stone silhouettes, and
 an independently reprojected depth hit for every attenuated pixel. These
