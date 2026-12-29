@@ -189,11 +189,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                     float3 mean = max(0,fromYCoCg(spatial/9));
                     float3 filtered = coverageMix(color,mean,.75);
                     bool revealRock = exposed && kind == 6;
-                    // Repeated spray samples can still straddle the very
-                    // same rock silhouette. Dropping the solid contribution
-                    // on the second sample makes the jitter pattern visible.
-                    bool coverRock = spray && any(neighbours == 6) &&
-                                     (tag == stableTag || tag == sprayTag);
+                    bool coverRock = spray && tag == stableTag && any(neighbours == 6);
                     if (revealRock || coverRock) {
                         // Resolve the same solid footprint on both sides of
                         // a spray/rock transition. A single bright tap across
@@ -210,12 +206,16 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                             color = rock;
                             detail = 0;
                         } else {
-                            // Only a solid history tap can supply the base.
-                            // Otherwise estimate it from current rock taps.
-                            float3 base = tag == stableTag ? min(old.rgb,rock) : rock;
-                            detail = coverageMix(filtered,base,.75)-color;
+                            // Store the actual subpixel footprint on arrival.
+                            // The next spray sample must not see an entire
+                            // bright texel where only a fraction was covered.
+                            float3 base = min(old.rgb,rock);
+                            color = coverageMix(filtered,base,.75);
+                            detail = 0;
                         }
                     } else if (exposed) detail = filtered-color;
+                    else if (spray && tag == sprayTag)
+                        detail = coverageMix(filtered,old.rgb,.5)-color;
                     else detail = .5*(filtered+old.rgb)-color;
                 }
             }
