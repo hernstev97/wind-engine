@@ -88,19 +88,23 @@ struct Reach {
                {0, 2, {-2.56F, -4.24F, .85F}, 2.18F, 1.17F},
                {2, 2, {-1.8F, 4.35F, .56F}, 1.48F, 1.34F}};
       if (step) {
-        scans.insert(scans.end(), {{1, 2, {.26F, -3.11F, -.44F}, 1.27F, 1.28F},
-                                   {3, 2, {.09F, 3.37F, .16F}, 2.72F, .67F},
-                                   {0, 2, {.44F, -2.62F, -1.67F}, 1.92F, -.16F},
-                                   {2, 2, {.72F, 2.55F, -1.9F}, 1.07F, .44F},
-                                   {1, 2, {2.72F, -3.22F, -2.63F}, 1.24F, .83F},
-                                   {4, 2, {2.36F, 1.7F, -2.94F}, 6.2F, .73F},
-                                   // Continue the canyon beyond the open boundary. Keep
-                                   // the inlet clear of the support of each convex hull.
-                                   {0, 2, {-5.58F, -.42F, .23F}, 1.13F, .12F},
-                                   {2, 2, {-5.81F, -1.96F, .42F}, .78F, .0F},
-                                   {3, 2, {-5.23F, 1.19F, .17F}, 1.31F, 0.F},
-                                   {4, 2, {-5.17F, 2.4F, .23F}, 4.51F, 0.F},
-                                   {3, 2, {-5.36F, -3.45F, .43F}, 1.6F, .0F}});
+        scans.insert(scans.end(),
+                     {{1, 2, {.26F, -3.11F, -.44F}, 1.27F, 1.28F},
+                      {3, 2, {.09F, 3.37F, .16F}, 2.72F, .67F},
+                      {0, 2, {.44F, -2.62F, -1.67F}, 1.92F, -.16F},
+                      {2, 2, {.72F, 2.55F, -1.9F}, 1.07F, .44F},
+                      // Use a rounded bank on the valley route. The flat-topped
+                      // scan forms a small, isolated pool above the outflow.
+                      valley ? render::RiverRock{0, 1, {2.92F, -3.04F, -2.61F}, 1.88F, .09F}
+                             : render::RiverRock{1, 2, {2.72F, -3.22F, -2.63F}, 1.24F, .83F},
+                      {4, 2, {2.36F, 1.7F, -2.94F}, 6.2F, .73F},
+                      // Continue the canyon beyond the open boundary. Keep
+                      // the inlet clear of the support of each convex hull.
+                      {0, 2, {-5.58F, -.42F, .23F}, 1.13F, .12F},
+                      {2, 2, {-5.81F, -1.96F, .42F}, .78F, .0F},
+                      {3, 2, {-5.23F, 1.19F, .17F}, 1.31F, 0.F},
+                      {4, 2, {-5.17F, 2.4F, .23F}, 4.51F, 0.F},
+                      {3, 2, {-5.36F, -3.45F, .43F}, 1.6F, .0F}});
       }
     }
     if (valley) {
@@ -317,6 +321,7 @@ struct Trial {
             {"bloom", light.bloom},
             {"auto_exposure", light.auto_exposure},
             {"volume_shadows", light.fog && light.volume_shadows},
+            {"spray_layer", light.spray_layer},
             {"horizon", light.horizon}};
   }
   void draw(const Reach& reach, render::Rapids effects, unsigned tick, render::Camera camera,
@@ -484,6 +489,9 @@ struct Trial {
     still(stream, falls, 150, "beneath", beneath);
     light.spray_light = false;
     still(stream, falls, 150, "beneath-control", beneath);
+    light = fixed;
+    light.spray_layer = false;
+    still(stream, falls, 150, "receiver", beneath);
     light = fixed;
   }
   void sequence(const Reach& stream, const std::string& name, bool film = false) {

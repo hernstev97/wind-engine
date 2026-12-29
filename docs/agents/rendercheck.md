@@ -1101,8 +1101,11 @@ The mist draw depth-tests against sample zero of the resolved water and
 scene. It accumulates premultiplied radiance and opacity in the HDR output
 before composition. The lighting output temporarily carries the four bytes
 of the last contributing parcel's forward depth. Neither buffer aliases
-the ID plane. Composition reads each pixel before writing its final values,
-integrating air separately to the receiver and to the spray. This uses
+the ID plane. GI and contact shadows sample the original receiver IDs.
+After both passes finish, composition uses a storage view of that plane.
+Each invocation shades its own receiver, integrates air separately to
+the surface and to the spray and publishes ID 10 for covered pixels.
+The ID plane transitions back to sampled access before TAA. This uses
 one representative depth for overlapping translucent parcels. Capture
 exports parcel metres for ID 10, including against clear sky. The D32
 receiver remains intact for occlusion and TAA rejects spray history.
@@ -1195,6 +1198,11 @@ cmp runs/editor/fixed/scene.png runs/editor/restored/scene.png
   byte-identical fixed exposure. The upward `beneath` controls require
   foreground parcels over both bare sky and opaque receivers. Check
   that parcel depth stays positive, near and in front of the solids.
+  The additional `receiver` view hides only the transparent draw. Contact
+  shadows and the lighting plane must match byte for byte, including
+  at least 1,000 shadowed rock pixels behind spray. Compare the outer
+  pixel of each silhouette against `beneath-control` without droplet
+  scatter. Its P99 absolute luma change must be below two RGB8 levels.
   With GI both enabled and disabled, require exactly zero difference
   outside the droplets before bloom in each spray-only control. Each pair uses
   its own frozen particles since parallel splat sums can vary by launch.

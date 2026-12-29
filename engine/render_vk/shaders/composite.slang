@@ -10,6 +10,7 @@
 [[vk::binding(21,0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> sceneRadiance;
 [[vk::binding(22,0)]] Texture2D<float4> shadingNormals;
 [[vk::binding(23,0)]] Texture2D<float4> baseColors;
+[[vk::binding(65,0)]] [[vk::image_format("r32ui")]] RWTexture2D<uint> visibleIds;
 
 [[vk::binding(52,0)]] [[vk::image_format("rgba8")]] RWTexture2D<float4> contactOut;
 [[vk::binding(53,0)]] Texture2D<float4> contactIn;
@@ -83,9 +84,9 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     // Each invocation reads its own temporary values before overwriting
     // either output. Do not mix the receiver's sky or fog into the spray.
     float4 spray = 0;
-    if (terrainEnabled(1u<<27) && giIds[at]==10) {
+    if (terrainEnabled(1u<<27)) {
         spray = sceneRadiance[at];
-        if (terrainEnabled(1u<<21)) {
+        if (spray.a>0 && terrainEnabled(1u<<21)) {
             uint4 bytes = uint4(round(debugLighting[at]*255));
             float z = asfloat(bytes.x|(bytes.y<<8)|(bytes.z<<16)|(bytes.w<<24));
             float4 air = volumeAt(at,z);
@@ -129,12 +130,12 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
                 float3 lower = enabled(4) ? sunlight[10].rgb*(.5*(1-n.z)) : 0;
                 indirect.rgb = max(0,indirect.rgb-rho*lower);
                 diffuse = min(diffuse,float3(incomingLight.a));
-                if (terrainEnabled(1048576) && (giIds[at]&0x600000ffu)==6) {
+                if (terrainEnabled(1048576) && (visibleIds[at]&0x600000ffu)==6) {
                     // The river G-buffer includes directional wet darkening
                     // and a second film factor. Recover the substrate for
                     // diffuse incidence. At a water/air interface 1/IOR^2
                     // escapes, the remainder scatters again in the stone.
-                    float film = float((giIds[at]>>8)&255u)/255;
+                    float film = float((visibleIds[at]>>8)&255u)/255;
                     float3 dry = saturate(albedo/(lerp(.87,.41,film)*(1-.64*film)));
                     float escape = 1/(1.333*1.333);
                     float3 coated = dry*escape/(1-dry*(1-escape));
@@ -180,6 +181,9 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         }
         hdr += (1-coverage)*sky;
     }
+    // This thread owns the pixel. Publish the transient class only once
+    // the receiver's material, wet film, contacts and GI have been applied.
+    if (spray.a>0) visibleIds[at] = 10;
     hdr = spray.rgb+(1-spray.a)*hdr;
     coverage += (1-coverage)*spray.a;
     bool deferred = enabled(512) || terrainEnabled((1u<<23)|(1u<<24));
