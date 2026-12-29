@@ -1024,6 +1024,11 @@ The contact pass traces eight camera-space steps toward the sun over
 a distance fade from 8 to 12 m. This screen-space estimate cannot see
 hidden or off-screen casters. It modulates direct radiance after GI tracing,
 before temporal reconstruction. Water, spray and sky are excluded.
+The `gi-pair` capture also saves `receiver/view-0` at the same frozen tick
+with only the transparent spray draw disabled. The contact plane must be
+byte-identical. The checker uses the underlying post-water IDs and depth
+for every hit, including solid surfaces visible through spray. It rejects
+any hit on sky or water even if it leaves the displayed RGB unchanged.
 
 ```sh
 python3 scripts/verify_shadows.py --out runs/shadows
