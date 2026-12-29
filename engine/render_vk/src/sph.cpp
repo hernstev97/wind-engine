@@ -130,10 +130,10 @@ bool Sph::matches(const Frame& frame) const {
          p.count == static_cast<std::uint32_t>(frame.water_tier) && p.side == 3 * g.rows - 2 &&
          origin.x == g.origin_m.x && origin.y == g.origin_m.y &&
          p.dx == static_cast<float>(g.cell_m / 3) && datum == frame.overwash->datum_m &&
-         sill == frame.water_sill_m && channel == (g.open_west && g.open_east) &&
-         rapids.foam == frame.rapids.foam && rapids.falls == frame.rapids.falls &&
-         rapids.tracer == frame.rapids.tracer && rapids.current_m_s == frame.rapids.current_m_s &&
-         layers(rapids) == layers(frame.rapids);
+         sill == frame.water_sill_m && downstream_sill == frame.downstream_sill_m.value_or(sill) &&
+         channel == (g.open_west && g.open_east) && rapids.foam == frame.rapids.foam &&
+         rapids.falls == frame.rapids.falls && rapids.tracer == frame.rapids.tracer &&
+         rapids.current_m_s == frame.rapids.current_m_s && layers(rapids) == layers(frame.rapids);
 }
 
 void Sph::init(const Frame& frame, const Geometry& scene) {
@@ -142,6 +142,7 @@ void Sph::init(const Frame& frame, const Geometry& scene) {
   origin = frame.overwash->grid.origin_m;
   datum = frame.overwash->datum_m;
   sill = frame.water_sill_m;
+  downstream_sill = frame.downstream_sill_m.value_or(sill);
   rapids = frame.rapids;
   channel = frame.overwash->grid.open_west && frame.overwash->grid.open_east;
   p.flags = (rapids.foam ? 1U : 0U) | (rapids.falls ? 2U : 0U) | (channel ? 4U : 0U) |

@@ -10,6 +10,38 @@ struct SDL_Window;
 
 namespace wind::editor {
 
+// Rotate about the viewer, not an orbit pivot. A static terrain query cannot
+// represent the two water levels or the space underneath the rock arch.
+struct Flight {
+  float forward{}, right{}, up{};
+  float dx{}, dy{}, wheel{};
+
+  [[nodiscard]] render::Camera move(render::Camera camera, float focus, float distance) const {
+    const auto eye = camera.eye;
+    const float x = camera.target.x - eye.x, y = camera.target.y - eye.y,
+                z = camera.target.z - eye.z;
+    const auto yaw = std::atan2(y, x) - dx / focus;
+    const auto pitch = std::clamp(std::atan2(z, std::hypot(x, y)) - dy / focus, -1.55F, 1.55F);
+    const auto u = std::cos(yaw), v = std::sin(yaw);
+    const world::Vec3 look{u * std::cos(pitch), v * std::cos(pitch), std::sin(pitch)};
+    const float step = distance / std::max(1.F, std::hypot(forward, right, up));
+    const float dolly = forward * step + wheel * .35F;
+    const float strafe = right * step;
+    const auto limit = [](float p) { return std::clamp(p, -99.F, 99.F); };
+    camera.eye = {limit(eye.x + look.x * dolly + v * strafe),
+                  limit(eye.y + look.y * dolly - u * strafe),
+                  limit(eye.z + look.z * dolly + up * step)};
+    // Keep the focus distance for subsequent panning. Shorten it at the
+    // boundary so even a saved view stays within the 100 m camera domain.
+    const auto depth = std::min(
+        std::hypot(x, y, z),
+        100.F - std::max({std::abs(camera.eye.x), std::abs(camera.eye.y), std::abs(camera.eye.z)}));
+    camera.target = {camera.eye.x + depth * look.x, camera.eye.y + depth * look.y,
+                     camera.eye.z + depth * look.z};
+    return camera;
+  }
+};
+
 // Shared by ordinary orbit navigation and captured Play input.
 inline render::Camera constrained(const capture::State& state, render::Camera camera) {
   const auto p = camera.eye;
@@ -81,7 +113,8 @@ public:
 
   capture::Action dispatch(capture::Action action) {
     using capture::Action;
-    if (action == Action::toggle_gpu || action == Action::play_stop || action == Action::close) {
+    if (action == Action::toggle_gpu || action == Action::play_stop || action == Action::close ||
+        action == Action::switch_scene) {
       release();
     }
     return action;
@@ -163,6 +196,13 @@ private:
   enum class Panel : std::uint8_t { hidden, brush, camera, lighting, path, place };
   using Point = std::array<int, 2>;
 
+  [[nodiscard]] bool named() const noexcept {
+    return state_.preset != capture::Scene::custom;
+  }
+  [[nodiscard]] bool editable() const noexcept {
+    return !named() || state_.preset == capture::Scene::editor;
+  }
+  [[nodiscard]] capture::Input read_events(const capture::Event* sample);
   [[nodiscard]] capture::Input handle(const SDL_Event& event);
   void begin(const char* title, ImGuiWindowFlags flags);
   void item(std::string_view kind, const char* label, bool activated = false,
@@ -172,7 +212,11 @@ private:
   void camera_hint(const char* gesture, const char* action);
   void meter(const char* name, int& value, int minimum, int maximum);
   bool checkbox(const char* label, bool& value);
+  void scene_bar();
+  void history_buttons();
+  void construction_buttons();
   void toolbar();
+  void lighting();
   void tools();
   void status();
   void viewport();
@@ -197,7 +241,7 @@ private:
   capture::State state_;
   capture::Input pending_;
   Panel panel_{Panel::hidden};
-  bool initialized_{}, compact_{}, lake_{}, lower_{}, level_{};
+  bool initialized_{}, compact_{}, lake_{}, lower_{}, level_{}, hidden_{};
   int radius_{4500}, strength_{1150}, depth_{3600}, water_{-270};
   float scale_{1};
   std::vector<Point> trail_;

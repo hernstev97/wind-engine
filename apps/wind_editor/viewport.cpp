@@ -20,8 +20,14 @@ render::Camera navigate(const capture::State& state, const View& view, ImVec2 de
   auto camera = state.camera;
   const auto ray = camera.eye - camera.target;
   const auto limit = [](float p) { return std::clamp(p, -99.0F, 99.0F); };
-  const auto target =
-      camera.target + (view.up * delta.y - view.right * delta.x) * (length(ray) / view.focus);
+  const auto offset = (view.up * delta.y - view.right * delta.x) * (length(ray) / view.focus);
+  if (state.preset != capture::Scene::custom && !state.playing) {
+    const auto eye = camera.eye + offset;
+    camera.eye = {limit(eye.x), limit(eye.y), limit(eye.z)};
+    camera.target = camera.eye - ray;
+    return Flight{}.move(camera, view.focus, 0);
+  }
+  const auto target = camera.target + offset;
   camera.target = {limit(target.x), limit(target.y), limit(target.z)};
   camera.eye = camera.target + ray;
   return constrained(state, camera);
@@ -105,13 +111,6 @@ void Controls::viewport() {
     }
     return;
   }
-  if (io.WantCaptureMouse && !base_) {
-    // Keep the knots visible while using the width slider or the history buttons.
-    if (!state_.playing && panel_ == Panel::path) {
-      path_handles(view, mouse);
-    }
-    return;
-  }
   // The press can supply a new client position. Its delta is movement
   // before the drag, especially after focus changes or coalesced motion.
   const auto dragging = [](ImGuiMouseButton button) {
@@ -119,7 +118,38 @@ void Controls::viewport() {
   };
   const bool right = dragging(ImGuiMouseButton_Right);
   const bool middle = dragging(ImGuiMouseButton_Middle);
-  if (!base_ && io.MouseWheel != 0 && (io.KeyCtrl || io.KeyShift) && panel_ == Panel::brush) {
+  const bool brush_wheel =
+      !hidden_ && io.MouseWheel != 0 && (io.KeyCtrl || io.KeyShift) && panel_ == Panel::brush;
+  if (named() && !state_.playing && !base_ && pending_.action == Action::none &&
+      !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !middle && !brush_wheel) {
+    const auto axis = [&](ImGuiKey a, ImGuiKey b) {
+      return io.KeyCtrl ? 0.F : float(ImGui::IsKeyDown(a)) - float(ImGui::IsKeyDown(b));
+    };
+    const auto look = right && !io.WantCaptureMouse ? io.MouseDelta : ImVec2{};
+    const Flight flight{axis(ImGuiKey_W, ImGuiKey_S),
+                        axis(ImGuiKey_D, ImGuiKey_A),
+                        axis(ImGuiKey_E, ImGuiKey_Q),
+                        look.x,
+                        look.y,
+                        io.WantCaptureMouse ? 0.F : io.MouseWheel};
+    if (flight.forward != 0 || flight.right != 0 || flight.up != 0 || flight.dx != 0 ||
+        flight.dy != 0 || flight.wheel != 0) {
+      const bool fast =
+          ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);
+      send(Action::camera);
+      pending_.camera =
+          flight.move(state_.camera, view.focus, (fast ? 9.F : 3.F) * std::min(io.DeltaTime, .1F));
+      return;
+    }
+  }
+  if (io.WantCaptureMouse && !base_) {
+    // Keep the knots visible while using the width slider or the history buttons.
+    if (!hidden_ && !state_.playing && panel_ == Panel::path) {
+      path_handles(view, mouse);
+    }
+    return;
+  }
+  if (!base_ && brush_wheel) {
     layout_.gesture = "brush_wheel";
     const auto steps = static_cast<int>(std::lround(io.MouseWheel * 100));
     if (io.KeyCtrl) {
@@ -139,7 +169,7 @@ void Controls::viewport() {
     }
     return;
   }
-  if (state_.playing ||
+  if (hidden_ || state_.playing ||
       (panel_ != Panel::brush && panel_ != Panel::path && panel_ != Panel::place)) {
     return;
   }

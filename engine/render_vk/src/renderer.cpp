@@ -75,18 +75,19 @@ struct Renderer::Impl {
   }
 
   void draw(const Frame& frame, Readback* capture, bool verify_presentation) {
+    auto* target = frame.warmup ? nullptr : presenter.get();
     auto* presented = verify_presentation ? capture : nullptr;
     const detail::Budget::Scope scope(gpu.budget);
     const auto start = std::chrono::steady_clock::now();
     gpu.budget.guard();
-    const bool host_copy = presenter && !gpu.surface;
+    const bool host_copy = target && !gpu.surface;
     if (capture || host_copy) {
       drain();
     } else if (pending == detail::Device::flight_count) {
       collect();
     }
     gpu.index = next;
-    const auto drawable = presenter ? presenter->acquire(presented != nullptr) : preset;
+    const auto drawable = target ? target->acquire(presented != nullptr) : preset;
     if (!drawable.width || !drawable.height) {
       if (capture) {
         detail::fail(5, "NO_DRAWABLE", "Cannot capture a minimized window");
@@ -109,22 +110,23 @@ struct Renderer::Impl {
     gpu.metrics.prepare_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prepare)
             .count();
-    if (presenter) {
-      presenter->compose(pass.final_color, presented != nullptr);
+    if (target) {
+      target->compose(pass.final_color, presented != nullptr);
     }
-    gpu.submit(presenter ? presenter->available() : VK_NULL_HANDLE,
-               presenter ? presenter->finished() : VK_NULL_HANDLE);
+    gpu.submit(target ? target->available() : VK_NULL_HANDLE,
+               target ? target->finished() : VK_NULL_HANDLE);
     next = (next + 1) % detail::Device::flight_count;
     gpu.metrics.peak_in_flight = std::max(gpu.metrics.peak_in_flight, ++pending);
-    if (presenter) {
-      presenter->present();
+    if (target) {
+      target->present();
     }
     if (capture || host_copy) {
       collect(frame.meadow, capture);
-      if (presenter) {
-        presenter->read(presented);
+      if (target) {
+        target->read(presented);
       }
     }
+    ++gpu.metrics.submitted_frames;
     gpu.metrics.frame_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     gpu.budget.guard();
@@ -171,6 +173,19 @@ world::Status Renderer::draw(const Frame& frame, Readback* capture,
     return {3, "NO_RENDERER", {}, {}, {}};
   }
   return run_checked([&] { impl_->draw(frame, capture, verify_presentation); });
+}
+
+world::Status Renderer::reset_scene() noexcept {
+  if (!impl_) {
+    return {3, "NO_RENDERER", {}, {}, {}};
+  }
+  return run_checked([&] {
+    const detail::Budget::Scope scope(impl_->gpu.budget);
+    impl_->drain();
+    impl_->pass.reset_scene();
+    impl_->gpu.budget.guard();
+    impl_->gpu.validate();
+  });
 }
 
 world::Status Renderer::collect() noexcept {

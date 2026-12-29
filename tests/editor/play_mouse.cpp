@@ -9,6 +9,7 @@
 namespace {
 using wind::capture::Action;
 using wind::capture::State;
+using wind::editor::Flight;
 using wind::editor::PlayMouse;
 
 void expect(bool condition, std::string_view message) {
@@ -48,7 +49,7 @@ void transitions(State state) {
   expect(!mouse.captured(), "Unfocused click captured");
   mouse.focus(true);
   expect(!mouse.captured(), "Focus gain recaptured without click");
-  for (auto action : {Action::toggle_gpu, Action::play_stop, Action::close}) {
+  for (auto action : {Action::toggle_gpu, Action::play_stop, Action::close, Action::switch_scene}) {
     press();
     expect(mouse.captured(), "Recapture failed");
     expect(mouse.dispatch(action) == action && !mouse.captured(), "Action failed to release");
@@ -56,6 +57,25 @@ void transitions(State state) {
   PlayMouse rejected(nullptr, [](SDL_Window*, bool) { return false; });
   rejected.click(state, false, 480, 270, 960, 540);
   expect(!rejected.captured(), "Failed mode switch advertised capture");
+}
+
+void flight() {
+  const wind::render::Camera start{{0, 0, 1}, {0, 4, 1}, 55};
+  const auto dive = Flight{.up = -1}.move(start, 300, 4.12F);
+  expect(std::abs(dive.eye.z + 3.12F) < 1e-5F && dive.target.z == dive.eye.z,
+         "Free camera did not reach the lower pool");
+  const auto look = Flight{.dx = 90, .dy = -300}.move(dive, 300, .05F);
+  expect(look.eye == dive.eye && look.target.x > 0 && look.target.z > 0,
+         "Looking up and right moved the eye or inverted the cursor");
+  const auto swim = Flight{.forward = 1}.move(look, 300, 4);
+  expect(std::abs(swim.eye.z - look.target.z) < 1e-5F && swim.eye.z > 0,
+         "Forward input did not follow the tilted camera out of the pool");
+  const auto diagonal = Flight{.forward = 1, .right = 1}.move(start, 300, 1);
+  expect(diagonal.eye.x > 0 && diagonal.eye.y > 0 &&
+             std::abs(std::hypot(diagonal.eye.x, diagonal.eye.y) - 1) < 1e-5F,
+         "Diagonal flight was reversed or unnormalized");
+  const auto edge = Flight{.wheel = 360}.move(start, 300, 1);
+  expect(edge.eye.y == 99 && edge.target.y == 100, "Out-of-range camera preset");
 }
 
 void rotation(State state) {
@@ -108,4 +128,5 @@ int main() {
   state.scene = world.snapshot();
   transitions(state);
   rotation(state);
+  flight();
 }

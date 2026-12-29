@@ -47,6 +47,40 @@ std::uint64_t number(std::string_view text, std::uint64_t limit) {
   return result;
 }
 
+void apply_preset(Arguments& config, Scene name) {
+  config.preset = name;
+  config.robot = name != Scene::rapids;
+  config.valley = name == Scene::valley || name == Scene::showcase;
+  config.terrain.grass = config.robot;
+  config.effects.horizon = name != Scene::editor;
+  config.gpu.single_sample = true;
+  switch (name) {
+  case Scene::showcase:
+    config.scene = "examples/showcase/scene.json";
+    config.rapids = river::falls;
+    break;
+  case Scene::rapids:
+    config.scene = "examples/world/empty.json";
+    config.rapids = river::falls;
+    break;
+  case Scene::valley:
+    config.scene = "examples/valley/scene.json";
+    config.views = "examples/valley/views.json";
+    break;
+  case Scene::underwater:
+    config.scene = "examples/robot/scene.json";
+    config.views = "examples/water/dive.json";
+    break;
+  case Scene::editor:
+    config.scene = fs::exists("runs/editor/scene.json") ? "runs/editor/scene.json"
+                                                        : "examples/robot/scene.json";
+    config.views = "examples/bridge/views.json";
+    break;
+  default:
+    invalid("Unknown editor scene");
+  }
+}
+
 void parse(Arguments& config, std::span<char*> args, bool editor) {
   std::size_t cursor = 0;
   if (!editor && !args.empty() && std::string_view(args.front()) == "capture") {
@@ -70,7 +104,18 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       }
       return args[cursor++];
     };
-    if (key == "--out") {
+    if (key == "--scene" || key == "--showcase" || (editor && key == "--rapids")) {
+      if (explicit_scene || config.preset != Scene::custom) {
+        invalid("Choose one scene name or one file");
+      }
+      const auto name = key == "--scene" ? value() : key.substr(2);
+      const auto match = std::ranges::find(scene_names, name);
+      if (match == scene_names.end() || match == scene_names.begin() ||
+          (!editor && name != "showcase")) {
+        invalid("Unknown scene preset");
+      }
+      config.preset = static_cast<Scene>(match - scene_names.begin());
+    } else if (key == "--out") {
       config.output = value();
     } else if (key == "--quality") {
       const auto name = value();
@@ -313,8 +358,33 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.tick = config.tick.value_or(0);
       config.inputs = "examples/valley/play.json";
     }
-  } else if (!config.effects.hiz || !config.effects.meshlets || config.effects.meshlet_debug) {
+  } else if (config.preset != Scene::showcase && config.preset != Scene::valley &&
+             (!config.effects.hiz || !config.effects.meshlets || config.effects.meshlet_debug)) {
     invalid("Meshlet diagnostics require --valley");
+  }
+  if (editor && !explicit_scene && !config.valley && config.preset == Scene::custom &&
+      !seen.contains("--character") && !config.frames && config.inputs.empty() &&
+      (config.headless || config.output.empty())) {
+    config.preset = Scene::showcase;
+  }
+  if (config.preset != Scene::custom) {
+    if (config.valley || !config.inputs.empty() || !config.route.empty() || config.sequence ||
+        config.verify_motion || !config.shader.empty() || !config.asset.empty() ||
+        seen.contains("--watch") || seen.contains("--character") || config.return_trip) {
+      invalid("Use either a gallery preset or a custom scene configuration");
+    }
+    const auto views = config.views;
+    config.watch = false;
+    apply_preset(config, config.preset);
+    if (!views.empty()) {
+      config.views = views;
+    }
+    if (!seen.contains("--height")) {
+      config.gpu.image_height = 1080;
+    }
+  }
+  if (config.preset != Scene::custom && config.tick.value_or(0) > 36000) {
+    invalid("Preset tick exceeds ten minutes");
   }
   if (config.dive) {
     if (config.valley || config.sequence != 480 || config.orbit_sun) {
@@ -334,8 +404,8 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
   if (!config.robot && (!config.route.empty() || !config.movement.empty())) {
     invalid("Movement inputs require --character robot");
   }
-  if (config.robot &&
-      (config.materials.ball_mass_kg > 0 || (config.bench && config.route.empty()))) {
+  if (config.robot && (config.materials.ball_mass_kg > 0 || (config.bench && config.route.empty() &&
+                                                             config.preset != Scene::showcase))) {
     invalid("Robot benchmarks need --robot-route and use the character mass");
   }
   if (!config.shader.empty() && !config.watch) {
@@ -364,7 +434,7 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     invalid("Return trip requires a benchmark");
   }
   if (config.bench &&
-      (!config.contact_waves || config.gpu.single_sample || config.terrain.water_probe)) {
+      (!config.contact_waves || seen.contains("--single-sample") || config.terrain.water_probe)) {
     invalid("Probe readback and forced single sampling are capture controls");
   }
   // Both Hi-Z and its unculled control read the same single-sample depth.
@@ -440,8 +510,8 @@ Json read_config(const fs::path& path, const char* missing) {
   return Json::parse(bytes, check_keys);
 }
 
-std::vector<render::RiverRock> load_cliffs() {
-  const auto data = read_config("examples/valley/cliffs.json", "MISSING_CLIFFS");
+std::vector<render::RiverRock> load_cliffs(const fs::path& path) {
+  const auto data = read_config(path, "MISSING_CLIFFS");
   const auto& rows = data.at("cliffs");
   if (data.size() != 2 || camera_integer(data.at("schema"), 1, 1) != 1 || !rows.is_array() ||
       rows.empty() || rows.size() > 256) {
@@ -544,9 +614,120 @@ void dive_sample(Json& row, const render::Readback& image, bool taa) {
 
 } // namespace
 
+void Session::prepare_scene() {
+  if (config.valley) {
+    cliffs = load_cliffs(config.preset == Scene::showcase ? "examples/showcase/cliffs.json"
+                                                          : "examples/valley/cliffs.json");
+  }
+  if (config.rapids.falls) {
+    reach = std::make_shared<Reach>(true, true, false, 0, false, false, true,
+                                    config.preset == Scene::showcase);
+  }
+  if (config.robot) {
+    require(configure_robot());
+  }
+  require(load_scene());
+  if (reach && config.views.empty()) {
+    cameras =
+        config.preset == Scene::showcase
+            ? Cameras{render::Camera{{6.18F, .72F, .45F}, {.1F, .49F, -.8F}, 65}, river::travel(0),
+                      render::Camera{{2.56F, .12F, -4.11F}, {2.33F, .12F, -1.2F}, 110}}
+            : Cameras{river::vista, river::travel(0),
+                      render::Camera{{2.12F, .12F, -3.11F}, {1.12F, .12F, -2.9F}, 92}};
+    presets = cameras;
+    config.custom_views = true;
+    return;
+  }
+  if (editor) {
+    config.presets = config.scene.string() + ".views.json";
+    if (config.views.empty() && fs::is_regular_file(config.presets)) {
+      config.views = config.presets;
+    }
+    if (config.views.empty() && config.valley) {
+      config.views = "examples/valley/views.json";
+    }
+  }
+  config.custom_views = !config.views.empty();
+  if (config.views.empty()) {
+    const auto terrain = std::ranges::any_of(world->snapshot()->chunks, [](const auto& mesh) {
+      return !mesh->water.empty() ||
+             std::ranges::any_of(mesh->positions, [](world::Vec3 p) { return p.z != 0; });
+    });
+    if (std::ranges::any_of(world->snapshot()->placements,
+                            [](const auto& p) { return p.prefab == "timber-bridge"; })) {
+      config.views = "examples/bridge/views.json";
+    } else if (preview.has_actor()) {
+      config.views = "examples/editor/views.json";
+    } else if (terrain) {
+      config.views = "examples/terrain/views.json";
+    } else {
+      config.views = render::has_scan(*world->snapshot()) ? "examples/pbr/views.json"
+                                                          : "examples/calibration/views.json";
+    }
+  }
+  cameras = load_cameras(config.views);
+  if (config.bench && config.valley &&
+      cameras.front().vertical_fov_deg != cameras[1].vertical_fov_deg) {
+    invalid("Valley benchmark endpoints must use the same field of view");
+  }
+  presets = cameras;
+  if (preview.robot() && !config.custom_views) {
+    focus_robot();
+  }
+}
+
+Status Session::switch_scene(Scene name) try {
+  if (dirty || paused || brush || config.preset == Scene::custom || name == Scene::custom) {
+    return {2, "SCENE_BUSY", "Finish editing and save before changing scenes", {}, {}};
+  }
+  // Stage all fallible input, mesh, placement and simulation work before
+  // releasing the previous document. Keep the editor, script and IPC endpoint.
+  Session next(editor);
+  next.config.gpu = config.gpu;
+  apply_preset(next.config, name);
+  next.prepare_scene();
+  config.scene = std::move(next.config.scene);
+  config.views = std::move(next.config.views);
+  config.presets = std::move(next.config.presets);
+  config.custom_views = next.config.custom_views;
+  config.valley = next.config.valley;
+  config.preset = name;
+  config.robot = next.config.robot;
+  config.materials = std::move(next.config.materials);
+  config.effects = next.config.effects;
+  config.shadows = next.config.shadows;
+  config.terrain = next.config.terrain;
+  config.rapids = next.config.rapids;
+  config.contact_waves = next.config.contact_waves;
+  world = std::move(next.world);
+  preview = std::move(next.preview);
+  reach = std::move(next.reach);
+  cliffs = std::move(next.cliffs);
+  cameras = presets = next.cameras;
+  selected = 0;
+  draft.reset();
+  prior_view.reset();
+  draft_preview = {};
+  brush_preview = {};
+  held.fill(false);
+  errors.fill({});
+  motion_tick = 0;
+  last_command.clear();
+  file_state = std::move(next.file_state);
+  next_id = std::move(next.next_id);
+  sequence = next.sequence;
+  ++generation;
+  return {};
+} catch (const Failure& error) {
+  return error.status;
+} catch (const Json::exception&) {
+  return {2, "INVALID_INPUT", "Malformed gallery scene", {}, {}};
+}
+
 void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode,
                       float exposure_dt_s) {
-  const auto snapshot = brush ? brush : world->snapshot();
+  const auto snapshot = brush ? brush : visible_scene();
+  const bool display = mode == Capture::display || mode == Capture::warmup;
   // A frozen background or rendercheck shot excludes the cursor. A scripted
   // editor frame keeps it even when the script also requests depth and IDs.
   const bool show_tool = mode == Capture::editor_planes || mode == Capture::display;
@@ -558,12 +739,24 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
                       active.transform(),  model,          tool,
                       active.layout.get(), active.deck(),  active.meadow(),
                       active.robot_frame()};
-  frame.waves = config.contact_waves ? active.waves() : nullptr;
+  frame.waves = config.contact_waves && (config.preset == Scene::custom || snapshot->playing)
+                    ? active.waves()
+                    : nullptr;
   frame.cliffs = cliffs;
+  const auto seed = reach ? reach->water.read() : nature::OverwashView{};
+  if (reach && config.terrain.water) {
+    reach->bind(frame, seed, config.rapids);
+    frame.water_audit = !display;
+  }
+  if (config.preset != Scene::custom && !display) {
+    frame.terrain.water_probe = true;
+  }
   frame.exposure_dt_s = exposure_dt_s;
-  frame.effects.taa &= config.sequence || (show_tool && !config.freeze && !config.tick);
+  frame.warmup = mode == Capture::warmup;
+  frame.effects.taa &=
+      config.sequence || ((show_tool || frame.warmup) && !config.freeze && !config.tick);
   brush_visible = tool.tool != render::BrushTool::off;
-  if (mode == Capture::display) {
+  if (display) {
     require(renderer.draw(frame));
     return;
   }
@@ -578,7 +771,16 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   shot.meshlets = metrics.meshlets;
 }
 
+void Session::prime_river(render::Renderer& renderer, std::uint64_t ticks) {
+  for (motion_tick = 0; motion_tick < ticks; ++motion_tick) {
+    capture(renderer, 0, editor ? Capture::warmup : Capture::display, 1.F / 60);
+  }
+}
+
 void Session::offscreen(render::Renderer& renderer) {
+  if (reach && config.terrain.water) {
+    prime_river(renderer, config.tick.value_or(120));
+  }
   shots.reserve(cameras.size());
   for (std::size_t i = 0; i < cameras.size(); ++i) {
     capture(renderer, i, Capture::scene, 0.F);
@@ -676,7 +878,7 @@ Json Session::report(const Status& status) const {
       {"timber_kg_m3", config.materials.timber_kg_m3},
       {"revision", snapshot ? snapshot->revision : 0U},
       {"generation", generation},
-      {"playing", snapshot && world->snapshot()->playing},
+      {"playing", world->snapshot() && (world->snapshot()->playing || (reach && config.bench))},
       {"gpu_paused", paused},
       {"gpu_pauses", pause_count},
       {"gpu_resumes", resume_count},
@@ -811,6 +1013,12 @@ Json Session::report(const Status& status) const {
       {"tip_displacement_m", snapshot && (preview.has_actor() || render::has_scan(*snapshot))
                                  ? 0.0F
                                  : motion.tip_displacement_m}};
+  if (config.preset != Scene::custom) {
+    result["scene_name"] = scene_names.at(static_cast<unsigned>(config.preset));
+    if (counter && editor) {
+      result["editor_heap"] = {{"frames", steady_frames}, {"calls", steady_calls}};
+    }
+  }
   if (config.valley) {
     result["meshlets_enabled"] = config.effects.meshlets;
     result["hiz_enabled"] = config.effects.meshlets && config.effects.hiz;
@@ -839,9 +1047,6 @@ struct WindowLifetime {
 
 Json Session::execute(std::span<char*> args) {
   parse(config, args, editor != nullptr);
-  if (config.valley) {
-    cliffs = load_cliffs();
-  }
   std::optional<Script> script;
   if (config.headless) {
     script.emplace(config);
@@ -861,46 +1066,7 @@ Json Session::execute(std::span<char*> args) {
       require(initial.status);
       model = std::move(initial.model);
     }
-    if (config.robot) {
-      require(configure_robot());
-    }
-    require(load_scene());
-    if (editor) {
-      config.presets = config.scene.string() + ".views.json";
-      if (config.views.empty() && fs::is_regular_file(config.presets)) {
-        config.views = config.presets;
-      }
-      if (config.views.empty() && config.valley) {
-        config.views = "examples/valley/views.json";
-      }
-    }
-    config.custom_views = !config.views.empty();
-    if (config.views.empty()) {
-      const auto terrain = std::ranges::any_of(world->snapshot()->chunks, [](const auto& mesh) {
-        return !mesh->water.empty() ||
-               std::ranges::any_of(mesh->positions, [](world::Vec3 p) { return p.z != 0; });
-      });
-      if (std::ranges::any_of(world->snapshot()->placements,
-                              [](const auto& p) { return p.prefab == "timber-bridge"; })) {
-        config.views = "examples/bridge/views.json";
-      } else if (preview.has_actor()) {
-        config.views = "examples/editor/views.json";
-      } else if (terrain) {
-        config.views = "examples/terrain/views.json";
-      } else {
-        config.views = render::has_scan(*world->snapshot()) ? "examples/pbr/views.json"
-                                                            : "examples/calibration/views.json";
-      }
-    }
-    cameras = load_cameras(config.views);
-    if (config.bench && config.valley &&
-        cameras.front().vertical_fov_deg != cameras[1].vertical_fov_deg) {
-      invalid("Valley benchmark endpoints must use the same field of view");
-    }
-    presets = cameras;
-    if (preview.robot() && !config.custom_views) {
-      focus_robot();
-    }
+    prepare_scene();
     const WindowLifetime window{editor};
     if (editor) {
       if (!config.ipc.empty() && !channel.listen(config.ipc)) {
@@ -989,9 +1155,14 @@ Json Session::execute(std::span<char*> args) {
         }
       }
     } else if (config.bench) {
-      render::Frame frame{*world->snapshot(), cameras.front(), 0,  config.shadows,
-                          config.effects,     config.terrain,  {}, model};
+      const auto snapshot = visible_scene();
+      render::Frame frame{*snapshot,      cameras.front(), 0,  config.shadows,
+                          config.effects, config.terrain,  {}, model};
       frame.cliffs = cliffs;
+      const auto seed = reach ? reach->water.read() : nature::OverwashView{};
+      if (reach) {
+        reach->bind(frame, seed, config.rapids);
+      }
       performance = benchmark(renderer, metrics, frame, config.gpu.validation, counter,
                               config.materials, config.return_trip, cameras[1]);
     } else {

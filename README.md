@@ -41,7 +41,7 @@ cmake --build --preset release -j 12
 export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
 python3 scripts/wind_doctor.py
 build/release/bin/rendercheck capture examples/calibration/scene.json --tick 0 --validate --verify-motion
-build/release/bin/wind_editor --headless --script examples/headless/events.json --out runs/editor --validate
+build/release/bin/wind_editor examples/editor/scene.json --headless --script examples/headless/events.json --out runs/brush --validate
 ```
 
 Agent tests must stay [windowless](docs/agents/rendercheck.md#windowless-agent-tests).

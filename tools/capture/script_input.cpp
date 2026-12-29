@@ -129,7 +129,31 @@ Step Script::parse_step(const Json& input) {
     step.samples.emplace_back();
   };
   Event sample;
-  if (name == "wait") {
+  if (name == "flight") {
+    allowed += "path_mm ";
+    const auto& path = input.at("path_mm");
+    if (config_.preset == Scene::custom || !path.is_array() || path.empty() ||
+        path.size() > 18000) {
+      reject("Use a bounded camera path in a gallery scene");
+    }
+    for (const auto& pose : path) {
+      if (!pose.is_array() || pose.size() != 6) {
+        reject("Expected eye and target in millimetres");
+      }
+      const auto point = [&](std::size_t i) {
+        const auto axis = [&](std::size_t j) {
+          return float(integer(pose.at(i + j), -100000, 100000)) * .001F;
+        };
+        return world::Vec3{axis(0), axis(1), axis(2)};
+      };
+      const auto eye = point(0), target = point(3);
+      if (eye.x == target.x && eye.y == target.y) {
+        reject("Vertical camera has no azimuth");
+      }
+      step.path.push_back({eye, target});
+    }
+    step.frames = static_cast<unsigned>(step.path.size());
+  } else if (name == "wait") {
     allowed += "frames ";
     step.frames = static_cast<unsigned>(integer(input.at("frames"), 1, 18000));
   } else if (name == "await_ipc") {
@@ -147,7 +171,7 @@ Step Script::parse_step(const Json& input) {
     allowed += "key ";
     sample.kind = name == "key_down" ? Kind::key_down : Kind::key_up;
     sample.key = input.at("key").get<std::string>();
-    constexpr std::array<std::string_view, 6> keys{"w", "a", "s", "d", "shift", "space"};
+    constexpr std::array<std::string_view, 8> keys{"w", "a", "s", "d", "shift", "space", "q", "e"};
     if (std::ranges::find(keys, sample.key) == keys.end()) {
       reject("Unknown movement key");
     }
@@ -156,9 +180,9 @@ Step Script::parse_step(const Json& input) {
     allowed += "key ";
     sample.kind = Kind::key;
     sample.key = input.at("key").get<std::string>();
-    constexpr std::array<std::string_view, 13> keys{
+    constexpr std::array<std::string_view, 14> keys{
         "ctrl+z", "ctrl+y", "ctrl+shift+z", "ctrl+s", "space", "w", "e", "p", "b",
-        "c",      "g",      "escape",       "f9"};
+        "c",      "g",      "escape",       "f9",     "h"};
     if (std::ranges::find(keys, sample.key) == keys.end()) {
       reject("Unknown editor shortcut");
     }
@@ -342,6 +366,14 @@ Input Script::next(Session& session) {
     return session.editor->poll(&idle);
   }
   ++offset_;
+  if (!active_->path.empty()) {
+    if (session.paused || session.draft || session.editor->poll(&idle).action != Action::none) {
+      reject("A flight needs a free editor camera");
+    }
+    auto pose = active_->path.at(offset_ - 1);
+    pose.vertical_fov_deg = session.cameras[session.selected].vertical_fov_deg;
+    return {Action::camera, 0, pose};
+  }
   return session.editor->poll(active_->samples.empty() ? &idle : &active_->samples.at(offset_ - 1));
 }
 

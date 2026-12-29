@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "cliffs": [
+    {"scan":"namaqualand_boulder_04","center_mm":[-6250,5840,2780],"scale_milli":2790,"yaw_deg":31,"finish":"moss"},
+    {"scan":"namaqualand_boulder_06","center_mm":[-8600,-5300,4140],"scale_milli":3550,"yaw_deg":45,"finish":"bare"},
+    {"scan":"namaqualand_boulder_03","center_mm":[-7640,7320,4640],"scale_milli":3190,"yaw_deg":139,"finish":"scree"},
+    {"scan":"namaqualand_boulder_06","center_mm":[-9400,7950,5920],"scale_milli":4070,"yaw_deg":-27,"finish":"bare"},
+    {"scan":"boulder_01","center_mm":[-3450,-4880,1280],"scale_milli":1790,"yaw_deg":92,"finish":"moss"},
+    {"scan":"rock_09","center_mm":[3550,1710,-1600],"scale_milli":2640,"yaw_deg":27,"finish":"scree"},
+    {"scan":"rock_07","center_mm":[1680,1740,-1670],"scale_milli":3920,"yaw_deg":51,"finish":"moss"},
+    {"scan":"namaqualand_boulder_04","center_mm":[2510,4480,-840],"scale_milli":720,"yaw_deg":-53,"finish":"humus"},
+    {"scan":"namaqualand_boulder_06","center_mm":[3710,-3920,-1490],"scale_milli":850,"yaw_deg":10,"finish":"bare"}
+  ]
+}

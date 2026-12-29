@@ -27,7 +27,9 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
   }
   if (effects.grass) {
     grass = std::make_unique<placement::GrassField>();
-    if (auto result = grass->build(snapshot, layout->paths, effects.wind); !result) {
+    if (auto result = grass->build(materials.grass_surface ? *materials.grass_surface : snapshot,
+                                   layout->paths, effects.wind);
+        !result) {
       return problem(result);
     }
     track_ = effects.tracks;

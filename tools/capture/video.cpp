@@ -17,7 +17,7 @@ namespace {
 }
 } // namespace
 
-void Video::open(const std::filesystem::path& path, std::uint32_t rows) {
+void Video::open(const std::filesystem::path& path, std::uint32_t rows, unsigned fps) {
   const auto size = std::to_string(rows * 16 / 9) + "x" + std::to_string(rows);
   std::vector<std::string> command{"ffmpeg",
                                    "-nostdin",
@@ -33,7 +33,7 @@ void Video::open(const std::filesystem::path& path, std::uint32_t rows) {
                                    "-video_size",
                                    size,
                                    "-framerate",
-                                   "30",
+                                   std::to_string(fps),
                                    "-i",
                                    "pipe:0",
                                    "-an",
@@ -48,6 +48,11 @@ void Video::open(const std::filesystem::path& path, std::uint32_t rows) {
                                    "-movflags",
                                    "+faststart",
                                    std::filesystem::absolute(path).string()};
+  if (fps == 60) {
+    command.insert(command.end() - 1,
+                   {"-vf", "scale=out_color_matrix=bt709:out_range=tv", "-color_range", "tv",
+                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"});
+  }
   std::vector<char*> argv;
   argv.reserve(command.size() + 1);
   for (auto& arg : command) {

@@ -43,8 +43,15 @@ std::string_view action_name(Action action) {
                              "select_ball",
                              "select_robot",
                              "drive",
-                             "jump"};
-  static_assert(names.size() == static_cast<unsigned>(Action::jump) + 1);
+                             "jump",
+                             "switch_scene",
+                             "set_sun",
+                             "toggle_pcss",
+                             "toggle_spray_light",
+                             "toggle_foam",
+                             "toggle_falls",
+                             "toggle_volume_shadows"};
+  static_assert(names.size() == static_cast<unsigned>(Action::toggle_volume_shadows) + 1);
   return names.at(static_cast<unsigned>(action));
 }
 
@@ -101,7 +108,8 @@ void Script::start() {
       external_video_.emplace(path);
     }
     const auto& parent = external_video_ ? external_video_->path() : folder_;
-    video_.open(parent / path.filename(), config_.gpu.image_height);
+    video_.open(parent / path.filename(), config_.gpu.image_height,
+                config_.preset == Scene::custom ? 30U : 60U);
   }
   events_.open(folder_ / "events.jsonl");
   layouts_.open(folder_ / "layout.json");
@@ -214,6 +222,48 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
            {"ipc_changes", session.ipc_changes},
            {"diagnostic", session.diagnostic},
            {"camera_pose", pose(session.cameras[session.selected], config_.far_clip())}};
+  if (config_.preset != Scene::custom) {
+    row["scene_name"] = scene_names.at(static_cast<unsigned>(config_.preset));
+    row["generation"] = session.generation;
+    row["allocation_bytes"] = session.metrics.allocation_bytes;
+    row["vram_used_bytes"] = session.metrics.vram_used_bytes;
+    row["sun_elevation_deg"] = config_.effects.sun_elevation_deg;
+    row["gi"] = config_.effects.gi;
+    row["pcss"] = config_.effects.pcss;
+    row["falls"] = config_.rapids.falls;
+    row["foam"] = config_.rapids.foam;
+    if (scene) {
+      row["gi_pixels"] = scene->gi_pixels;
+      row["particles"] = scene->columns.size() / 5;
+      if (scene->water_level_m) {
+        row["water_level_m"] = *scene->water_level_m;
+      }
+      std::size_t foam = 0, transmitted = 0, reflected = 0;
+      for (std::size_t i = 0; i < scene->ids.size(); ++i) {
+        if (scene->ids[i] != render::water_id) {
+          continue;
+        }
+        if (session.reach && (scene->albedo_roughness.at(i) & 255U)) {
+          ++foam;
+        }
+        if (!scene->water_optics.empty()) {
+          const auto bits = scene->water_optics.at(i);
+          if (bits & (1U << 26U)) {
+            if (bits & (1U << 27U)) {
+              ++transmitted;
+            } else if ((bits >> 31U) && ((bits >> 8U) & 255U) == 255U) {
+              ++reflected;
+            }
+          }
+        }
+      }
+      row["foam_pixels"] = foam;
+      row["transmitted_pixels"] = transmitted;
+      row["tir_hit_pixels"] = reflected;
+      row["falls_pixels"] = std::ranges::count(scene->ids, 9U);
+      row["spray_pixels"] = std::ranges::count(scene->ids, 10U);
+    }
+  }
   row["character"] = session.preview.robot() ? "robot" : "ball";
   if (config_.valley) {
     row["meshlets_enabled"] = config_.effects.meshlets;

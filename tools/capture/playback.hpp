@@ -20,6 +20,8 @@ struct PreviewMaterials {
   std::shared_ptr<const RobotModel> robot;
   std::shared_ptr<const std::vector<sim::RobotInput>> route;
   sim::Movement movement{};
+  // Optional subset of the same terrain triangles, for dry banks on a hydraulic patch.
+  std::shared_ptr<const world::Snapshot> grass_surface;
   float ball_mass_kg{};
   float timber_kg_m3{sim::Box{}.density_kg_m3};
 };

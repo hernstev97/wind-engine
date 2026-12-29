@@ -1,3 +1,6 @@
+#ifdef WIND_EDITOR_HEAP_PROBE
+#include "heap_counter.hpp"
+#endif
 #include "application.hpp"
 #include "budget.hpp"
 #include "controls.hpp"
@@ -89,7 +92,11 @@ public:
       io.DisplaySize = {static_cast<float>(dimensions.width),
                         static_cast<float>(dimensions.height)};
       io.DeltaTime = 1.0F / 30;
+#ifndef WIND_EDITOR_HEAP_PROBE
       controls_.trace(*headless);
+#else
+      io.DeltaTime = 1.F / 60;
+#endif
       return {};
     }
     sdl_backend_ = ImGui_ImplSDL3_InitForVulkan(window_.get());
@@ -279,5 +286,10 @@ private:
 
 int main(int argc, char** argv) {
   Desktop editor;
-  return wind::capture::run(std::span(argv, static_cast<std::size_t>(argc)).subspan(1), &editor);
+  wind::capture::AllocationCounter counter = nullptr;
+#ifdef WIND_EDITOR_HEAP_PROBE
+  counter = []() noexcept { return calls.load(); };
+#endif
+  return wind::capture::run(std::span(argv, static_cast<std::size_t>(argc)).subspan(1), &editor,
+                            counter);
 }
