@@ -74,7 +74,7 @@ void apply_preset(Arguments& config, Scene name) {
   case Scene::editor:
     config.scene = fs::exists("runs/editor/scene.json") ? "runs/editor/scene.json"
                                                         : "examples/robot/scene.json";
-    config.views = "examples/bridge/views.json";
+    config.views = "examples/showcase/meadow.json";
     break;
   default:
     invalid("Unknown editor scene");
@@ -637,7 +637,7 @@ void Session::prepare_scene() {
             ? Cameras{render::Camera{{6.18F, .72F, .45F}, {.1F, .49F, -.8F}, 65}, river::travel(0),
                       render::Camera{{2.56F, .12F, -4.11F}, {2.33F, .12F, -1.2F}, 110}}
             : Cameras{river::vista, river::travel(0),
-                      render::Camera{{2.12F, .12F, -3.11F}, {1.12F, .12F, -2.9F}, 92}};
+                      render::Camera{{2.12F, .12F, -3.18F}, {1.61F, .12F, -.6F}, 108}};
     presets = cameras;
     config.custom_views = true;
     return;

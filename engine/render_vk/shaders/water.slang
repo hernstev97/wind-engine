@@ -136,7 +136,7 @@ float2 projectDirection(float3 d) {
 // Air has its own visibility from the waterline. A submerged foreground
 // object cannot punch holes in the far bank, and a ray leaving the main
 // frustum still sees the same bank. Alpha is coverage over a clear target.
-float3 throughAir(float3 direction, out bool solid) {
+float3 throughAir(float3 direction, out bool solid, out bool sheet) {
     // A sloping facet can transmit a ray below the global horizon.
     // Keep its azimuth and sample the last fully covered shoreline
     // footprint, inside the rim of the finite stereographic chart.
@@ -146,7 +146,10 @@ float3 throughAir(float3 direction, out bool solid) {
     q *= min(1,radius*rsqrt(max(1.e-8,dot(q,q))));
     float4 hit = airView.SampleLevel(linearSampler,.5+.5*q,0);
     solid = hit.a>.5;
-    return hit.rgb+(1-hit.a)*atmosphere(direction);
+    // Coverage is one on opaque land, two on the moving sheet. Keep
+    // its provenance in the optical readback, not in the primary ID.
+    sheet = hit.a>1.5;
+    return hit.rgb+(1-saturate(hit.a))*atmosphere(direction);
 }
 
 // Alpha in the reverse mirror is the distance from the virtual eye to
@@ -217,7 +220,7 @@ Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) 
     float k = 1-eta*eta*(1-ci*ci);
     float F = 1;
     float3 air = 0;
-    bool solid = false, found = false;
+    bool solid = false, found = false, sheet = false;
     if (k>0) {
         float ct = sqrt(k);
         // Unpolarized dielectric Fresnel for a water-to-air traversal.
@@ -225,7 +228,7 @@ Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) 
         float rp = (ci-eta*ct)/(ci+eta*ct);
         F = .5*(rs*rs+rp*rp);
         float3 exitRay = eta*incidentRay+(ct-eta*ci)*n;
-        air = throughAir(terrainEnabled(32) ? exitRay : incidentRay,solid);
+        air = throughAir(terrainEnabled(32) ? exitRay : incidentRay,solid,sheet);
     }
     float3 bed = reflectedBed(input.world,reflect(incidentRay,n),found);
     Output o = (Output)0;
@@ -237,7 +240,7 @@ Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) 
     // looking out of the pool. The underside has no froth contribution.
     if (fieldEnabled(65536|262144)) o.albedoRoughness.r = 0;
     // F, air-solid hit, underside, non-zero transmission and mirror hit.
-    o.id = 0x82u | (uint(round(255*F))<<8) | (uint(solid)<<25)
+    o.id = 0x82u | (uint(round(255*F))<<8) | (uint(sheet)<<24) | (uint(solid)<<25)
          | (1u<<26) | (uint(k>0)<<27) | (uint(found)<<31);
     return o;
 }
@@ -375,6 +378,88 @@ Mist mistMain(Varying input, out uint mask : SV_Coverage) {
     return o;
 }
 
+// The main view and the refracted air chart shade identical moving strips.
+// Only the main view can read the opaque snapshot behind the curtain.
+Output sheetSurface(Varying input, float3 v, float3 wall) {
+    float t = input.uv.y;
+    // Across overlapping strips, carry the rolling foam in a common
+    // transverse frame. The launch clock still accelerates with gravity.
+    float2 launch = wind[0].xy+.5*wind[0].z;
+    float2 local = input.world.xy-launch;
+    float2 f = float2(local.y+.09*local.x,t-wind[1].z);
+    // t is the reconstructed flight time. Constant phase travels
+    // with the launch velocity and accelerates by g along the sheet.
+    float3 plume = field(f*float2(3.2,2.4));
+    float3 warp = field(f*float2(8,5)+.37*plume.yz);
+    float3 tumble = field(rotatePlane(f*float2(9,17))+.41*warp.yz);
+    float2 ribbon = f+float2(.038,.019)*plume.yz+.015*warp.yz+.009*tumble.yz;
+    float2 crossflow = float2(input.world.x+input.world.y,input.world.z);
+    float3 eddy = field(crossflow*float2(8,5)+float2(0,wind[1].z*6));
+    ribbon.x += .032*eddy.y*smoothstep(.03,.46,t);
+    float3 cord = field(ribbon*float2(18,6));
+    float3 thread = field(ribbon*float2(78,13)+.67*cord.x);
+    float3 lace = field(ribbon*float2(187,21)+thread.x);
+    float impact = smoothstep(input.tangent.z-.21,input.tangent.z,t+.14*(eddy.x-.5));
+    float fall = smoothstep(.015,.38,t+.1*(warp.x-.5));
+    float3 lateral = float3(input.tangent.xy,0);
+    float3 n = normalize(input.normal + lateral*(.17*warp.y+.12*cord.y+.07*thread.y));
+    float back = pow(saturate(dot(-v,camera.towardLight)),4);
+    float3 beam = sunlight[9].rgb*cloudSun(input.world);
+    float3 light = skyIrradiance(n)+beam*(.43+.4*saturate(dot(n,camera.towardLight))+.32*back);
+    float3 sky = horizon(reflect(-v,n));
+    float fresnelWeight = .05+.72*pow(1-saturate(dot(v,n)),5);
+    // The top of the opaque snapshot still sees the upstream gravel.
+    // Transition through deep, aerated water before revealing the cliff.
+    float entry = smoothstep(.11,.34,t+.065*(warp.x-.5));
+    float3 deep = light*float3(.13,.21,.23)/pi;
+    float3 transmitted = lerp(deep,wall,entry);
+    float3 glass = lerp(transmitted*float3(.72,.86,.89)+float3(.011,.02,.023)*light/pi,sky,fresnelWeight);
+    float core = smoothstep(.30,.73,.58*plume.x+.42*warp.x);
+    float filament = smoothstep(.27,.75,.49*cord.x+.35*thread.x+.16*lace.x);
+    float3 spray = field(crossflow*float2(46,27)+.6*eddy.yz+float2(0,wind[1].z*14));
+    float secondary = field(float2(f.x*32+eddy.x, f.y*9+spray.x)).x;
+    float3 atom = field(crossflow*float2(93,56)+spray.yz*.54+float2(0,wind[1].z*19));
+    float scatter = .31*eddy.x+.37*spray.x+.32*atom.x;
+    float3 spindrift = field(float2(f.x*13+2*plume.x,f.y*7)+spray.yz*.19);
+    float cloud = field(crossflow*float2(23,16)+.54*spindrift.yz+float2(0,wind[1].z*10)).x;
+    float fringe = smoothstep(.12,1,input.crest.x+.28*(plume.x-.5)+.2*(cloud-.5));
+    float edge = 1-fringe*smoothstep(.012,.14,t);
+    float holes = smoothstep(.24,.69,.34*core+.24*filament+.26*scatter+.16*cloud);
+    float dissolve = edge*(1-smoothstep(.82,1.,input.crest.x));
+    dissolve *= smoothstep(.24,.54,input.tangent.z);
+    filament = smoothstep(.23,.89,filament*.66+.34*spray.x);
+    float depth = (.04+.96*holes)*(.015+core*.78+filament*.68+.26*secondary)*(.13+.87*fall);
+    float density = 1-exp(-depth-.56*impact);
+    float3 bubbles = float3(.78,.89,.92)*light*(.28+.28*thread.x+.18*lace.x+.53*scatter)/pi;
+    float veil = smoothstep(.25,.78,.34*scatter+.34*spindrift.x+.32*cloud)*fall;
+    float3 front = field(rotatePlane(f*float2(5.3,18))+.53*plume.yz+.29*tumble.yz);
+    float pockets = smoothstep(.29,.76,.53*front.x+.31*tumble.x+.16*cloud);
+    float3 floc = normalize(n+.46*float3(lateral.xy*front.y,front.z));
+    bubbles *= .8+.36*saturate(dot(floc,camera.towardLight))+.23*pockets;
+    float3 shade = lerp(glass,bubbles,saturate(density+.59*fall*(pockets-.16)));
+    shade = lerp(shade,light*float3(.68,.75,.77)/pi,veil*(.26+.27*impact));
+
+    // Diffuse spray at the receiving surface follows every landing
+    // strip, including impacts partly occluded by the far bank.
+    float boil = smoothstep(.54,.97,t/max(input.tangent.z,.01)+.18*(cloud-.5));
+    shade = lerp(shade,light*float3(.65,.74,.77)/pi,boil*(.22+.42*scatter));
+    float3 geometric = n;
+    float3 indirect = 0;
+    float4 material = float4(lerp(float3(.055,.13,.14),float3(.75,.89,.92),density),.13+.47*density);
+    if(t<.18) crestLayer(input.world,(.18-t)/.145,shade,indirect,n,geometric,material);
+    Output o = (Output)0;
+    // Fade all radiance, including the impact veil, at the free edge.
+    float alpha = smoothstep(.0,.87,dissolve);
+    // Keep the last strip optically connected across a moving impact.
+    alpha = lerp(alpha,1.,1-smoothstep(.03,.25,t));
+    o.direct = float4(lerp(wall,shade,alpha),1);
+    o.normals = float4(.5+.5*n,1);
+    o.geometry = float4(.5+.5*geometric,1);
+    o.albedoRoughness = material;
+    o.id = 9;
+    return o;
+}
+
 [shader("fragment")]
 Output waterMain(Varying input, out uint mask : SV_Coverage) {
     mask = 0xffffffffu;
@@ -383,91 +468,12 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         // contact from above. Below the interface it must not occlude the
         // underside or bypass its refraction and total internal reflection.
         if (nearHeight(uint2(input.position.xy))<0) { mask=0; return (Output)0; }
-        float t = input.uv.y;
         // A short hop at a scan is already covered by the reconstructed
         // run-up. Avoid stretching an entire crest across a sub-cell step.
         if (terrainEnabled(1048576) && input.tangent.z<.24) { mask=0; return (Output)0; }
-        // Across overlapping strips, carry the rolling foam in a common
-        // transverse frame. The launch clock still accelerates with gravity.
-        float2 launch = wind[0].xy+.5*wind[0].z;
-        float2 local = input.world.xy-launch;
-        float2 f = float2(local.y+.09*local.x,t-wind[1].z);
-        // t is the reconstructed flight time. Constant phase travels
-        // with the launch velocity and accelerates by g along the sheet.
-        float3 plume = field(f*float2(3.2,2.4));
-        float3 warp = field(f*float2(8,5)+.37*plume.yz);
-        float3 tumble = field(rotatePlane(f*float2(9,17))+.41*warp.yz);
-        float2 ribbon = f+float2(.038,.019)*plume.yz+.015*warp.yz+.009*tumble.yz;
-        float2 crossflow = float2(input.world.x+input.world.y,input.world.z);
-        float3 eddy = field(crossflow*float2(8,5)+float2(0,wind[1].z*6));
-        ribbon.x += .032*eddy.y*smoothstep(.03,.46,t);
-        float3 cord = field(ribbon*float2(18,6));
-        float3 thread = field(ribbon*float2(78,13)+.67*cord.x);
-        float3 lace = field(ribbon*float2(187,21)+thread.x);
-        float impact = smoothstep(input.tangent.z-.21,input.tangent.z,t+.14*(eddy.x-.5));
-        float fall = smoothstep(.015,.38,t+.1*(warp.x-.5));
-        float3 lateral = float3(input.tangent.xy,0);
-        float3 n = normalize(input.normal + lateral*(.17*warp.y+.12*cord.y+.07*thread.y));
-        float3 v = normalize(camera.eye-input.world);
-        float back = pow(saturate(dot(-v,camera.towardLight)),4);
-        float3 beam = sunlight[9].rgb*cloudSun(input.world);
-        float3 light = skyIrradiance(n)+beam*(.43+.4*saturate(dot(n,camera.towardLight))+.32*back);
-        float3 sky = horizon(reflect(-v,n));
-        float fresnelWeight = .05+.72*pow(1-saturate(dot(v,n)),5);
-        // Composite the two optical depths against the actual opaque
-        // snapshot. Do not fetch a displaced tap across a foreground edge.
         int2 at = int2(input.position.xy);
         float3 wall = bedDirect[at].rgb+bedIndirect[at].rgb;
-        // The top of the opaque snapshot still sees the upstream gravel.
-        // Transition through deep, aerated water before revealing the cliff.
-        float entry = smoothstep(.11,.34,t+.065*(warp.x-.5));
-        float3 deep = light*float3(.13,.21,.23)/pi;
-        float3 transmitted = lerp(deep,wall,entry);
-        float3 glass = lerp(transmitted*float3(.72,.86,.89)+float3(.011,.02,.023)*light/pi,sky,fresnelWeight);
-        float core = smoothstep(.30,.73,.58*plume.x+.42*warp.x);
-        float filament = smoothstep(.27,.75,.49*cord.x+.35*thread.x+.16*lace.x);
-        float3 spray = field(crossflow*float2(46,27)+.6*eddy.yz+float2(0,wind[1].z*14));
-        float secondary = field(float2(f.x*32+eddy.x, f.y*9+spray.x)).x;
-        float3 atom = field(crossflow*float2(93,56)+spray.yz*.54+float2(0,wind[1].z*19));
-        float scatter = .31*eddy.x+.37*spray.x+.32*atom.x;
-        float3 spindrift = field(float2(f.x*13+2*plume.x,f.y*7)+spray.yz*.19);
-        float cloud = field(crossflow*float2(23,16)+.54*spindrift.yz+float2(0,wind[1].z*10)).x;
-        float fringe = smoothstep(.12,1,input.crest.x+.28*(plume.x-.5)+.2*(cloud-.5));
-        float edge = 1-fringe*smoothstep(.012,.14,t);
-        float holes = smoothstep(.24,.69,.34*core+.24*filament+.26*scatter+.16*cloud);
-        float dissolve = edge*(1-smoothstep(.82,1.,input.crest.x));
-        dissolve *= smoothstep(.24,.54,input.tangent.z);
-        filament = smoothstep(.23,.89,filament*.66+.34*spray.x);
-        float depth = (.04+.96*holes)*(.015+core*.78+filament*.68+.26*secondary)*(.13+.87*fall);
-        float density = 1-exp(-depth-.56*impact);
-        float3 bubbles = float3(.78,.89,.92)*light*(.28+.28*thread.x+.18*lace.x+.53*scatter)/pi;
-        float veil = smoothstep(.25,.78,.34*scatter+.34*spindrift.x+.32*cloud)*fall;
-        float3 front = field(rotatePlane(f*float2(5.3,18))+.53*plume.yz+.29*tumble.yz);
-        float pockets = smoothstep(.29,.76,.53*front.x+.31*tumble.x+.16*cloud);
-        float3 floc = normalize(n+.46*float3(lateral.xy*front.y,front.z));
-        bubbles *= .8+.36*saturate(dot(floc,camera.towardLight))+.23*pockets;
-        float3 shade = lerp(glass,bubbles,saturate(density+.59*fall*(pockets-.16)));
-        shade = lerp(shade,light*float3(.68,.75,.77)/pi,veil*(.26+.27*impact));
-
-        // Diffuse spray at the receiving surface follows every landing
-        // strip, including impacts partly occluded by the far bank.
-        float boil = smoothstep(.54,.97,t/max(input.tangent.z,.01)+.18*(cloud-.5));
-        shade = lerp(shade,light*float3(.65,.74,.77)/pi,boil*(.22+.42*scatter));
-        float3 geometric = n;
-        float3 indirect = 0;
-        float4 material = float4(lerp(float3(.055,.13,.14),float3(.75,.89,.92),density),.13+.47*density);
-        if(t<.18) crestLayer(input.world,(.18-t)/.145,shade,indirect,n,geometric,material);
-        Output o = (Output)0;
-        // Fade all radiance, including the impact veil, at the free edge.
-        float alpha = smoothstep(.0,.87,dissolve);
-        // Keep the last strip optically connected across a moving impact.
-        alpha = lerp(alpha,1.,1-smoothstep(.03,.25,t));
-        o.direct = float4(lerp(wall,shade,alpha),1);
-        o.normals = float4(.5+.5*n,1);
-        o.geometry = float4(.5+.5*geometric,1);
-        o.albedoRoughness = material;
-        o.id = 9;
-        return o;
+        return sheetSurface(input,normalize(camera.eye-input.world),wall);
     }
     if (input.id == 8) {
         float r2 = dot(input.uv,input.uv);

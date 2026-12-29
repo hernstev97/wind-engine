@@ -87,9 +87,9 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     float eyeZ = immersion[0].y;
     bool wet = nearZ < 0;
     float4 spray = 0;
-    if (terrainEnabled(1u<<27)) {
+    if (!wet && terrainEnabled(1u<<27)) {
         spray = sceneRadiance[at];
-        if (spray.a>0 && !wet && terrainEnabled(1u<<21)) {
+        if (spray.a>0 && terrainEnabled(1u<<21)) {
             uint4 bytes = uint4(round(debugLighting[at]*255));
             float z = asfloat(bytes.x|(bytes.y<<8)|(bytes.z<<16)|(bytes.w<<24));
             float4 air = volumeAt(at,z);
