@@ -23,7 +23,7 @@ render::Camera river::travel(float time) {
 
 Reach::Reach(bool step, bool stones, bool wall, float shift, bool optics, bool dry, bool valley,
              bool showcase)
-    : dry_bed(dry), landing(showcase) {
+    : dry_bed(dry), plunge_pool(step && stones) {
   scene.revision = 33U + 128U * unsigned(showcase) + 64U * unsigned(valley) + 32U * unsigned(dry) +
                    16U * unsigned(optics) + unsigned(step) + 2U * unsigned(stones) +
                    4U * unsigned(wall) + 8U * unsigned(shift != 0);
@@ -307,7 +307,7 @@ void Reach::bind(render::Frame& frame, const nature::OverwashView& seed,
   frame.rapids = effects;
   frame.river_rocks = scans;
   frame.water_sill_m = .035F;
-  if (landing) {
+  if (plunge_pool) {
     frame.downstream_sill_m = -2.6F;
   }
   frame.waves = nullptr;

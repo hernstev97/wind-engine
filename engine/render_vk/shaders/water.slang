@@ -196,6 +196,10 @@ float3 channelNormal(float3 p, float3 meshNormal) {
     shoreField.GetDimensions(w,h);
     if (terrainEnabled(2048)) h = w;
     float2 g = (p.xy-wind[0].xy)/wind[0].z-.5;
+    // The raw spline includes steep contact deposits above the pool.
+    // Its bounded surface already supplies the matching tangent.
+    if (terrainEnabled(1048576) && wind[2].y<wind[2].x && g.x>=float(w/2)-.5)
+        return meshNormal;
     float4 dx,dy;
     float4 wx = waveWeights(frac(g.x),dx);
     float4 wy = waveWeights(frac(g.y),dy);

@@ -22,7 +22,7 @@ inline constexpr render::Rapids falls{true, true, 1, 1.65F};
 struct Reach {
   world::Snapshot scene;
   nature::Overwash water;
-  bool dry_bed{}, landing{};
+  bool dry_bed{}, plunge_pool{};
   std::vector<render::RiverRock> scans;
   Reach(bool step, bool stones, bool wall = false, float shift = 0, bool optics = false,
         bool dry = false, bool valley = false, bool showcase = false);
