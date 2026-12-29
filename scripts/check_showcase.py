@@ -34,6 +34,8 @@ def verify(folder, height, tour=TOUR):
     switches = []
     for row in rows:
         event = row["input"]
+        check(all(row.get(k) == v for k, v in event.get("expect", {}).items()),
+              f"Unmatched control receipt: {event}")
         if "widget" in event:
             check(row["widget"] == event["widget"] and row["widget_id"] and
                   any(w["activated"] and not w["disabled"] and w["id"] == row["widget_id"]
@@ -76,6 +78,16 @@ def verify(folder, height, tour=TOUR):
             check(np.count_nonzero(ids == 7) > 500 and np.count_nonzero(ids == 5) > 100 and
                   r["grass"]["valid"] >= 100000 and r["hiz_enabled"] and r["meshlets"]["triangles"] > 0,
                   "Missing robot, grass or meshlets")
+    # Older frozen tours predate the isolated foam plane. The exact tour
+    # input above determines whether the off/on readback pair is required.
+    if "restored-foam" in shots:
+        for key in ("hero", "rapids", "no-foam", "restored-foam"):
+            ids = np.fromfile(folder/key/"id.u32.bin", "<u4")
+            foam = decoded(folder/key/"foam.png")[:, :, 0].ravel()
+            count = int(np.count_nonzero(foam))
+            check(foam.size == ids.size and not foam[ids != 2].any() and
+                  count == shots[key]["foam_pixels"] and (count == 0 if key == "no-foam" else count > 100),
+                  f"Invalid visible foam: {key}")
     check(shots["no-falls"]["falls_pixels"] == shots["no-gi"]["gi_pixels"] == 0 and
           not shots["no-foam"]["foam"] and shots["sun"]["sun_elevation_deg"] != shots["lights"]["sun_elevation_deg"]
           and shots["sun-river"]["sun_elevation_deg"] != shots["rapids"]["sun_elevation_deg"],
@@ -119,7 +131,7 @@ class Gallery(Proof):
         return {name: sha(self.bin/name) for name in ("wind_editor", "wind_editor_allocations")}
 
     def collect(self):
-        for args in (("--scene", "missing"), ("--rapids", "--showcase"),
+        for args in (("--scene", "missing"), ("--rapids", "--showcase"), ("--scene", "rapids", "--grass"),
                      ("examples/editor/scene.json", "--scene", "editor")):
             error = self.run("wind_editor", "--headless", *args, "--script", TOUR, "--out",
                              self.out/"invalid", expected=2, code="INVALID_INPUT")

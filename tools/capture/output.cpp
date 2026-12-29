@@ -365,6 +365,16 @@ Json write_editor_frame(const fs::path& folder, std::uint32_t rows,
         scene->rows);
     write_grass(folder, *scene, hashes);
     write_water(folder, *scene, hashes);
+    if (!scene->columns.empty()) {
+      hashes["foam.png"] = write_png(
+          folder / "foam.png",
+          [&](std::size_t i) {
+            const auto amount = static_cast<unsigned char>(
+                scene->ids[i] == render::water_id ? scene->albedo_roughness[i] & 255U : 0U);
+            return RGB{amount, amount, amount};
+          },
+          scene->cols, scene->rows);
+    }
     if (!scene->water_optics.empty()) {
       hashes["wetness.png"] = write_png(
           folder / "wetness.png",
