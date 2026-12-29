@@ -56,17 +56,20 @@ def controls(proof):
         dict(event="wait", frames=10, capture="rolling"),
         dict(event="key", key="space", expect=dict(playing=False))]
     flags = (SCENE, "--views", EXAMPLE/"views.json")
-    fixed(proof, "switch", dict(schema=1, planes=True, events=events), *flags, timeout=30)
+    # Compare identical poses across camera changes without carrying the previous
+    # view's adapted luminance into the byte-for-byte restoration checks.
+    fixed(proof, "switch", dict(schema=1, planes=True, events=events), *flags, "--no-auto-exposure", timeout=30)
     toggle = [e for e in events if e.get("capture") in {"legacy", "chosen", "legacy-again"}]
     fixed(proof, "refocus", dict(schema=1, planes=True, events=toggle), SCENE,
-          "--character", "ball")
+          "--character", "ball", "--no-auto-exposure")
     panel = [dict(event="wait", frames=3, capture="chosen", expect=dict(character="robot")),
              dict(event="click", widget="Platzieren"),
              dict(event="click", widget="Start versetzen"),
              dict(event="click", widget="Kugel", capture="ball", expect=dict(character="ball")),
              dict(event="click", widget="Kugel versetzen"),
              dict(event="click", widget="Roboter", capture="restored", expect=dict(character="robot"))]
-    open_panel = fixed(proof, "panel-switch", dict(schema=1, planes=True, events=panel), *flags, *ROBOT)
+    open_panel = fixed(proof, "panel-switch", dict(schema=1, planes=True, events=panel),
+                       *flags, *ROBOT, "--no-auto-exposure")
     preflight(proof, "switch-layout", "--layout", open_panel/"layout.json")
     bad = [dict(event="click", widget="Play"), dict(event="click", widget="Kugel")]
     fixed(proof, "locked", dict(schema=1, events=bad), *flags, *ROBOT, expected=3, code="WIDGET_MISSING")

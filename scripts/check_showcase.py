@@ -19,14 +19,14 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def verify(folder, height):
+def verify(folder, height, tour=TOUR):
     report = read(folder/"report.json")
     safe_gpu(report)
     layout = inspect_layout(folder/"layout.json")
     check(layout["clipped"] == 0 and layout["height"] == height and
           report["preview_cycles"] == 4 and report["render_target"] == "offscreen", "Incomplete tour")
     rows = [json.loads(line) for line in (folder/"events.jsonl").read_text().splitlines()]
-    check([r["input"] for r in rows] == read(TOUR)["events"] and rows[-1]["frame"]+1 == layout["frames"]
+    check([r["input"] for r in rows] == read(tour)["events"] and rows[-1]["frame"]+1 == layout["frames"]
           and all(r["code"] == r["action_code"] == "OK" for r in rows), "Missed editor action")
     frames = read(folder/"layout.json")["frames"]
     shots = {}
@@ -137,8 +137,8 @@ class Gallery(Proof):
                      "--out", self.out/name, timeout=60)
 
 
-def measure(root):
-    data = {str(h): verify(root/str(h), h) for h in SIZES}
+def measure(root, tour=TOUR):
+    data = {str(h): verify(root/str(h), h, tour) for h in SIZES}
     heap = {}
     for name in SCENES:
         row = read(root/name/"report.json")
