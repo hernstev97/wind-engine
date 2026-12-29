@@ -127,6 +127,90 @@ Background throughSurface(Varying input, float3 n) {
     return b;
 }
 
+float2 projectDirection(float3 d) {
+    return float2(camera.scaleX*dot(d,camera.right),-camera.scaleY*dot(d,camera.up))
+         / max(.0001,dot(d,camera.forward));
+}
+
+// The opaque snapshot contains the bridge and opposite bank but no sky.
+// March the refracted line in world metres. Refine the first depth crossing
+// to avoid detaching a narrow ridge from its base at grazing incidence.
+float3 throughAir(float3 p, float3 direction, out bool solid) {
+    solid = false;
+    float3 delta = p-camera.eye;
+    float start = dot(delta,camera.forward);
+    float forward = dot(direction,camera.forward);
+    float lo = 0, hi = 0, t = .16;
+    int2 hit = 0;
+    [loop] for (int i=0; i<16; ++i) {
+        float z = start+t*forward;
+        if (z<camera.nearClip || z>camera.farClip) break;
+        float2 uv = .5+.5*(projectDirection(delta+direction*t)+jitterNdc());
+        if (any(uv<0) || any(uv>=1)) break;
+        int2 at = int2(uv*imageSize());
+        float depth = bedDepth[at];
+        float sampleZ = viewZ(depth);
+        if (depth<1 && sampleZ<z && rayAt(at).z*sampleZ>delta.z) {
+            hit = at;
+            hi = t;
+        } else lo = t;
+        if (hi>0) {
+            if (hi-lo<max(.015,.025*hi)) break;
+            t = (lo+hi)*.5;
+        } else t *= 1.8;
+    }
+    solid = hi>0;
+    return solid ? bedDirect[hit].rgb+bedIndirect[hit].rgb : atmosphere(direction);
+}
+
+// Alpha in the reverse mirror is the distance from the virtual eye to
+// the shaded hit. Correct parallax at the actual facet before sampling.
+float3 reflectedBed(float3 p, float3 reflected, out bool found) {
+    found = false;
+    float3 fog = waterScatter();
+    if (!terrainEnabled(8)) return fog;
+    float3 delta = p-camera.eye;
+    delta.z = 2*immersion[0].x-p.z-camera.eye.z;
+    reflected.z = -reflected.z;
+    float scale = wind[806].x;
+    float2 uv = .5+.5*(scale*projectDirection(delta)+jitterNdc());
+    float distanceM = mirror.SampleLevel(linearSampler,saturate(uv),0).a;
+    float3 target = delta+reflected*max(.001,distanceM-length(delta));
+    float2 sampleUV = .5+.5*(scale*projectDirection(target)+jitterNdc());
+    if (any(sampleUV<=0) || any(sampleUV>=1)) return fog;
+    float4 hit = mirror.SampleLevel(linearSampler,sampleUV,0);
+    found = hit.a>0;
+    return found ? hit.rgb : fog;
+}
+
+Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) {
+    const float eta = 1.333;
+    float ci = saturate(dot(incidentRay,n));
+    float k = 1-eta*eta*(1-ci*ci);
+    float F = 1;
+    float3 air = 0;
+    bool solid = false, found = false;
+    if (k>0) {
+        float ct = sqrt(k);
+        // Unpolarized dielectric Fresnel for a water-to-air traversal.
+        float rs = (eta*ci-ct)/(eta*ci+ct);
+        float rp = (ci-eta*ct)/(ci+eta*ct);
+        F = .5*(rs*rs+rp*rp);
+        float3 exitRay = eta*incidentRay+(ct-eta*ci)*n;
+        air = throughAir(input.world,terrainEnabled(32) ? exitRay : incidentRay,solid);
+    }
+    float3 bed = reflectedBed(input.world,reflect(incidentRay,n),found);
+    Output o = (Output)0;
+    o.direct = float4(lerp(air,bed,F),1);
+    o.normals = float4(.5-.5*n,1);
+    o.geometry = float4(.5-.5*geometric,1);
+    o.albedoRoughness = float4(srgb(input.material.rgb),.082);
+    // F, air-solid hit, underside, non-zero transmission and mirror hit.
+    o.id = 0x82u | (uint(round(255*F))<<8) | (uint(solid)<<25)
+         | (1u<<26) | (uint(k>0)<<27) | (uint(found)<<31);
+    return o;
+}
+
 float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
     reflected = 0;
     float3 dir = reflect(-v,n);
@@ -137,7 +221,7 @@ float3 reflectedLake(Varying input, float3 n, float3 v, out float reflected) {
         float spread = .16 + .52*(fieldEnabled(65536|262144) ? .65 : input.uv.x);
         sky = lerp(sunlight[10].rgb,upperSky(dir),smoothstep(-spread,spread,dir.z));
     }
-    if (!terrainEnabled(8) || !enabled(32) || abs(input.uv.y-camera.mirrorLevel)>.0005) return sky;
+    if (fieldEnabled(1024) || !terrainEnabled(8) || !enabled(32) || abs(input.uv.y-camera.mirrorLevel)>.0005) return sky;
     float2 uv = input.position.xy / float2(imageSize());
     float2 tilt = float2(dot(n.xy,camera.right.xy),dot(n.xy,camera.forward.xy));
     if (terrainEnabled(32768)) {
@@ -473,6 +557,8 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
             n = normalize(n-float3(gradient*shore,0));
         }
     }
+    if (nearHeight(uint2(input.position.xy))<0 && dot(geometric,v)<0)
+        return underside(input,n,geometric,-v);
     Background bed = throughSurface(input,n);
     float fade = shore*smoothstep(0,fieldEnabled(1024) ? .018 : .092,bed.column);
     float shadow = sunVisibility(input.world,zenith);
@@ -487,10 +573,8 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     float3 diffuse = skyIrradiance(zenith);
     // Scene-linear Beer-Lambert extinction in inverse metres. The solar
     // component also crosses the downwelling leg before reaching the bed.
-    float3 sigma = terrainEnabled(64) ? float3(.93,.442,.316) : 0;
+    float3 sigma = waterExtinction(sediment);
     const float extinction = .69314718*sediment;
-    if (fieldEnabled(1048576)) sigma *= float3(1.76,1.58,1.44);
-    sigma += extinction;
     float3 T = exp(-sigma * bed.path*fade);
     float down = 1.333 / sqrt(1.333*1.333-1+camera.towardLight.z*camera.towardLight.z);
     float3 sunT = exp(-sigma * down*bed.column*fade);
@@ -521,17 +605,6 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float line = smoothstep(.001,.012,bed.column)*(1-smoothstep(.012,.065,bed.column));
         float lace = field(input.world.xy*18 - wind[0].xy*(wind[0].z*.6)).x;
         direct += line*(.012+.033*lace)*(diffuse + beam*camera.towardLight.z)/pi;
-    }
-    if (v.z < 0 && enabled(4)) {
-        // The opaque snapshot precedes sky composition. A clear sample
-        // viewed from below must transmit sky inside Snell's window.
-        float3 exitRay = refract(-v,-n,1.333);
-        float3 pathT = exp(-sigma*distance(input.world,camera.eye));
-        float3 air = bedDepth[int2(input.position.xy)] < 1 ? bed.direct + bed.indirect
-                                                        : atmosphere(exitRay);
-        float trans = exitRay.z > 0 ? 1-fresnel(float3(waterF0),dot(n,-v)).x : 0;
-        direct = lerp(volume,lerp(sunlight[10].rgb,air,trans),pathT);
-        indirect = 0;
     }
     if(fieldEnabled(65536)) {
         float3 bubbles = float3(.72,.83,.85)*(diffuse+beam*camera.towardLight.z)/pi;

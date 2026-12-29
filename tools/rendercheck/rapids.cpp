@@ -9,6 +9,8 @@
 #include <fstream>
 #include <iostream>
 #include <numbers>
+#include <wind/nature/lake_wave_field.hpp>
+#include <wind/nature/wind_field.hpp>
 
 namespace wind::capture {
 namespace {
@@ -292,6 +294,11 @@ struct Reach {
   }
 };
 
+struct DiveProbe {
+  const nature::LakeWaveField* contacts{};
+  bool absorption{true};
+};
+
 struct Trial {
   platform::GpuLock lock;
   render::Metrics m;
@@ -325,7 +332,8 @@ struct Trial {
             {"horizon", light.horizon}};
   }
   void draw(const Reach& reach, render::Rapids effects, unsigned tick, render::Camera camera,
-            render::Readback* image = nullptr, bool taa = false, bool audit = true) {
+            render::Readback* image = nullptr, bool taa = false, bool audit = true,
+            DiveProbe probe = {}) {
     const auto state = reach.water.read();
     render::Frame frame{reach.scene, camera, tick};
     frame.water_tier = reach.dry_bed ? render::WaterTier::off : render::WaterTier::k250;
@@ -338,6 +346,8 @@ struct Trial {
     frame.effects.taa = taa;
     frame.terrain.water_probe = audit;
     frame.terrain.wind = false;
+    frame.terrain.absorption = probe.absorption;
+    frame.waves = probe.contacts;
     check(renderer.draw(frame, image));
   }
   [[nodiscard]] Json setup(const Reach& reach) const {
@@ -355,7 +365,7 @@ struct Trial {
     return metadata;
   }
   void still(const Reach& reach, render::Rapids effects, unsigned tick, const std::string& name,
-             render::Camera camera = hero, bool triple = false) {
+             render::Camera camera = hero, bool triple = false, DiveProbe probe = {}) {
     auto start = Clock::now();
     std::array<Shot, 3> shots{};
     shots[0].camera = camera;
@@ -363,7 +373,7 @@ struct Trial {
     shots[2].camera = light.horizon ? travel(.75F) : lip;
     auto span = std::span(shots).first(triple ? 3U : 1U);
     for (auto& shot : span) {
-      draw(reach, effects, tick, shot.camera, &shot.image);
+      draw(reach, effects, tick, shot.camera, &shot.image, false, true, probe);
       shot.gpu_ms = m.gpu_ms;
       shot.frame_ms = m.frame_ms;
       shot.visible_draws = m.visible_draws;
@@ -383,6 +393,13 @@ struct Trial {
     auto dir = root / name;
     auto metadata = setup(reach);
     metadata["motion_tick"] = tick;
+    if (name.starts_with("dive-")) {
+      const auto& image = shots.front().image;
+      metadata["particles"] = image.columns.size() / 5;
+      metadata["absorption"] = probe.absorption;
+      metadata["adaptive_diagonal"] = probe.contacts != nullptr;
+      metadata["eye_head_m"] = image.water_level_m ? Json(*image.water_level_m) : Json(nullptr);
+    }
     (void)write_capture(dir, span, std::move(metadata), start);
     if (name == "moved") {
       report["e2e_change_to_png_ms"] =
@@ -409,6 +426,33 @@ struct Trial {
       save(dir / "particles.f32", data.columns);
       save(dir / "flights.f32", data.flights);
     }
+  }
+  void dive() {
+    Reach stream(true, true);
+    auto clear = falls;
+    clear.sediment = 0;
+    nature::LakeWaveField contacts;
+    if (!contacts.reset({side, side, {-4.8, -4.8}, spacing},
+                        std::vector<double>(std::size_t{side} * side, .27))) {
+      throw std::runtime_error("Invalid contact field");
+    }
+    for (unsigned tick = 0; tick < 150; ++tick) {
+      draw(stream, clear, tick, hero);
+      if (!contacts.step({})) {
+        throw std::runtime_error("Contact clock failed");
+      }
+    }
+    // Both eyes lie inside cells, away from extrapolated banks. Reuse the
+    // identical reconstructed field for all shots, including both topologies.
+    constexpr render::Camera upper{{-2.92F, .12F, -.02F}, {-1.92F, .12F, .19F}, 92};
+    constexpr render::Camera lower{{2.12F, .12F, -3.11F}, {1.12F, .12F, -2.9F}, 92};
+    still(stream, clear, 150, "dive-upper", upper);
+    still(stream, clear, 150, "dive-upper-off", upper, false, {nullptr, false});
+    still(stream, clear, 150, "dive-air", {{2.12F, .12F, -1.65F}, {3.32F, .12F, -3.F}, 72});
+    still(stream, clear, 150, "dive-dry", {{5.06F, .12F, -1.05F}, {2.12F, .12F, -3.F}, 72});
+    // Enable the contact-coupled mesh without introducing another SPH step.
+    still(stream, clear, 150, "dive-lower", lower, false, {&contacts});
+    still(stream, clear, 150, "dive-lower-off", lower, false, {&contacts, false});
   }
   void movie(bool taa, bool demo, bool daylight) {
     Reach stream(true, true);
@@ -791,6 +835,7 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
   const bool atmosphere =
       mode == "atmosphere" || mode == "atmosphere-pair" || mode == "atmosphere-test";
   render::Effects light;
+  light.auto_exposure = mode != "dive";
   light.sun_elevation_deg = atmosphere ? 55.F : 51.F;
   light.horizon = atmosphere || mode == "benchmark" || mode == "benchmark-sync";
   for (std::string_view key : args.subspan(4)) {
@@ -811,7 +856,7 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
   const bool validate = mode == "gravel" || mode == "pilot" || mode == "gi-pair" ||
                         mode == "proof" || mode == "views" || mode == "demo-sync" ||
                         mode == "atmosphere-pair" || mode == "atmosphere-test" ||
-                        mode == "benchmark-sync";
+                        mode == "benchmark-sync" || mode == "dive";
   const bool demo = mode == "preview" || mode == "demo" || mode == "demo-sync";
   const bool film = mode == "movie" || mode == "--no-taa" || demo || mode == "daylight";
   if (!validate && !film && !atmosphere && !(mode == "benchmark" && heap)) {
@@ -831,6 +876,8 @@ int rapids(std::span<char*> args, std::size_t (*heap)()) try {
     run.movie(mode != "--no-taa", demo, mode == "daylight");
   } else if (mode == "gravel") {
     run.gravel();
+  } else if (mode == "dive") {
+    run.dive();
   } else {
     run.proof(mode == "views" || mode == "pilot" || mode == "gi-pair", mode == "gi-pair");
   }

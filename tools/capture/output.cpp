@@ -312,6 +312,10 @@ Json write_view(const fs::path& folder, const Shot& shot) {
            {"depth_scale_m", {image.terrain.empty() ? 1.0F : low, high}},
            {"depth_range_m", {closest, farthest}},
            {"hashes", hashes}};
+  if (image.water_level_m) {
+    row["water_level_m"] = *image.water_level_m;
+    row["underwater"] = shot.camera.eye.z < *image.water_level_m;
+  }
   if (shot.meshlets.candidates) {
     row["meshlets"] = meshlet_counts(shot.meshlets);
   }
@@ -469,6 +473,10 @@ Json film_sample(const Shot& shot, std::uint64_t tick) {
            {"motion_tick", tick},
            {"grass", grass_counts(image.grass)},
            {"gpu_ms", shot.gpu_ms}};
+  if (image.water_level_m) {
+    row["water_level_m"] = *image.water_level_m;
+    row["underwater"] = shot.camera.eye.z < *image.water_level_m;
+  }
   if (shot.meshlets.candidates) {
     row["meshlets"] = meshlet_counts(shot.meshlets);
     row["rock_pixels"] = std::ranges::count(image.ids, render::rock_id);

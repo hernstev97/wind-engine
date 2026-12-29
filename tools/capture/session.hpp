@@ -32,7 +32,7 @@ inline constexpr std::uint32_t scene_changed = 1U;
 struct Arguments {
   fs::path scene{"examples/calibration/scene.json"};
   fs::path views, ipc, presets, asset, movement, route;
-  bool robot{}, fixed_camera{}, custom_views{}, valley{}, film{};
+  bool robot{}, fixed_camera{}, custom_views{}, valley{}, film{}, dive{};
   fs::path output, inputs, shader, script, video;
   render::Options gpu;
   render::Effects effects;

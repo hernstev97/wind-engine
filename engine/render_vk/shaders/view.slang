@@ -32,3 +32,19 @@ float3 rayAt(int2 pixel) {
     return camera.forward + (ndc.x / camera.scaleX) * camera.right
                           - (ndc.y / camera.scaleY) * camera.up;
 }
+
+#include "immersion.slang"
+
+// The CPU mirrors the camera at the pond datum. Correct it by the current
+// displacement (or the full hydraulic head in a multi-level channel).
+float3 mirrorEye() {
+    float3 eye = camera.eye;
+    if (immersion[0].y < 0) eye.z += 2*(immersion[0].x-camera.mirrorLevel);
+    return eye;
+}
+
+float3 waterExtinction(float sediment) {
+    float3 sigma = float3(.93,.442,.316); // inverse metres
+    if (terrainEnabled(1048576)) sigma *= float3(1.76,1.58,1.44);
+    return terrainEnabled(64) ? sigma + .69314718*sediment : 0;
+}

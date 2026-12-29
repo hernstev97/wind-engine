@@ -20,25 +20,6 @@ struct Command {
 [[vk::binding(0,0)]] StructuredBuffer<Bounds> bounds;
 [[vk::binding(1,0)]] RWStructuredBuffer<Command> commands;
 
-[shader("compute")]
-[numthreads(64,1,1)]
-void cullMain(uint index : SV_DispatchThreadID) {
-    if (index >= camera.drawCount) return;
-    Bounds b = bounds[index];
-    if (b.transformSlot != 0) {
-        b.center = poses[b.transformSlot-1].center;
-        if (b.transformSlot == 1) b.radius = poses[0].radiusOrBend;
-    }
-    float3 v = b.center - camera.eye;
-    float z = dot(v, camera.forward);
-    float2 s = float2(camera.scaleX, camera.scaleY);
-    float2 xy = float2(dot(v, camera.right), dot(v, camera.up));
-    bool visible = z + b.radius >= camera.nearClip && z - b.radius <= camera.farClip
-        && all(abs(xy) * s <= z + b.radius * sqrt(1 + s * s));
-    Command draw = { b.count, visible ? 1u : 0u, b.first, 0, 0 };
-    commands[index] = draw;
-}
-
 [[vk::binding(43,0)]] Texture2D<float4> shoreField;
 [[vk::binding(36,0)]] StructuredBuffer<float4> wind;
 
@@ -206,6 +187,95 @@ float lakeOffset(float2 p, float datum) {
     float2 uv = (p-grid.xy)/(grid.z*float2(w,h));
     if (abs(grid.w-datum)>.0005 || any(uv<0) || any(uv>1)) return 0;
     return shoreField.SampleLevel(linearSampler,uv,0).x;
+}
+
+// The same diagonal and displaced corner samples are used for rendering,
+// classification and the split near plane. Never use a delayed CPU probe.
+[[vk::binding(66,0)]] RWByteAddressBuffer mediumOut;
+
+void classifyEye() {
+    float3 p[3] = {0,0,0};
+    float3 depths = 0, sediment = 0;
+    float turbidity = 0;
+    bool valid = terrainEnabled(1u<<31);
+    if (terrainEnabled(1024)) {
+        uint w,h;
+        shoreField.GetDimensions(w,h);
+        if (terrainEnabled(2048)) h = w;
+        float2 q = (camera.eye.xy-wind[0].xy)/wind[0].z-.5;
+        int2 last = int2(w,h)-1;
+        valid = all(q>=0) && all(q<=float2(last));
+        if (valid) {
+            int2 a = min(int2(q),last-1);
+            float2 f = q-float2(a);
+            bool flip = flipCrest(a,last);
+            int2 v[3] = {a, a+1, a+(f.x>f.y ? int2(1,0) : int2(0,1))};
+            if (flip) {
+                v[0] = a+int2(1,0);
+                v[1] = a+int2(0,1);
+                v[2] = a+int(f.x+f.y>1);
+            }
+            [unroll] for (int i=0;i<3;i++) {
+                Varying corner = (Varying)0;
+                displace(v[i],corner);
+                p[i] = float3((float2(v[i])-q)*wind[0].z,corner.world.z);
+                depths[i] = corner.wetnessOrDepth;
+                if (terrainEnabled(262144))
+                    sediment[i] = wind[1].y*(terrainEnabled(524288) ? 1 :
+                                  shoreField[v[i]+int2(0,9*w)].z);
+            }
+        }
+    } else if (valid) {
+        [unroll] for (int i=0;i<3;i++) {
+            float4 corner = wind[803+i];
+            float offset = terrainEnabled(16384) ? lakeOffset(corner.xy,corner.z) : 0;
+            p[i] = float3(corner.xy-camera.eye.xy,corner.z+offset);
+            depths[i] = corner.w+offset;
+        }
+    }
+    float level = 0;
+    float3 normal = float3(0,0,1);
+    if (valid) {
+        float3 n = cross(p[1]-p[0],p[2]-p[0]);
+        normal = n/n.z;
+        level = dot(p[0],normal);
+        float3 weights = cross(float3(p[0].x,p[1].x,p[2].x),float3(p[0].y,p[1].y,p[2].y))/n.z;
+        float depth = dot(weights,depths);
+        turbidity = saturate(dot(weights,sediment));
+        valid = depth > (terrainEnabled(1048576) ? .012 : 0) && camera.eye.z>=level-depth;
+    }
+    float height = valid ? camera.eye.z-level : 1e6;
+    float3 plane = camera.nearClip*float3(dot(camera.right,normal)/camera.scaleX,
+                     -dot(camera.up,normal)/camera.scaleY,dot(camera.forward,normal));
+    plane.z += height-dot(plane.xy,jitterNdc());
+    bool guard = valid && abs(height) <= camera.nearClip*(1+1/camera.scaleX+1/camera.scaleY)*length(normal);
+    mediumOut.Store4(0,asuint(float4(level,height,float(guard),float(valid))));
+    mediumOut.Store4(16,asuint(float4(plane,turbidity)));
+    if (terrainEnabled(1024)) {
+        // Field surface indices immediately follow the opaque casters.
+        mediumOut.Store4(32,uint4(bounds[camera.drawCount-1].first,uint(height<0),0,0));
+        mediumOut.Store(48,0);
+    }
+}
+
+[shader("compute")]
+[numthreads(64,1,1)]
+void cullMain(uint index : SV_DispatchThreadID) {
+    if (index >= camera.drawCount) return;
+    if (index == 0) classifyEye();
+    Bounds b = bounds[index];
+    if (b.transformSlot != 0) {
+        b.center = poses[b.transformSlot-1].center;
+        if (b.transformSlot == 1) b.radius = poses[0].radiusOrBend;
+    }
+    float3 v = b.center - camera.eye;
+    float z = dot(v, camera.forward);
+    float2 s = float2(camera.scaleX, camera.scaleY);
+    float2 xy = float2(dot(v, camera.right), dot(v, camera.up));
+    bool visible = z + b.radius >= camera.nearClip && z - b.radius <= camera.farClip
+        && all(abs(xy) * s <= z + b.radius * sqrt(1 + s * s));
+    Command draw = { b.count, visible ? 1u : 0u, b.first, 0, 0 };
+    commands[index] = draw;
 }
 
 [shader("vertex")]
@@ -396,7 +466,7 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         result.world = center + camera.right*delta.x + camera.up*delta.y;
         result.uv = v.position.xy;
     }
-    float3 rel = result.world - camera.eye;
+    float3 rel = result.world - (terrainEnabled(1u<<31) ? mirrorEye() : camera.eye);
     float z = dot(rel, camera.forward);
     float depth = camera.farClip * (z - camera.nearClip) / (camera.farClip - camera.nearClip);
     // Resolve coplanar decals in D32 only. World-space receiver, shadow,
@@ -701,14 +771,29 @@ float3 directLight(Varying input, Material mat, float3 n, float3 v, out float sh
 [shader("fragment")]
 float4 reflectionMain(Varying input, bool frontFace : SV_IsFrontFace,
                       out float mirrorDepth : SV_DepthGreaterEqual) : SV_Target0 {
-    // LESS rejects the submerged bed. Clear alpha stays zero for sky rays.
-    mirrorDepth = input.world.z < camera.mirrorLevel ? 1 : input.position.z;
+    bool underwater = immersion[0].y<0;
+    float column = immersion[0].x-input.world.z;
+    bool reject = underwater ? column<0 : input.world.z<camera.mirrorLevel;
+    mirrorDepth = reject ? 1 : input.position.z;
     float3 n = normalize(input.normal);
-    float3 v = normalize(camera.eye - input.world);
+    float3 delta = mirrorEye()-input.world;
+    float3 v = normalize(delta);
     float wet, rock, shadow;
     Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
-    return float4(direct + indirectBrdf(mat,input.world,v) * mat.ao, 1);
+    float3 ambient = indirectBrdf(mat,input.world,v)*mat.ao;
+    if (!underwater) return float4(direct+ambient,1);
+    Background hit = (Background)0;
+    hit.hit = input.world;
+    hit.column = max(0,column);
+    float gain = causticGain(hit,terrainEnabled(1024) ? 1 : saturate(length(wind[0].xy)*.37),
+                             length(fwidth(input.world)));
+    float airCos = camera.towardLight.z;
+    float sunPath = hit.column*1.333/sqrt(1.333*1.333-1+airCos*airCos);
+    direct *= (1+gain)*exp(-waterExtinction(immersion[1].w)*sunPath);
+    // Only the path from the mirror plane to the hit belongs here.
+    // The eye-to-interface segment is integrated by composeMain.
+    return float4(waterPath(direct+ambient,hit.column/max(v.z,.0001)),length(delta));
 }
 
 [shader("fragment")]
@@ -718,6 +803,13 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
     float wet, rock, shadow;
     Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
+    if (nearHeight(uint2(input.position.xy))<0 && terrainEnabled(128)) {
+        Background bed = (Background)0;
+        bed.hit = input.world;
+        bed.column = max(0,immersion[0].x-input.world.z);
+        direct *= 1+causticGain(bed,terrainEnabled(1024) ? 1 : saturate(length(wind[0].xy)*.37),
+                                length(fwidth(input.world)));
+    }
     float3 indirect = indirectBrdf(mat,input.world,v);
     if (terrainEnabled(1048576) && input.id==6 && wet>0) {
         float3 r = reflect(-v,mat.normal);

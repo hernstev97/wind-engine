@@ -82,6 +82,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   const auto id = previews[0].id;
   const auto origin = previews[0].pose.body.position;
   render::Readback first, last;
+  std::array<float, 2> probe_z{};
   Series gpu{}, simulation{}, host{}, prepare{}, water{}, main_view{}, post{};
   Series grass_cull{}, grass_draw{}, grass{};
   Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, bounce{}, contacts{}, fog{},
@@ -179,6 +180,9 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       render::Readback* probe = nullptr;
       if (r == 0) {
         probe = tick == 0 ? &first : (tick + 1 == ticks ? &last : nullptr);
+        if (probe) {
+          probe_z[tick == 0 ? 0U : 1U] = frame.ball.center.z;
+        }
       }
       // Prime the second set of persistent uploads during setup, before the
       // first diagnostic fence. All subsequent frames count toward the heap gate.
@@ -265,6 +269,10 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
   add_optics(result, last);
+  if (!robot && first.water_level_m && last.water_level_m) {
+    result["probe_ball_z_m"] = probe_z;
+    result["probe_water_level_m"] = {*first.water_level_m, *last.water_level_m};
+  }
   if (valley) {
     result["camera_from"] = pose(from, first.far_clip);
     result["camera_to"] = pose(frame.camera, last.far_clip);

@@ -766,9 +766,8 @@ the stationary upper silhouette over a full 16-frame cycle. Single-sample
 stills isolate each refraction tap. Use the no-spray and flat controls at
 the same tick to check both outer semicircles in the oblique and overhead
 RGB images. The fixture checks the reflected orange band against the
-sphere silhouette at both impact ticks. Looking up through clear water
-uses the sky LUT inside Snell's window and an approximate ground radiance
-outside it. This does not trace underwater reflections.
+sphere silhouette at both impact ticks. For the reverse mirror and
+submerged rays see [Underwater optics](#underwater-optics).
 
 In ordinary Play the first pond runs a 144 × 144 wave grid clipped to
 authored water triangles. Jolt reads its horizontal velocity and sends
@@ -1333,3 +1332,99 @@ ties separately and requires unchanged LOD on the same winning instance.
 The film uses the third camera as a quadratic control point and writes
 1920×1080 RGBA8 in frame order. Encode at 60 Hz. Capture, readback and
 encoding times are separate from regular gameplay timestamps.
+
+## Underwater optics
+
+WIND-19 uses the same water triangles and material ID 2 from either side.
+The CPU provides the containing lake triangle, including its clipped
+depths. After water simulation the first cull invocation evaluates its
+actual vertex displacements. In the 250k field it reconstructs the three
+vertices and selects the same crest diagonal as rasterization. A dry
+column, a position below the bed or an eye outside the grid has no
+water level. The signed height, tangent plane at the eye and sediment
+travel in a per-flight buffer. Binding 66 writes it, binding 67 reads
+it after the compute barrier. The river mirror uses a GPU-written indexed
+draw count. No hydraulic readback feeds a later frame.
+
+The incident ray points away from the eye. With outward wave normal N,
+let c be the cosine between that ray and N. The water-to-air index
+ratio is 1.333. The transmission discriminant is
+`k = 1 - 1.333² (1 - c²)`. For positive k the outgoing direction is
+`1.333 I + (sqrt(k) - 1.333 c) N`. Unpolarized Fresnel weights the
+reflected and transmitted radiance. At the critical angle (48.6066°)
+transmission reaches zero. The normal in the visible G-buffer faces
+the submerged viewer. In the **underside** water probe, bit 26 marks
+this branch, bits 8–15 store Fresnel in UNORM8, bit 27 indicates an air
+ray, bit 25 a refracted opaque hit and bit 31 a reverse mirror hit.
+
+A bounded depth march projects the air ray into the opaque snapshot.
+Misses see the Hillaire sky and solar disc. The half-resolution planar
+mirror clips to submerged casters, including cliff meshlets. Its alpha
+stores virtual-eye distance for a parallax correction along the local
+reflected direction. Missing mirror coverage falls back to water
+in-scattering. This approximation cannot recover off-screen refracted
+geometry or multiple specular bounces. One local tangent plane describes
+the clipped near-plane split, even where a wave spans several triangles.
+
+Keep the water leg to a reflected hit and the solar path to the bed
+separate. Only the composite integrates the eye segment. Forward depth
+times the unnormalized ray length gives metres to a solid or interface.
+Clip this interval at the waterline when the interface lies in front of
+the near plane. The lake extinction coefficients are (0.93, 0.442, 0.316)
+per metre. The river scales these and adds suspended sediment. Apply
+`L = L_hit T + L_scatter (1 - T)` with `T = exp(-sigma d)` before bloom,
+exposure and display. Air froxels only apply to the air view. Opaque
+GI, cascades, PCSS and contact shadows retain their own passes.
+
+The temporal class stores wet near-plane sample, guard and wet eye in
+bits 7, 8 and 9. The low seven bits retain the existing TAA diagnostics.
+Reject feedback and the extra display filter during the split and on a
+change of class. The pond also suppresses projection jitter near its
+datum. The four-second test fixes the geometric surface with
+`--no-contact-waves` while the optical wind normals continue to animate.
+
+Run the following serially after a release build with the validation
+layer and the 4K scan installed. Each native command drops all display
+connections while the observer checks the host.
+
+```bash
+set -e
+export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
+tool=build/release/bin/rendercheck
+mkdir -p runs/audits
+native() {
+  local name=$1
+  shift
+  python3 -B scripts/headless_window.py --native --report "runs/audits/$name.json" -- "$@"
+}
+build/release/bin/worldctl apply examples/robot/scene.json examples/water/submerged.json --out runs/pond.json
+for label in flat wave bare sky clear; do
+  scene=runs/pond.json
+  flags=()
+  if [[ $label == bare ]]; then scene=examples/robot/scene.json; fi
+  if [[ $label != wave ]]; then flags+=(--no-wind); fi
+  if [[ $label == sky || $label == clear ]]; then flags+=(--no-reflections); fi
+  if [[ $label == clear ]]; then flags+=(--no-absorption); fi
+  native "snell-$label" "$tool" capture "$scene" --headless --views examples/water/snell.json \
+    --water-probe --tick 0 --quality native --validate --single-sample --no-auto-exposure \
+    "${flags[@]}" --out "runs/snell-$label"
+done
+python3 -B scripts/check_snell.py runs/snell-{flat,wave,bare,sky,clear}
+native river "$tool" rapids --headless dive runs/river
+python3 -B scripts/check_river_dive.py runs/river
+for label in on off film; do
+  flags=(--no-auto-exposure --validate)
+  if [[ $label == off ]]; then flags=(--no-auto-exposure --no-taa); fi
+  if [[ $label == film ]]; then flags=(--film); fi
+  native "dive-$label" "$tool" capture runs/pond.json --headless --dive --sequence 480 \
+    --quality native --single-sample --no-contact-waves --grass --inputs examples/editor/play.json \
+    --tick 0 "${flags[@]}" --out "runs/dive-$label"
+done
+python3 -B scripts/check_dive.py runs/dive-{on,off,film}
+```
+
+The raw film is 480 RGBA8 frames at 1920×1080 and 60 Hz per run.
+`--dive` follows the three poses in `examples/water/dive.json`, with
+zero-based frames 60–299 held at half immersion. Adding `--film` shortens
+the hold to frames 102–137. Keep the two fixed-exposure runs for the
+pixel test. A compressed movie cannot replace the synchronized planes.

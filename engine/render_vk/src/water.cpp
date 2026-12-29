@@ -52,8 +52,11 @@ ScenePass::Water::Water(Device& device, VkExtent2D size)
                sampled | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                size);
-  wind.create(sizeof(Flow) + VkDeviceSize{16} * (1 + 2 * 256), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-              Buffer::Memory::upload);
+  wind.create(sizeof(Flow) + VkDeviceSize{16} * (1 + 2 * 256 + 3 + 1),
+              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Buffer::Memory::upload);
+  // One persistent row after the grid, droplets and local lake triangle.
+  const std::array<float, 4> optics{mirror_scale, 0, 0, 0};
+  wind.upload(std::as_bytes(std::span(optics)), wind.size_bytes - sizeof(optics));
 }
 
 void ScenePass::Water::update(std::uint64_t tick, bool windy) const {
@@ -75,6 +78,41 @@ void ScenePass::Water::update(std::uint64_t tick, bool windy) const {
     }
   }
   wind.upload(std::as_bytes(std::span(flow)));
+}
+
+// Only the clipped triangles define wet XY coverage. A radius or the first
+// pond's datum would submerge dry islands and cameras beside other levels.
+std::optional<float> ScenePass::Water::lake_at_eye(const Frame& frame) const {
+  const auto eye = frame.camera.eye;
+  if (eye.x < low.x || eye.x > high.x || eye.y < low.y || eye.y > high.y) {
+    return {};
+  }
+  for (const auto& chunk : frame.snapshot.chunks) {
+    for (const auto& face : chunk->water) {
+      const auto a = face[0].position;
+      const auto ab = face[1].position - a;
+      const auto ac = face[2].position - a;
+      const auto ap = eye - a;
+      const float area = cross(ab, ac).z;
+      if (area == 0.F) {
+        continue;
+      }
+      const float b = cross(ap, ac).z / area, c = cross(ab, ap).z / area;
+      if (b < -1e-6F || c < -1e-6F || b + c > 1.000001F) {
+        continue;
+      }
+      // The GPU interpolates the same three displaced vertex heights as
+      // rasterization, even when the wave grid is finer than the lake mesh.
+      std::array<std::array<float, 4>, 3> vertices{};
+      for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const auto& v = face[i];
+        vertices[i] = {v.position.x, v.position.y, v.position.z, v.depth_m};
+      }
+      wind.upload(std::as_bytes(std::span(vertices)), sizeof(Flow) + 513 * sizeof(vertices[0]));
+      return a.z;
+    }
+  }
+  return {};
 }
 
 void ScenePass::Water::upload_field(const nature::OverwashView& state, Mesh& mesh) {
