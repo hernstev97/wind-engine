@@ -720,6 +720,11 @@ struct Trial {
           light.contacts = false;
           still(stream, all, t, "no-contacts", hero, true);
           light.contacts = true;
+          // Contact hits belong to the surface behind translucent spray.
+          // Record its exact post-water depth and material at this tick.
+          light.spray_layer = false;
+          still(stream, all, t, "receiver", hero);
+          light.spray_layer = true;
         }
       } else {
         draw(stream, all, t, hero);

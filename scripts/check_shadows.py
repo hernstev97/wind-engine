@@ -209,7 +209,15 @@ def slab(folder, contact, camera, sun):
     return int((~valid).sum())
 
 
-def paired(on, off, index, component, boxes=()):
+def contact_receivers(mask, visible, ids):
+    mist = visible == 10
+    check(not (ids == 10).any() and np.array_equal(ids[~mist], visible[~mist]),
+          "Mismatched contact receivers")
+    check(not (mask[np.isin(ids, [0, 2, 8, 9])] < 255).any(), "Contact on sky or liquid")
+    return int(np.count_nonzero(mist & (mask < 255)))
+
+
+def paired(on, off, index, component, boxes=(), receiver=None):
     report, control = read(on), read(off)
     view = report["views"][index]
     check(report["contact_shadows"] and not control["contact_shadows"] and
@@ -223,10 +231,26 @@ def paired(on, off, index, component, boxes=()):
     changed = np.any(plane(a, "rgb") != plane(b, "rgb"), axis=2)
     check(np.count_nonzero(mask < 255) == view["contact_pixels"] and not changed[mask == 255].any(),
           "Unaccounted contact pixels")
-    check(not changed[np.isin(ids, [0, 2, 8, 9, 10])].any(), "Contact on sky or liquid")
+    # A rock shadow remains visible through the translucent spray. Reproject
+    # against the same post-water surface sampled by the contact pass.
+    surface, materials = a, ids
+    if receiver is not None:
+        ref = read(receiver)
+        surface = receiver/f"view-{index}"
+        check(report["spray_layer"] and not ref["spray_layer"] and (ids == 10).any() and
+              ref["views"][index]["camera_pose"] == view["camera_pose"] and
+              ref["hashes"]["binary"] == report["hashes"]["binary"] and
+              all(ref[k] == report[k] for k in ("world_hash", "motion_tick", "sun_elevation_deg",
+                                                "gi", "contact_shadows")) and
+              sha(surface/"contact.png") == sha(a/"contact.png"), "Invalid contact control")
+        materials = np.fromfile(surface/"id.u32.bin", "<u4").reshape(mask.shape)
+        depth, z = [np.fromfile(p/"depth.f32.bin", "<f4").reshape(mask.shape) for p in (a, surface)]
+        check(np.array_equal(depth[ids != 10], z[ids != 10]) and np.all((z == 0) | (depth <= z)),
+              "Mismatched contact depth")
+    behind = contact_receivers(mask, ids, materials)
     count = int((changed & (ids == component)).sum())
     check(count > 20, "No local contact response")
-    invalid = slab(a, mask, view["camera_pose"], report["sun_elevation_deg"])
+    invalid = slab(surface, mask, view["camera_pose"], report["sun_elevation_deg"])
     check(invalid == 0, f"{invalid} hits outside thickness limit")
     shadow = scalar(a, "shadow")
     sites = []
@@ -242,7 +266,8 @@ def paired(on, off, index, component, boxes=()):
         micro = int((ground & changed[y, x]).sum())
         check(cast > 30 and micro > 0, "Detached shadow or missing micro-contact")
         sites.append(dict(shadow_adjacent=cast, contact_changed=micro))
-    return dict(target_changed=count, active=view["contact_pixels"], outside_slab=invalid, sites=sites)
+    return dict(target_changed=count, active=view["contact_pixels"], outside_slab=invalid,
+                behind_spray=behind, sites=sites)
 
 
 def measure(root):
@@ -302,7 +327,8 @@ def measure(root):
                             [(235, 700, 760, 980), (865, 700, 1320, 980)]),
                 gravel=paired(root/"gravel/gravel", root/"gravel/gravel-off", 0, 6,
                               [(600, 240, 900, 526), (715, 555, 1050, 720), (1100, 400, 1500, 850)]),
-                rapids=paired(root/"river-pair/main", root/"river-pair/no-contacts", 0, 6))
+                rapids=paired(root/"river-pair/main", root/"river-pair/no-contacts", 0, 6,
+                              receiver=root/"river-pair/receiver"))
 
 
 if __name__ == "__main__":

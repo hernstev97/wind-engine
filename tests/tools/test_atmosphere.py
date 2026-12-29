@@ -8,9 +8,20 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from check_atmosphere import against_sky, clouds, exposure, layers, shafts, spray, spray_edge, spread
+from check_shadows import contact_receivers
 
 
 class Atmosphere(unittest.TestCase):
+    def test_only_solid_contacts_behind_spray(self):
+        mask, visible = np.array([254, 255]), np.array([10, 2])
+        self.assertEqual(contact_receivers(mask, visible, np.array([6, 2])), 1)
+        for material in (0, 2, 8, 9):
+            with self.assertRaisesRegex(RuntimeError, "sky or liquid"):
+                contact_receivers(mask, visible, np.array([material, 2]))
+        for ids in ([10, 2], [6, 1]):
+            with self.assertRaisesRegex(RuntimeError, "receivers"):
+                contact_receivers(mask, visible, np.array(ids))
+
     def test_light_shafts_require_direction_and_depth(self):
         depth = np.full((300, 300), 10.)
         depth[:4] = 2
