@@ -233,6 +233,9 @@ Output underside(Varying input, float3 n, float3 geometric, float3 incidentRay) 
     o.normals = float4(.5-.5*n,1);
     o.geometry = float4(.5-.5*geometric,1);
     o.albedoRoughness = float4(srgb(input.material.rgb),.082);
+    // The local river reserves red for visible surface foam, even when
+    // looking out of the pool. The underside has no froth contribution.
+    if (fieldEnabled(65536|262144)) o.albedoRoughness.r = 0;
     // F, air-solid hit, underside, non-zero transmission and mirror hit.
     o.id = 0x82u | (uint(round(255*F))<<8) | (uint(solid)<<25)
          | (1u<<26) | (uint(k>0)<<27) | (uint(found)<<31);
@@ -302,7 +305,7 @@ float causticGain(Background bed, float strength, float pixel) {
 // depth replaces the bed contribution before the refracted ray can jump
 // from the shallow head to the pool. Both primitives evaluate the same
 // wave slope, reflected sky and entrained air at their shared edge.
-void crestLayer(float3 world, float blend, inout float3 direct, inout float3 indirect,
+float crestLayer(float3 world, float blend, inout float3 direct, inout float3 indirect,
                 inout float3 n, inout float3 geometric, inout float4 material) {
     float2 q = world.xy;
     float t = wind[1].z;
@@ -325,6 +328,7 @@ void crestLayer(float3 world, float blend, inout float3 direct, inout float3 ind
     indirect *= 1-opacity;
     n = normalize(lerp(n,normal,opacity));
     geometric = normalize(lerp(geometric,zenith,opacity));
+    return opacity;
 }
 
 // Single-sample overlay. Reserve the existing lighting scratch image for
@@ -656,8 +660,12 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
     o.albedoRoughness = float4(srgb(input.material.rgb),rough);
     if (fieldEnabled(65536|262144))
         o.albedoRoughness = float4(froth,input.tangent.y,sediment,exp(-extinction*bed.column));
-    if (fieldEnabled(131072) && input.crest.x>0)
-        crestLayer(input.world,1.5*input.crest.x*shore,direct,indirect,n,geometric,o.albedoRoughness);
+    if (fieldEnabled(131072) && input.crest.x>0) {
+        float cover = crestLayer(input.world,1.5*input.crest.x*shore,direct,indirect,n,geometric,o.albedoRoughness);
+        // Crest tint is not advected foam. Preserve only the unoccluded
+        // part of the measured froth in the material readback.
+        if (fieldEnabled(65536|262144)) o.albedoRoughness.r = froth*(1-cover);
+    }
     brushRing(input.world,direct,indirect);
     o.direct = float4(direct,1);
     o.indirect = float4(indirect,0);

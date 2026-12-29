@@ -228,6 +228,13 @@ Json Script::receipt(const Step& step, const Session& session, const world::Snap
     row["allocation_bytes"] = session.metrics.allocation_bytes;
     row["vram_used_bytes"] = session.metrics.vram_used_bytes;
     row["sun_elevation_deg"] = config_.effects.sun_elevation_deg;
+    row["shadows"] = config_.shadows;
+    row["csm"] = config_.effects.csm;
+    row["contact_shadows"] = config_.effects.contacts;
+    row["volume_shadows"] = config_.effects.volume_shadows;
+    row["spray_light"] = config_.effects.spray_light;
+    row["gtao"] = config_.effects.gtao;
+    row["grass_enabled"] = config_.terrain.grass;
     row["gi"] = config_.effects.gi;
     row["pcss"] = config_.effects.pcss;
     row["falls"] = config_.rapids.falls;

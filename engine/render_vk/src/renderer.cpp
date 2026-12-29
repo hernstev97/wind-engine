@@ -95,7 +95,12 @@ struct Renderer::Impl {
       std::this_thread::sleep_for(std::chrono::milliseconds(8));
       return;
     }
-    const auto size = frame.freeze_at_preset ? preset : render_size(drawable, quality);
+    // Priming the solver does not acquire a swapchain image. Keep the last
+    // actual render extent, including quality scaling, across scene resets.
+    auto size = frame.freeze_at_preset ? preset : render_size(drawable, quality);
+    if (frame.warmup && gpu.metrics.render_width && gpu.metrics.render_height) {
+      size = {gpu.metrics.render_width, gpu.metrics.render_height};
+    }
     if (size.width != gpu.metrics.render_width || size.height != gpu.metrics.render_height ||
         temporal != frame.effects.taa) {
       drain();

@@ -193,7 +193,10 @@ python3 -B scripts/bench_showcase.py --check runs/showcase-bench
 The [tour](../../examples/showcase/tour.json) uses ordinary widget, key and
 pointer events. It checks both display sizes, synchronized attachments,
 movement, underwater optics and like-for-like display memory after two warm
-cycles. The separately linked editor probe draws ImGui without the JSON layout
+cycles. For river captures, `foam.png` contains the surface froth visible
+through the crest layer. The tour counts it against the water IDs, requires
+zero coverage with foam disabled and checks that it returns on reactivation.
+The separately linked editor probe draws ImGui without the JSON layout
 recorder and counts calls from the executable and static archives. The timed
 workload uses the same scene with a walking robot and active river, without
 UI or readback during the measured 1,800 frames.

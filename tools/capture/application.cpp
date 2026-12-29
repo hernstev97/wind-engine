@@ -375,7 +375,11 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     }
     const auto views = config.views;
     config.watch = false;
+    if (config.preset == Scene::rapids && config.terrain.grass) {
+      invalid("Select Showcase for a river with grass");
+    }
     apply_preset(config, config.preset);
+    config.effects.horizon |= seen.contains("--horizon");
     if (!views.empty()) {
       config.views = views;
     }
