@@ -109,7 +109,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile", type=Path)
     parser.add_argument("--movie", type=Path)
     args = parser.parse_args()
-    names = ("rapids", "river-fly", "river-arch", "pool", "pool-on", "pool-off")
+    names = ("look", "rapids", "river-fly", "river-arch", "pool", "pool-on", "pool-off")
     folders = [args.tour/size/name for size in ("720", "1080") for name in names]
     if args.profile:
         folders.extend(args.profile/f"shot{i}" for i in (121, 132, 149, 256, 336, 452, 533, 539))

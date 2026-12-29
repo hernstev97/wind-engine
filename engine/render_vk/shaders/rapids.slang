@@ -235,7 +235,11 @@ void sphSheet(uint i : SV_DispatchThreadID) {
         float2 interval;
         bool landed;
         float4 mean = section(at,along,interval,landed);
-        float start = max(0,interval.x-1./60);
+        // A resolved wet lip supplies water continuously between launches.
+        // The youngest sampled parcel can be much older than its neighbour
+        // in a thin strand. Its age only bounds a detached leading edge.
+        bool attached = option(16) && film[k].y>p.dx;
+        float start = attached ? 0 : max(0,interval.x-1./60);
         float h = lerp(ground[k].x+max(.002,film[k].y),mean.z,smoothstep(0,.1,start));
         // Intersect the reconstructed trajectory with the actual receiving
         // surface. A mean of neighbouring trajectories can otherwise stop
