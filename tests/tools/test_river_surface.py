@@ -11,6 +11,19 @@ from check_river_surface import curtain, fins, submerged
 
 
 class RiverSurface(unittest.TestCase):
+    def test_faded_fringe_inside_the_sheet_keeps_its_water_id(self):
+        image = np.full((80, 120, 3), 205, dtype=np.uint8)
+        sheet = np.ones(image.shape[:2], dtype=bool)
+        # A feathered outer margin is valid. The same dark wedge between
+        # two bright strands is a break even when depth still selects water.
+        for y in range(40):
+            image[10+y, :1+y//6] = 45
+        self.assertEqual(curtain(image, sheet)["trace_rows"], 0)
+        for y in range(40):
+            x = 32-y//2
+            image[10+y, x:x+1+y//6] = 45
+        self.assertEqual(curtain(image, sheet)["trace_rows"], 40)
+
     def test_curved_gap_with_rock_id_and_open_bank(self):
         image = np.zeros((60, 300, 3), dtype=np.uint8)
         sheet = np.zeros(image.shape[:2], dtype=bool)

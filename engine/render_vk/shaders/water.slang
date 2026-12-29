@@ -430,7 +430,9 @@ Output sheetSurface(Varying input, float3 v, float3 wall) {
     float edge = 1-fringe*smoothstep(.012,.14,t);
     float holes = smoothstep(.24,.69,.34*core+.24*filament+.26*scatter+.16*cloud);
     float dissolve = edge*(1-smoothstep(.82,1.,input.crest.x));
-    dissolve *= smoothstep(.24,.54,input.tangent.z);
+    // A short front can thin a free fringe. Inside the connected sheet
+    // it limits the strip length, not coverage over the opaque snapshot.
+    dissolve *= lerp(1.,smoothstep(.24,.54,input.tangent.z),input.crest.x);
     filament = smoothstep(.23,.89,filament*.66+.34*spray.x);
     float depth = (.04+.96*holes)*(.015+core*.78+filament*.68+.26*secondary)*(.13+.87*fall);
     float density = 1-exp(-depth-.56*impact);
