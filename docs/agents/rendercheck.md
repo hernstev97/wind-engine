@@ -1110,6 +1110,12 @@ the ID plane. GI and contact shadows sample the original receiver IDs.
 After both passes finish, composition uses a storage view of that plane.
 Each invocation shades its own receiver, integrates air separately to
 the surface and to the spray and publishes ID 10 for covered pixels.
+On capture, bits 8–23 retain the underlying soil or rock masks. Bit 24
+marks accumulated spray opacity in [0.0007, 0.05). The view reports
+`thin_spray_contacts` where this interval overlaps non-white contact
+visibility. TAA ignores the diagnostic bits and readback strips them
+before publishing the visible ID. The receiver control requires identical
+wetness, triplanar rock, lighting and contact planes with and without spray.
 The ID plane transitions back to sampled access before TAA. This uses
 one representative depth for overlapping translucent parcels. Capture
 exports parcel metres for ID 10, including against clear sky. The D32

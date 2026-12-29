@@ -88,7 +88,8 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     // Refraction and the displaced free surface also have no rigid
     // reprojection. Exclude placement and grass IDs with the same low byte.
     bool water = (id & 0x600000ffu) == 0x82;
-    bool spray = id == 10;
+    uint kind = surfaceClass(id);
+    bool spray = kind == 10;
     bool liquid = water || id == 9;
     bool reactive = liquid || id == 8 || spray ||
         (enabled(2048) && (id == 7 || (id & 0xc0000000u) == 0xc0000000u));
@@ -101,7 +102,6 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                            : (grass ? grassTag : stableTag);
     uint prior = 7; // No usable history coordinate.
     bool accepted = false;
-    uint kind = surfaceClass(id);
     bool resolved = enabled(4096) && !enabled(8192);
     if (enabled(1024) && enabled(4096) && enabled(8192) &&
         (spray || liquid || kind == 1 || kind == 6 || kind == 11 || id == 0)) {
