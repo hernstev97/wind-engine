@@ -10,6 +10,7 @@ namespace wind::editor {
 namespace {
 using capture::Action;
 using capture::Input;
+using capture::Scene;
 constexpr ImVec4 mint{0.47F, 0.94F, 0.8F, 1};
 constexpr ImVec4 muted{0.68F, 0.77F, 0.8F, 1};
 constexpr ImVec4 amber{1, 0.67F, 0.34F, 1};
@@ -92,12 +93,32 @@ void Controls::theme(std::uint32_t rows) {
 }
 
 void Controls::set_state(const capture::State& state) noexcept {
+  const bool switched = state_.preset != state.preset;
+  if (state.preset != Scene::custom &&
+      (switched || state_.playing != state.playing || state_.paused != state.paused)) {
+    ImGui::GetIO().ClearInputKeys();
+  }
+  if (switched) {
+    base_.reset();
+    picked_.reset();
+    knots_scene_.reset();
+    route_.clear();
+    trail_.clear();
+    dragging_.reset();
+    placed_ = false;
+  }
   if (state_.scene != state.scene) {
     first_.reset();
     cursor_dirty_ = true;
   }
   const bool changed = state_.scene != state.scene;
   state_ = state;
+  if (switched && named()) {
+    ImGui::GetStyle().FontSizeBase = 14;
+  }
+  if (tracing_ && named()) {
+    ImGui::GetIO().DeltaTime = 1.F / 60.F;
+  }
   if (!state.playing || state.paused || state.closing) {
     mouse_.release();
   }
@@ -110,10 +131,10 @@ void Controls::set_state(const capture::State& state) noexcept {
       width_mm_ = static_cast<int>(std::lround(path->width * 1000));
     }
   }
-  if (!initialized_) {
+  if (!initialized_ || switched) {
     initialized_ = true;
-    compact_ = state.compact;
-    panel_ = compact_ || has_bridge() ? Panel::hidden : Panel::brush;
+    compact_ = !named() && state.compact;
+    panel_ = !editable() || compact_ || has_bridge() ? Panel::hidden : Panel::brush;
   }
 }
 
@@ -164,6 +185,10 @@ void Controls::tab(Panel panel) {
 }
 
 void Controls::toolbar() {
+  if (named()) {
+    scene_bar();
+    return;
+  }
   ImGui::SetNextWindowPos({14 * scale_, 14 * scale_});
   ImGui::SetNextWindowSize(
       {(compact_ ? 578.F : 932.F) * scale_, (compact_ ? 44.F : 50.F) * scale_});
@@ -187,15 +212,7 @@ void Controls::toolbar() {
   }
   ImGui::EndDisabled();
   ImGui::SameLine();
-  ImGui::BeginDisabled(state_.preview);
-  if (button("Zurück", 69)) {
-    send(Action::undo);
-  }
-  ImGui::SameLine();
-  if (button("Wiederholen", 102)) {
-    send(Action::redo);
-  }
-  ImGui::EndDisabled();
+  history_buttons();
   ImGui::SameLine();
   if (button("Pinsel", 63, panel_ == Panel::brush)) {
     tab(Panel::brush);
@@ -217,29 +234,105 @@ void Controls::toolbar() {
   if (button("Licht", 54, panel_ == Panel::lighting)) {
     tab(Panel::lighting);
   }
-  {
-    ImGui::SameLine();
-    ImGui::BeginDisabled(state_.preview);
-    if (button("Weg", 42, panel_ == Panel::path)) {
-      tab(Panel::path);
-    }
-    ImGui::SameLine();
-    if (button("Platzieren", 96, panel_ == Panel::place)) {
-      tab(Panel::place);
-    }
-    ImGui::SameLine();
-    if (button(state_.dirty ? "Sichern *" : "Sichern", 84)) {
-      send(Action::save);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(786 * scale_);
-    if (button(state_.paused ? "GPU fortsetzen" : "GPU pausieren", 136, state_.paused)) {
-      send(Action::toggle_gpu);
-    }
+  ImGui::SameLine();
+  construction_buttons();
+  ImGui::SameLine();
+  ImGui::SetCursorPosX(786 * scale_);
+  if (button(state_.paused ? "GPU fortsetzen" : "GPU pausieren", 136, state_.paused)) {
+    send(Action::toggle_gpu);
   }
   check_panel();
   ImGui::End();
+}
+
+void Controls::history_buttons() {
+  ImGui::BeginDisabled(state_.preview);
+  if (button("Zurück", 69)) {
+    send(Action::undo);
+  }
+  ImGui::SameLine();
+  if (button("Wiederholen", 102)) {
+    send(Action::redo);
+  }
+  ImGui::EndDisabled();
+}
+
+void Controls::construction_buttons() {
+  ImGui::BeginDisabled(state_.preview);
+  if (button("Weg", 42, panel_ == Panel::path)) {
+    tab(Panel::path);
+  }
+  ImGui::SameLine();
+  if (button("Platzieren", 96, panel_ == Panel::place)) {
+    tab(Panel::place);
+  }
+  ImGui::SameLine();
+  if (button(state_.dirty ? "Sichern *" : "Sichern", 84)) {
+    send(Action::save);
+  }
+  ImGui::EndDisabled();
+}
+
+void Controls::scene_bar() {
+  ImGui::SetNextWindowPos({14 * scale_, 14 * scale_});
+  ImGui::SetNextWindowSize({932 * scale_, 50 * scale_});
+  begin("Szenen", flags);
+  logo(scale_);
+  ImGui::BeginDisabled(state_.paused);
+  ImGui::BeginDisabled(state_.dirty || base_ != nullptr);
+  const auto scene = [&](Scene preset, const char* label, float width) {
+    ImGui::SameLine();
+    if (button(label, width, preset == state_.preset) && preset != state_.preset) {
+      send(Action::switch_scene);
+      pending_.preset = preset;
+    }
+    if (state_.dirty && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      ImGui::SetTooltip("Vor dem Wechsel die Wiese sichern (Strg+S).");
+    }
+  };
+  scene(Scene::showcase, "Showcase", 78);
+  scene(Scene::rapids, "Stromschnellen", 124);
+  scene(Scene::valley, "4K-Felsental", 108);
+  scene(Scene::underwater, "Unterwasser", 101);
+  scene(Scene::editor, "Editor-Wiese", 108);
+  ImGui::EndDisabled();
+  ImGui::SameLine(0, 12 * scale_);
+  ImGui::BeginDisabled(state_.preset == Scene::rapids);
+  if (button(state_.playing ? "Stopp" : "Play", 50, state_.playing)) {
+    send(Action::play_stop);
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  constexpr std::array cameras{"Kamera 1", "Kamera 2", "Kamera 3"};
+  if (button(cameras.at(state_.view), 78, panel_ == Panel::camera)) {
+    tab(Panel::camera);
+  }
+  ImGui::SameLine();
+  if (button("Licht", 54, panel_ == Panel::lighting)) {
+    tab(Panel::lighting);
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (button(state_.paused ? "GPU fortsetzen" : "GPU pausieren",
+             ImGui::GetContentRegionAvail().x / scale_, state_.paused)) {
+    send(Action::toggle_gpu);
+  }
+  check_panel();
+  ImGui::End();
+  if (editable() && !state_.playing) {
+    ImGui::SetNextWindowPos({14 * scale_, 71 * scale_});
+    ImGui::SetNextWindowSize({514 * scale_, 48 * scale_});
+    begin("Werkzeuge", flags);
+    history_buttons();
+    ImGui::SameLine(0, 12 * scale_);
+    if (button("Pinsel", 63, panel_ == Panel::brush)) {
+      tab(Panel::brush);
+    }
+    ImGui::SameLine();
+    construction_buttons();
+    check_panel();
+    ImGui::End();
+  }
 }
 
 void Controls::icon(placement::Prop prop, const char* text) {
@@ -298,7 +391,9 @@ void Controls::placement_tools() {
   using placement::Prop;
   using Code = placement::PlacementCode;
   draw_text(muted, "PLATZIEREN");
-  right_label("E", muted);
+  if (!named()) {
+    right_label("E", muted);
+  }
   icon(Prop::rock, "Fels");
   // Keep the placement action distinct from the stopped character selector.
   const auto& placed = state_.scene->placements;
@@ -355,7 +450,9 @@ void Controls::placement_tools() {
 void Controls::path_tools() {
   const auto* path = selected_path();
   draw_text(muted, "WEG");
-  right_label("W", muted);
+  if (!named()) {
+    right_label("W", muted);
+  }
   meter("Breite", width_mm_, 1500, 8000);
   if (ImGui::IsItemDeactivatedAfterEdit() && path && !base_) {
     id_ = state_.next_id;
@@ -391,21 +488,100 @@ void Controls::path_tools() {
   }
 }
 
+void Controls::lighting() {
+  ImGui::BeginDisabled(state_.paused);
+  const bool river = state_.preset == Scene::rapids || state_.preset == Scene::showcase;
+  auto effects = state_.effects;
+  if (named()) {
+    draw_text(mint, "Sonnenhöhe");
+    char degrees[24]{};
+    std::snprintf(degrees, sizeof(degrees), "%.0f°", effects.sun_elevation_deg);
+    right_label(degrees, mint);
+    ImGui::SetNextItemWidth(-1);
+    const bool edited = ImGui::SliderFloat("##sun", &effects.sun_elevation_deg, 1, 89, "",
+                                           ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+    item("slider", "Sonnenhöhe", edited);
+    if (edited) {
+      send(Action::set_sun);
+      pending_.sun_elevation_deg = effects.sun_elevation_deg;
+    }
+    ImGui::Separator();
+    ImGui::BeginGroup();
+  }
+  const auto toggle = [&](const char* label, bool& active, Action action) {
+    if (checkbox(label, active)) {
+      send(action);
+    }
+  };
+  draw_text(muted, "BELEUCHTUNG");
+  bool shadows = state_.shadows;
+  toggle("Schatten", shadows, Action::toggle_shadows);
+  ImGui::BeginDisabled(!shadows);
+  toggle("Weiche Kaskaden", effects.csm, Action::toggle_csm);
+  if (named()) {
+    ImGui::BeginDisabled(!effects.csm);
+    toggle("PCSS", effects.pcss, Action::toggle_pcss);
+    ImGui::EndDisabled();
+  }
+  toggle("Kontaktschatten", effects.contacts, Action::toggle_contacts);
+  ImGui::EndDisabled();
+  toggle("GTAO", effects.gtao, Action::toggle_gtao);
+  toggle("Indirektes Licht", effects.gi, Action::toggle_gi);
+  if (state_.preset != Scene::rapids) {
+    ImGui::BeginDisabled(state_.playing || state_.preview);
+    bool grass = state_.grass;
+    toggle("Gras", grass, Action::toggle_grass);
+    ImGui::EndDisabled();
+  }
+  if (named()) {
+    ImGui::EndGroup();
+    ImGui::SameLine(205 * scale_);
+    ImGui::BeginGroup();
+    draw_text(muted, "ATMOSPHÄRE");
+  }
+  toggle("Volumennebel", effects.fog, Action::toggle_fog);
+  ImGui::BeginDisabled(!effects.fog);
+  if (named()) {
+    toggle("Lichtschäfte", effects.volume_shadows, Action::toggle_volume_shadows);
+  }
+  toggle("Wolkenschatten", effects.clouds, Action::toggle_clouds);
+  if (river) {
+    toggle("Gischtlicht", effects.spray_light, Action::toggle_spray_light);
+  }
+  ImGui::EndDisabled();
+  toggle("Bloom", effects.bloom, Action::toggle_bloom);
+  toggle("Auto-Belichtung", effects.auto_exposure, Action::toggle_auto_exposure);
+  if (river) {
+    auto water = state_.rapids;
+    toggle("Schaum", water.foam, Action::toggle_foam);
+    toggle("Wasserfall", water.falls, Action::toggle_falls);
+  }
+  if (named()) {
+    ImGui::EndGroup();
+  }
+  ImGui::EndDisabled();
+}
+
 void Controls::tools() {
   const bool building = panel_ == Panel::path || panel_ == Panel::place;
   if (panel_ == Panel::hidden || (state_.playing && (panel_ == Panel::brush || building))) {
     return;
   }
-  ImGui::SetNextWindowPos({14 * scale_, 71 * scale_});
-  const auto width = panel_size_.width         ? static_cast<float>(panel_size_.width)
-                     : building                ? 232.F
-                     : panel_ == Panel::camera ? 216.F
-                                               : 198.F;
+  const bool editing = state_.preset == Scene::editor && !state_.playing;
+  const bool cliffs = state_.valley || state_.preset == Scene::showcase;
+  const int camera_rows =
+      named() ? (editable() ? 246 : 211) + (cliffs ? 125 : 0) : (cliffs ? 306 : 176);
+  ImGui::SetNextWindowPos({14 * scale_, (editing ? 126.F : 71.F) * scale_});
+  const auto width = panel_size_.width                      ? static_cast<float>(panel_size_.width)
+                     : building                             ? 232.F
+                     : panel_ == Panel::camera              ? (named() ? 246.F : 216.F)
+                     : panel_ == Panel::lighting && named() ? 396.F
+                                                            : 198.F;
   const auto rows = panel_size_.height          ? panel_size_.height
                     : panel_ == Panel::path     ? 257
                     : panel_ == Panel::place    ? 257
-                    : panel_ == Panel::camera   ? (state_.valley ? 306 : 176)
-                    : panel_ == Panel::lighting ? 366
+                    : panel_ == Panel::camera   ? camera_rows
+                    : panel_ == Panel::lighting ? (named() ? 346 : 366)
                     : lake_                     ? (level_ ? 198 : 315)
                                                 : 255;
   ImGui::SetNextWindowSize({width * scale_, static_cast<float>(rows) * scale_});
@@ -432,17 +608,28 @@ void Controls::tools() {
         pending_.view = i;
       }
     }
-    ImGui::BeginDisabled(state_.preview);
-    if (button("Ansicht speichern", content / scale_)) {
-      send(Action::save_view);
-      pending_.view = state_.view;
+    if (editable()) {
+      ImGui::BeginDisabled(state_.preview);
+      if (button("Ansicht speichern", content / scale_)) {
+        send(Action::save_view);
+        pending_.view = state_.view;
+      }
+      ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
     ImGui::Separator();
+    if (named()) {
+      camera_hint("WASD", state_.playing ? "Laufen" : "Fliegen");
+      camera_hint("Umschalt", state_.playing ? "Sprint" : "Schneller");
+      if (state_.playing) {
+        camera_hint("Esc", "Maus lösen");
+      } else {
+        camera_hint("Q / E", "Runter / hoch");
+      }
+    }
     camera_hint("Rechts ziehen", "Drehen");
     camera_hint("Mitte ziehen", "Schwenken");
-    camera_hint("Mausrad", "Zoomen");
-    if (state_.valley) {
+    camera_hint("Mausrad", named() && !state_.playing ? "Vor / zurück" : "Zoomen");
+    if (cliffs) {
       ImGui::Separator();
       draw_text(muted, "FELSSICHTBARKEIT");
       auto effects = state_.effects;
@@ -460,48 +647,7 @@ void Controls::tools() {
     }
     ImGui::EndDisabled();
   } else if (panel_ == Panel::lighting) {
-    ImGui::BeginDisabled(state_.paused);
-    draw_text(muted, "BELEUCHTUNG");
-    bool shadows = state_.shadows;
-    auto effects = state_.effects;
-    if (checkbox("Schatten", shadows)) {
-      send(Action::toggle_shadows);
-    }
-    ImGui::BeginDisabled(!shadows);
-    if (checkbox("Weiche Kaskaden", effects.csm)) {
-      send(Action::toggle_csm);
-    }
-    if (checkbox("Kontaktschatten", effects.contacts)) {
-      send(Action::toggle_contacts);
-    }
-    ImGui::EndDisabled();
-    if (checkbox("GTAO", effects.gtao)) {
-      send(Action::toggle_gtao);
-    }
-    if (checkbox("Indirektes Licht", effects.gi)) {
-      send(Action::toggle_gi);
-    }
-    ImGui::BeginDisabled(state_.playing || state_.preview);
-    bool grass = state_.grass;
-    if (checkbox("Gras", grass)) {
-      send(Action::toggle_grass);
-    }
-    ImGui::EndDisabled();
-    if (checkbox("Volumennebel", effects.fog)) {
-      send(Action::toggle_fog);
-    }
-    ImGui::BeginDisabled(!effects.fog);
-    if (checkbox("Wolkenschatten", effects.clouds)) {
-      send(Action::toggle_clouds);
-    }
-    ImGui::EndDisabled();
-    if (checkbox("Bloom", effects.bloom)) {
-      send(Action::toggle_bloom);
-    }
-    if (checkbox("Auto-Belichtung", effects.auto_exposure)) {
-      send(Action::toggle_auto_exposure);
-    }
-    ImGui::EndDisabled();
+    lighting();
   } else {
     // Window size and content must agree even on the switching frame.
     // Apply the mode after the panel has finished drawing at its old size.
@@ -547,6 +693,30 @@ void Controls::status() {
   const auto& hash = state_.scene->world_hash;
   const bool failed = !state_.error.empty();
   const float y = ImGui::GetIO().DisplaySize.y - 14 * scale_;
+  if (!editable()) {
+    const auto* mode = state_.paused ? "GPU frei" : state_.playing ? "unit-07" : "Freiflug";
+    const auto* tip =
+        state_.paused ? "P zum Fortsetzen"
+        : state_.playing
+            ? (mouse_.captured() ? "WASD laufen  ·  Leertaste springen  ·  Esc löst die Maus"
+                                 : "WASD laufen  ·  Leertaste springen  ·  Klick fängt die Maus")
+            : "WASD  ·  Q runter  ·  E hoch  ·  Rechts ziehen zum Umsehen  ·  H blendet aus";
+    const auto width = ImGui::CalcTextSize(mode).x + ImGui::CalcTextSize(tip).x + 39 * scale_;
+    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * .5F, y}, ImGuiCond_Always, {.5F, 1});
+    ImGui::SetNextWindowSize({failed ? 460 * scale_ : width, 34 * scale_});
+    begin("Hinweis", flags);
+    if (failed) {
+      draw_text(amber, "Abgelehnt  %.*s", static_cast<int>(state_.error.size()),
+                state_.error.data());
+    } else {
+      draw_text(mint, "%s", mode);
+      ImGui::SameLine(0, 15 * scale_);
+      draw_text(muted, "%s", tip);
+    }
+    check_panel();
+    ImGui::End();
+    return;
+  }
   const bool full = !compact_ || state_.paused;
   const float width = full ? 414 : 305;
   ImGui::SetNextWindowPos({14 * scale_, y}, ImGuiCond_Always, {0, 1});
@@ -598,7 +768,7 @@ void Controls::status() {
   }
   if (full && !state_.playing) {
     ImGui::SetNextWindowPos({435 * scale_, y}, ImGuiCond_Always, {0, 1});
-    ImGui::SetNextWindowSize({151 * scale_, 39 * scale_});
+    ImGui::SetNextWindowSize({151 * scale_, (named() ? 41.F : 39.F) * scale_});
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {5 * scale_, 5 * scale_});
     begin("Spielfigur", flags);
     ImGui::PopStyleVar();
@@ -646,6 +816,8 @@ void Controls::status() {
       draw_text(mint, "%.*s", static_cast<int>(state_.notice.size()), state_.notice.data());
     } else if (state_.playing) {
       draw_text(muted, "Leertaste zum Stoppen");
+    } else if (named()) {
+      draw_text(muted, "WASD fliegen  ·  Q/E ab/auf  ·  H ausblenden");
     } else if (state_.grass) {
       draw_text(muted, "%zu Halme   |   Play starten", state_.roots);
     } else if (has_bridge() && state_.ball) {
@@ -707,8 +879,12 @@ void Controls::draw() {
     ImGui::End();
     return;
   }
-  toolbar();
   cursor_ = {};
+  if (hidden_) {
+    viewport();
+    return;
+  }
+  toolbar();
   if (!state_.playing && !state_.paused) {
     if (panel_ == Panel::path) {
       cursor_.tool = "path";

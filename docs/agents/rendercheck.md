@@ -19,7 +19,7 @@ human debugging. It cannot record a clip. Start each run with fresh paths.
 ```sh
 export VK_LAYER_PATH="$PWD/.cache/deps/validation/share/vulkan/explicit_layer.d"
 tool=build/release/bin
-"$tool/wind_editor" --headless --validate --script examples/headless/events.json \
+"$tool/wind_editor" examples/editor/scene.json --headless --validate --script examples/headless/events.json \
   --out runs/first-editor --video runs/first-editor/window.mp4
 python3 scripts/preflight_visual.py --layout runs/first-editor/layout.json
 "$tool/rendercheck" capture examples/calibration/scene.json --views examples/calibration/views.json \
@@ -30,15 +30,15 @@ The native editor creates no SDL window, platform surface or swapchain.
 The hardware Vulkan 1.3 renderer blits the scene to an RGBA8 image and
 draws the same Dear ImGui overlay into it. A transfer-to-host barrier, fence
 and mapped-memory invalidation precede the readback. The editor keeps the
-same resolution as its interactive counterpart. Use `--height 540` (default),
-`720` or `1080`. Place an optional scene before the flags. The default scene
-is `examples/editor/scene.json`. Use a working copy for save commands.
+same resolution as its interactive counterpart. Choose `--height 540`, `720`
+or `1080`. File-based scripts default to 540 rows. The [gallery](#scene-gallery)
+defaults to 1080. Place a file before the flags and use a working copy for saves.
 
 ### Input and evidence
 
 [The short example](../../examples/headless/events.json) uses schema 1 with
 an `events` array. The first frame initializes the UI. Each subsequent frame
-represents 1/30 s and advances a playing world two 60 Hz ticks. `--tick`
+represents two 60 Hz ticks for a file or one for a gallery scene. `--tick`
 freezes playback. The same controls handle SDL and scripted inputs. The
 script delivers physical client coordinates with the origin at top left.
 Button transitions have an idle frame for deferred ImGui actions.
@@ -83,7 +83,7 @@ Use [the bridge script](../../examples/headless/bridge.json) through
   The frozen background during GPU pause excludes the ring.
   Each named capture and the last frame have a report. `--video FILE.mp4` pipes all
   completed RGBA frames directly to CPU FFmpeg (`-hwaccel none`, libx264,
-  30 fps). Choose a fresh file directly in the output folder or outside it.
+  30 fps for files, 60 fps for gallery scenes). Choose a fresh file directly in the output folder or outside it.
 - `--script -` accepts one JSON event per line on stdin in real time. End with
   EOF or `{"event":"end"}`. The driver reads the atomically replaced
   `frame.rgba` (native uint64 frame number then RGBA bytes) and waits for
@@ -157,11 +157,51 @@ The GPU needs Vulkan 1.3, dynamic rendering, synchronization2, maintenance4,
 multi-draw indirect, six color attachments and a graphics/compute queue with
 timestamps. Only the swapchain path needs presentation support. CPU devices are excluded.
 
+## Scene gallery
+
+The editor opens **Showcase** without a scene argument. Use
+`--scene showcase|rapids|valley|underwater|editor`, `--showcase` or `--rapids`.
+An explicit file selects the original document mode and cannot be combined
+with a gallery name. The older `--valley` route remains available.
+
+- The five top buttons stage a fresh world and controller, drain both
+  submission slots and clear scene resources and temporal history. The
+  device, window, shader pipelines and loaded material libraries survive.
+- Showcase and **Stromschnellen** share the [river fixture](../../tools/capture/river.cpp)
+  with `rendercheck rapids`. The editor advances 80 real 250K solver steps
+  offscreen before presenting the falls. Showcase adds a deeper channel,
+  a lower bank contour, a six-plank crossing, wind grass, scans and unit-07.
+- Fly with WASD, Shift, Q/E and right drag. H toggles the interface. C
+  cycles cameras. **Kamera** holds Hi-Z and cluster controls for the two
+  meshlet scenes. **Licht** contains the sun slider and effect switches.
+  **Play** is available everywhere except **Stromschnellen**. The first
+  Esc releases captured look. Stop restores the previous draft and view.
+- **Editor-Wiese** saves a local draft in `runs/editor/scene.json` and reopens
+  it on selection. Finish and save edits before switching. Other gallery
+  scenes and the built-in camera presets are read-only.
+- For camera playback, a gallery script can use `{"event":"flight","path_mm":[[6000,0,500,0,0,-800]]}`.
+  Each row supplies eye XYZ and target XYZ in millimetres for one live
+  render tick. The active lens stays fixed. Use a free camera.
+
+```sh
+python3 -B scripts/check_showcase.py --out runs/tour
+python3 -B scripts/check_showcase.py --check runs/tour
+python3 -B scripts/bench_showcase.py --out runs/showcase-bench
+python3 -B scripts/bench_showcase.py --check runs/showcase-bench
+```
+
+The [tour](../../examples/showcase/tour.json) uses ordinary widget, key and
+pointer events. It checks both display sizes, synchronized attachments,
+movement, underwater optics and like-for-like display memory after two warm
+cycles. The separately linked editor probe draws ImGui without the JSON layout
+recorder and counts calls from the executable and static archives. The timed
+workload uses the same scene with a walking robot and active river, without
+UI or readback during the measured 1,800 frames.
+
 ## Interactive editor
 
 The [editor quick start](../human/overview.md#try-the-editor) uses a private
-copy of `examples/editor/scene.json`. With no arguments the editor opens that
-example directly at 1280 × 720. Save writes to the open file. Use `--height`
+copy of `examples/editor/scene.json`. In file mode Save writes to the open file. Use `--height`
 540, 720 or 1080 for the initial size. The default `--quality native` follows
 the drawable in pixels, preserving aspect up to 3840 × 2160. Zero extents
 suspend presentation. `fast` uses 75% per axis, capped at 1280 × 720, with
@@ -189,7 +229,7 @@ Use `--character ball` (default) or `--character robot`, or select **Kugel**
 or **Roboter** while stopped. See [unit-07](robot.md) for movement controls,
 the optional `--movement-spec` file and a scripted crossing.
 
-The interactive window watches the scene and Slang sources. A shader
+In file mode the interactive window watches the scene and Slang sources. A shader
 directory passed to `--watch-shader` reloads all 25 entries from one
 generation, including changes to shared includes. Each module must pass
 SPIR-V validation and reflection. `--live-asset DIR` loads a static glTF,

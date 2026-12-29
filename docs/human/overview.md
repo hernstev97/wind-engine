@@ -16,8 +16,18 @@ at three detail levels and the four ground and wall materials.
 ## Try the editor
 
 After the [graphics build](../../README.md#run-the-foundation-on-linux),
-close any other graphics client. **Save writes to the open scene.** Start
-with a new copy so you can keep the original for comparison.
+install the [scanned materials](../agents/nature-assets.md) and close any other
+Wind graphics client. Run `build/release/bin/wind_editor` to open **Showcase**.
+The top row switches between the falls, the rapids, the rock valley, the
+diving pool and the editable meadow. Hold the right mouse button to look
+around, move with WASD, descend with Q and climb with E. Hold Shift to speed
+up. Try camera 3 at the falls or pool for a view up through the surface.
+Press H to hide or restore the interface. In **Play**, click the scene to
+capture the mouse and press Esc to release it. **Stopp** returns to the
+previous view. **Stromschnellen** is a free-flight scene.
+
+For a separate project, open a scene file directly. **Save writes to the
+open file.** Start with a new copy so you can keep the original for comparison.
 
 ```sh
 mkdir -p runs

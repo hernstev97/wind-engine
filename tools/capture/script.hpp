@@ -17,6 +17,7 @@ namespace wind::capture {
 struct Step {
   Json input;
   std::vector<Event> samples;
+  std::vector<render::Camera> path;
   std::string widget, capture;
   std::uint32_t frames{}, changes{};
 };

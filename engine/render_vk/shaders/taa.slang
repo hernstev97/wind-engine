@@ -188,20 +188,32 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
                     // not feed any departed droplet into exposed rock.
                     float3 mean = max(0,fromYCoCg(spatial/9));
                     float3 filtered = coverageMix(color,mean,.75);
-                    if (exposed) {
-                        // Seed history with the current footprint too. A
-                        // lone jittered specular sample would otherwise
-                        // survive release even if removed at display.
-                        // Never pull neighbouring foam into exposed rock.
-                        if (kind == 6) {
-                            float4 weights = float4(neighbours == 6);
-                            float3 local = weights.x*left + weights.y*right +
-                                           weights.z*bottom + weights.w*top;
-                            color = (local+color)/(1+dot(weights,float4(1)));
-                            filtered = color;
+                    bool revealRock = exposed && kind == 6;
+                    bool coverRock = spray && tag == stableTag && any(neighbours == 6);
+                    if (revealRock || coverRock) {
+                        // Resolve the same solid footprint on both sides of
+                        // a spray/rock transition. A single bright tap across
+                        // a crevice must not seed the next frame's rock.
+                        float4 w = float4(neighbours == 6);
+                        float3 x0 = w.x*left, x1 = w.y*right;
+                        float3 y0 = w.z*bottom, y1 = w.w*top;
+                        float3 centre = revealRock ? color : 0;
+                        float3 sum = x0+x1+y0+y1+centre;
+                        float samples = dot(w,float4(1))+float(revealRock);
+                        float3 peak = max(centre,max(max(x0,x1),max(y0,y1)));
+                        float3 rock = samples >= 3 ? (sum-peak)/(samples-1) : sum/samples;
+                        if (revealRock) {
+                            color = rock;
+                            detail = 0;
+                        } else {
+                            // A newly covered subpixel gets one of the two
+                            // temporal samples. Limit the older tap to the
+                            // rock, even when it previously shared a jet.
+                            float3 base = min(old.rgb,rock);
+                            detail = coverageMix(filtered,base,.75)-color;
                         }
-                        detail = filtered-color;
-                    } else detail = .5*(filtered+old.rgb)-color;
+                    } else if (exposed) detail = filtered-color;
+                    else detail = .5*(filtered+old.rgb)-color;
                 }
             }
         }

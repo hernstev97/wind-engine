@@ -375,6 +375,10 @@ Mist mistMain(Varying input, out uint mask : SV_Coverage) {
 Output waterMain(Varying input, out uint mask : SV_Coverage) {
     mask = 0xffffffffu;
     if (localField && input.id==9) {
+        // The airborne sheet extends into the receiving pool to seal the
+        // contact from above. Below the interface it must not occlude the
+        // underside or bypass its refraction and total internal reflection.
+        if (nearHeight(uint2(input.position.xy))<0) { mask=0; return (Output)0; }
         float t = input.uv.y;
         // A short hop at a scan is already covered by the reconstructed
         // run-up. Avoid stretching an entire crest across a sub-cell step.

@@ -81,6 +81,7 @@ struct Metrics {
   std::uint32_t visible_draws{}, presented_frames{}, samples{}, shadow_edge{};
   std::uint32_t render_width{}, render_height{}, peak_in_flight{}, completed_frames{};
   std::uint32_t taa_frames{}, taa_resets{};
+  std::uint64_t submitted_frames{};
   double frame_ms{}, gpu_ms{}, prepare_ms{};
   double grass_cull_ms{}, grass_draw_ms{}, resolve_display_ms{}, gi_ms{}, contact_ms{}, fog_ms{};
   std::array<double, 6> sph_ms{}; // hash, sort, density, integration, contact, reconstruction
@@ -174,8 +175,9 @@ struct Frame {
   RobotFrame robot{};
   const nature::OverwashView* overwash{}; // replaces the planar lake for this frame
   WaterTier water_tier{WaterTier::off};   // overwash provides the revision-local seed at tick zero
-  float water_sill_m{.34F};               // solid contour relative to datum
-  float contact_offset_m{};               // wetting-plane negative control
+  std::optional<float> downstream_sill_m{}; // Optional second contour east of the channel midpoint.
+  float water_sill_m{.34F};                 // solid contour relative to datum
+  float contact_offset_m{};                 // wetting-plane negative control
   bool water_audit{}; // enable profiling, particle probes only on explicit capture
   const nature::LakeWaveField* waves{}; // immutable contact field at motion_tick
   bool spray{true};
@@ -183,7 +185,8 @@ struct Frame {
   Rapids rapids{};
   // Immutable for the snapshot revision, like the water seed.
   std::span<const RiverRock> river_rocks{};
-  float exposure_dt_s{1.F / 60};       // presentation time, zero holds the meter
+  float exposure_dt_s{1.F / 60}; // presentation time, zero holds the meter
+  bool warmup{}; // Advance temporal state without acquiring or presenting an editor image.
   bool freeze_at_preset{};             // Software pause source at the startup dimensions.
   std::span<const RiverRock> cliffs{}; // Scanned instances with projected-size LOD selection.
 };
@@ -263,6 +266,8 @@ public:
                                    bool verify_presentation = true) noexcept;
   // Publish the oldest outstanding frame’s GPU timings and counters, if any.
   [[nodiscard]] world::Status collect() noexcept;
+  // Drain both flights, then release scene-local state while keeping the device and presenter.
+  [[nodiscard]] world::Status reset_scene() noexcept;
   [[nodiscard]] world::Status reload_shaders(std::span<const ShaderModule> modules) noexcept;
   [[nodiscard]] world::Status shutdown() noexcept;
 

@@ -50,7 +50,17 @@ Json camera_file(const Cameras& views) {
 
 } // namespace
 
+std::shared_ptr<const world::Snapshot> Session::visible_scene() const {
+  if (reach) {
+    return {reach, &reach->scene};
+  }
+  return world->snapshot();
+}
+
 std::shared_ptr<const world::Snapshot> Session::design() const {
+  if (reach) {
+    return visible_scene();
+  }
   return (draft ? draft : world)->snapshot();
 }
 
@@ -64,6 +74,11 @@ Status Session::load_scene() {
   auto candidate = std::make_unique<world::World>(*world);
   if (auto result = candidate->load_file(config.scene); !result) {
     return result;
+  }
+  if (config.preset == Scene::underwater) {
+    if (auto result = candidate->apply_file("examples/water/submerged.json"); !result) {
+      return result;
+    }
   }
   std::string source;
   if (editor) {
@@ -85,7 +100,34 @@ Status Session::load_scene() {
       return replay;
     }
   }
-  const auto scene = candidate->snapshot();
+  auto scene = candidate->snapshot();
+  if (reach) {
+    // The scenario owns the command history. Project its supports onto the
+    // hydraulic mesh before publishing the shared physics and render scene.
+    auto& terrain = reach->scene;
+    terrain.playing = config.bench;
+    terrain.placements = scene->placements;
+    terrain.world_hash += "-" + scene->world_hash;
+    for (auto& item : terrain.placements) {
+      if (item.prefab == "timber-bridge") {
+        for (auto* p : {&item.position, &item.end}) {
+          const auto hit = terrain.surface_below({p->x, p->y, 64}, 128);
+          if (!hit) {
+            return {2, "INVALID_BANKS", "Missing bridge landing", {}, item.id};
+          }
+          *p = hit->position;
+        }
+      }
+    }
+    if (config.terrain.grass) {
+      auto bank = std::make_shared<world::Snapshot>(terrain);
+      for (std::size_t i = 0; i < 3; ++i) {
+        bank->chunks[i].reset();
+      }
+      config.materials.grass_surface = std::move(bank);
+    }
+    scene = visible_scene();
+  }
   if (auto result = render::validate_placements(*scene, model.get()); !result) {
     return result;
   }
@@ -120,24 +162,34 @@ Status Session::save() {
   if (draft || brush) {
     return conflict();
   }
+  if (config.preset != Scene::custom && config.preset != Scene::editor) {
+    return {2, "READ_ONLY", "Select the meadow to edit terrain", {}, {}};
+  }
   // Serialize against the same directory lock as worldctl, including the
   // source check. A same-count external rewrite is a conflict too.
-  const auto parent = config.scene.has_parent_path() ? config.scene.parent_path() : ".";
+  const fs::path destination =
+      config.preset == Scene::editor ? "runs/editor/scene.json" : config.scene;
+  const auto parent = destination.has_parent_path() ? destination.parent_path() : ".";
+  if (config.preset == Scene::editor) {
+    fs::create_directories(parent);
+  }
   const Directory directory{open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
   if (directory.fd < 0 || flock(directory.fd, LOCK_EX | LOCK_NB) != 0) {
     return {5, "WRITE_BUSY", "Cannot lock scene directory", {}, {}};
   }
   world::World current;
   std::string found, bytes;
-  if (!current.load_file(config.scene) || !current.serialize(found) || found != file_state) {
+  if ((destination != config.scene && fs::exists(destination)) ||
+      !current.load_file(config.scene) || !current.serialize(found) || found != file_state) {
     return conflict();
   }
   if (auto status = world->serialize(bytes); !status) {
     return status;
   }
-  if (auto status = world::save_atomic(config.scene, bytes); !status) {
+  if (auto status = world::save_atomic(destination, bytes); !status) {
     return status;
   }
+  config.scene = destination;
   file_state = std::move(bytes);
   dirty = false;
   notice = "Gespeichert";
@@ -145,6 +197,9 @@ Status Session::save() {
 }
 
 Status Session::save_view(std::size_t index) {
+  if (config.preset != Scene::custom) {
+    return {2, "READ_ONLY", "Gallery views are fixed", {}, {}};
+  }
   if (draft) {
     return running();
   }
@@ -171,6 +226,10 @@ Status Session::apply(std::string_view command, bool temporary) {
   }
   const auto decoded = Json::parse(command);
   const auto& op = decoded.at("op");
+  if (config.preset != Scene::custom && config.preset != Scene::editor &&
+      (config.preset == Scene::rapids || (op != "play" && op != "stop"))) {
+    return {2, "READ_ONLY", "Select the meadow to edit terrain", {}, {}};
+  }
   if (draft) {
     if (op != "stop") {
       return running();
@@ -179,13 +238,20 @@ Status Session::apply(std::string_view command, bool temporary) {
     preview = std::move(draft_preview);
     cameras = draft_cameras;
     selected = draft_view;
-    motion_tick = draft_tick;
+    if (!reach) {
+      motion_tick = draft_tick;
+    }
     held.fill(false);
     ++transitions;
     reserve_id();
     return status;
   }
-  const auto snapshot = candidate->snapshot();
+  auto snapshot = candidate->snapshot();
+  if (reach) {
+    auto playing = std::make_shared<world::Snapshot>(reach->scene);
+    playing->playing = snapshot->playing;
+    snapshot = std::move(playing);
+  }
   if (auto result = render::validate_placements(*snapshot, model.get()); !result) {
     return result;
   }
@@ -195,7 +261,7 @@ Status Session::apply(std::string_view command, bool temporary) {
       return result;
     }
     brush_preview = std::move(next);
-    brush = snapshot;
+    brush = std::move(snapshot);
     return status;
   }
   if (render::has_scan(*snapshot) && !render::has_scan(*world->snapshot())) {
@@ -218,7 +284,15 @@ Status Session::apply(std::string_view command, bool temporary) {
     draft_cameras = cameras;
     draft_view = selected;
     draft_tick = motion_tick;
-    motion_tick = 0;
+    if (!reach) {
+      motion_tick = 0;
+    }
+    if (config.preset != Scene::custom && next.robot() && !config.fixed_camera) {
+      const auto p = next.origin();
+      const world::Vec3 eye = reach ? world::Vec3{p.x + 2.45F, p.y - .48F, p.z + 1.6F}
+                                    : world::Vec3{p.x, p.y + 2.8F, p.z + 1.65F};
+      cameras[selected] = {eye, {p.x, p.y, p.z + .56F}, 54};
+    }
   } else {
     last_command = decoded.dump();
     dirty = true;
@@ -238,6 +312,26 @@ Status Session::input(const Input& event) {
     return apply(Json{{"schema", 1}, {"op", op}, {"id", next_id}}.dump());
   };
   switch (event.action) {
+  case Action::set_sun:
+    config.effects.sun_elevation_deg = std::clamp(event.sun_elevation_deg, 1.F, 89.F);
+    break;
+  case Action::toggle_volume_shadows:
+    config.effects.volume_shadows = !config.effects.volume_shadows;
+    break;
+  case Action::toggle_pcss:
+    config.effects.pcss = !config.effects.pcss;
+    break;
+  case Action::toggle_spray_light:
+    config.effects.spray_light = !config.effects.spray_light;
+    break;
+  case Action::toggle_foam:
+    config.rapids.foam = !config.rapids.foam;
+    motion_tick = 0;
+    break;
+  case Action::toggle_falls:
+    config.rapids.falls = !config.rapids.falls;
+    motion_tick = 0;
+    break;
   case Action::select_ball:
   case Action::select_robot:
     return select_character(event.action == Action::select_robot);
@@ -314,7 +408,8 @@ Status Session::input(const Input& event) {
     auto options = config.terrain;
     options.grass = !options.grass;
     Playback next;
-    if (auto status = next.load(*world->snapshot(), motion_tick, options, config.materials);
+    if (auto status =
+            next.load(*visible_scene(), reach ? 0 : motion_tick, options, config.materials);
         !status) {
       return status;
     }
@@ -461,6 +556,8 @@ void Session::sync_ui() {
                      meadow ? meadow->instances().size() : 0U,
                      depth.empty() ? 0.0F : 1000.0F * std::ranges::max(depth),
                      preview.robot(),
-                     config.valley});
+                     config.valley,
+                     config.preset,
+                     config.rapids});
 }
 } // namespace wind::capture

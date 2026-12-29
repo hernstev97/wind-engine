@@ -1,10 +1,9 @@
 #pragma once
-#include <wind/nature/overwash.hpp>
+#include "river.hpp"
+
 #include <wind/world/world.hpp>
 
 namespace wind::capture {
-inline constexpr int side = 80;
-inline constexpr double spacing = .12;
 inline constexpr int half_life_ticks = 60;
 
 // A closed flume with a sloping shelf, a summit and a separate dry hollow.

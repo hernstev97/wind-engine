@@ -81,15 +81,27 @@ void Controls::bind_mouse(SDL_Window* window) {
 
 Input Controls::poll(const capture::Event* sample) {
   layout_.gesture = {};
-  if (pending_.action != Action::none) {
-    // A continuous scripted orbit supplies a fresh position while the
-    // preceding frame's camera action is being consumed. Keep both.
-    if (pending_.action == Action::camera && sample && sample->kind == Event::Kind::move &&
-        !mouse_.captured()) {
-      inject(*sample);
-    }
-    return std::exchange(pending_, {});
+  if (pending_.action == Action::none) {
+    return read_events(sample);
   }
+  auto pending = std::exchange(pending_, {});
+  if (pending.action == Action::camera && named() && !state_.playing) {
+    // Flight can enqueue a camera every frame. Still drain SDL and feed
+    // all scripted transitions, especially key-up and button-up.
+    auto action = read_events(sample);
+    if (action.action != Action::none) {
+      return action;
+    }
+  } else if (pending.action == Action::camera && sample && sample->kind == Event::Kind::move &&
+             !mouse_.captured()) {
+    // Continuous scripted orbit supplies the next point while consuming
+    // the preceding frame's camera action.
+    inject(*sample);
+  }
+  return pending;
+}
+
+Input Controls::read_events(const capture::Event* sample) {
   const auto look = [&] {
     return mouse_.look(state_, View(state_.camera, ImGui::GetIO().DisplaySize).focus);
   };
@@ -215,6 +227,9 @@ Input Controls::handle(const SDL_Event& event) {
     return {};
   }
   if (mod & SDL_KMOD_CTRL) {
+    if (!editable()) {
+      return {};
+    }
     switch (event.key.key) {
     case SDLK_Z:
       return {(mod & SDL_KMOD_SHIFT) ? Action::redo : Action::undo};
@@ -230,8 +245,14 @@ Input Controls::handle(const SDL_Event& event) {
   case SDLK_ESCAPE:
     return {mouse_.escape()};
   case SDLK_SPACE:
-    if (!state_.paused) {
+    if (!state_.paused && state_.preset != capture::Scene::rapids) {
       return {mouse_.dispatch(Action::play_stop)};
+    }
+    break;
+  case SDLK_H:
+    if (named()) {
+      hidden_ = !hidden_;
+      layout_.gesture = hidden_ ? "ui_hide" : "ui_show";
     }
     break;
   case SDLK_P:
@@ -247,13 +268,20 @@ Input Controls::handle(const SDL_Event& event) {
     }
     break;
   case SDLK_W:
-    tab(Panel::path);
+    if (!named()) {
+      tab(Panel::path);
+    }
     break;
   case SDLK_E:
-    tab(Panel::place);
+    if (!named()) {
+      tab(Panel::place);
+    }
     break;
   case SDLK_B:
-    tab(Panel::brush);
+    if (editable()) {
+      hidden_ = false;
+      tab(Panel::brush);
+    }
     break;
   case SDLK_F9:
     return {Action::repro};

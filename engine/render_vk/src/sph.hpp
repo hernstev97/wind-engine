@@ -71,7 +71,7 @@ private:
   std::string hash;
   nature::Vec2 origin{};
   double datum{};
-  float sill{};
+  float sill{}, downstream_sill{};
   bool audited{};
   std::optional<std::uint64_t> tick;
   void descriptors();

@@ -33,6 +33,8 @@ def fixed(proof, name, script, *args, height=540, expected=0, code="OK", timeout
         source = proof.out/(name+".json")
         save(source, script)
         script = source
+    if not args:
+        args = ("examples/editor/scene.json",)
     result = proof.run("wind_editor", *args, "--headless", "--validate", "--height", height,
                        "--script", script, "--out", folder, expected=expected, code=code, timeout=timeout)
     if expected != 2:
@@ -101,7 +103,9 @@ def plane_parity(proof):
               {"event": "key", "key": "p", "capture": "paused", "expect": {"gpu_paused": True}},
               {"event": "key", "key": "p", "capture": "resumed", "expect": {"gpu_paused": False}},
               {"event": "move", "x": 110, "y": 36, "capture": "outside"}]
-    rgb, planes = [fixed(proof, name, {"schema": 1, "events": events, "planes": enabled})
+    # Pin time so the exposure meter and TAA cannot change pixels between pointer samples.
+    rgb, planes = [fixed(proof, name, {"schema": 1, "events": events, "planes": enabled},
+                         "examples/editor/scene.json", "--tick", 0)
                    for name, enabled in (("brush-rgb", False), ("brush-planes", True))]
     check(sha(rgb/"layout.json") == sha(planes/"layout.json"), "Readback changed the UI layout")
     images = {}
@@ -253,8 +257,9 @@ def compare_scripts(first, second):
 
 def verify(proof):
     summary = {"panels": panels(proof), "plane_parity": plane_parity(proof)}
-    # Exercise the documented scene-free invocation, including a separate video path.
-    standard = fixed(proof, "standard", SCRIPTS/"events.json", "--video", proof.out/"standard.mp4")
+    # The classic brush workflow uses the explicit editable scene.
+    standard = fixed(proof, "standard", SCRIPTS/"events.json", "examples/editor/scene.json",
+                     "--video", proof.out/"standard.mp4")
     preflight(proof, "standard-motion", "--before", standard/"opening", "--after", standard/"stroke",
               "--box", "[225,82,925,470]", "--motion", "--min-changed", "1000")
     preflight(proof, "standard-ink", standard/"camera/rgb.png", "--check-panel-clip",

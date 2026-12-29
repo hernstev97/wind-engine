@@ -37,6 +37,7 @@ struct ScenePass final {
 
   void init(const Options& options);
   void resize(VkExtent2D size, bool temporal);
+  void reset_scene();
   void reload_shaders(std::span<const ShaderModule> modules);
   void prepare(const Frame& frame, bool capture);
   void record(const Frame& frame, bool capture);

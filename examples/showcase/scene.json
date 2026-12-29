@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "generator": 2,
+  "seed": 311,
+  "commands": [
+    {"schema":1,"id":"bank","op":"place","prefab":"jolt-ball","position_mm":[2660,2220,600]},
+    {"schema":1,"id":"deck","op":"place","prefab":"timber-bridge","position_mm":[4740,-3150,0],"end_mm":[4740,3210,0]}
+  ]
+}

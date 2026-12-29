@@ -13,6 +13,10 @@
 
 namespace wind::capture {
 
+enum class Scene : std::uint8_t { custom, showcase, rapids, valley, underwater, editor };
+inline constexpr std::array scene_names{"custom", "showcase",   "rapids",
+                                        "valley", "underwater", "editor"};
+
 enum class Action : std::uint8_t {
   none,
   close,
@@ -48,7 +52,14 @@ enum class Action : std::uint8_t {
   select_ball,
   select_robot,
   drive,
-  jump
+  jump,
+  switch_scene,
+  set_sun,
+  toggle_pcss,
+  toggle_spray_light,
+  toggle_foam,
+  toggle_falls,
+  toggle_volume_shadows
 };
 
 enum class DriveKey : std::uint8_t { forward, back, left, right, sprint, sprint_right, reset };
@@ -61,6 +72,8 @@ struct Input {
   std::uint32_t revision{};
   DriveKey key{};
   bool pressed{};
+  Scene preset{};
+  float sun_elevation_deg{};
 };
 
 struct State {
@@ -81,6 +94,8 @@ struct State {
   float max_depth_mm{};
   bool robot{};
   bool valley{};
+  Scene preset{};
+  render::Rapids rapids{};
 };
 
 // Values from the last submitted overlay, for live clients and window QA.

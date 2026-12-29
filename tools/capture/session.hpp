@@ -5,6 +5,7 @@
 #include "output.hpp"
 #include "playback.hpp"
 #include "reload.hpp"
+#include "river.hpp"
 
 #include <array>
 #include <chrono>
@@ -30,6 +31,8 @@ using Cameras = std::array<render::Camera, 3>;
 inline constexpr std::uint32_t scene_changed = 1U;
 
 struct Arguments {
+  Scene preset{};
+  render::Rapids rapids{};
   fs::path scene{"examples/calibration/scene.json"};
   fs::path views, ipc, presets, asset, movement, route;
   bool robot{}, fixed_camera{}, custom_views{}, valley{}, film{}, dive{};
@@ -64,8 +67,14 @@ struct Session {
   const Clock::time_point start{Clock::now()};
   Editor* editor;
   AllocationCounter counter{};
+  std::size_t steady_frames{}, steady_calls{};
   Arguments config;
   Cameras cameras{};
+  std::shared_ptr<Reach> reach;
+  [[nodiscard]] std::shared_ptr<const world::Snapshot> visible_scene() const;
+  void prepare_scene();
+  [[nodiscard]] Status switch_scene(Scene name);
+  void prime_river(render::Renderer& renderer, std::uint64_t ticks);
   std::vector<render::RiverRock> cliffs;
   std::unique_ptr<world::World> world{std::make_unique<world::World>()};
   Cameras presets{}, draft_cameras{};
@@ -125,7 +134,7 @@ struct Session {
   [[nodiscard]] Status load_scene();
   [[nodiscard]] Json report(const Status& status) const;
   [[nodiscard]] Json execute(std::span<char*> args);
-  enum class Capture : std::uint8_t { display, scene, editor_planes, freeze };
+  enum class Capture : std::uint8_t { display, warmup, scene, editor_planes, freeze };
   void capture(render::Renderer& renderer, std::size_t view, Capture mode, float exposure_dt_s);
   void window_loop(render::Renderer& renderer, std::optional<platform::GpuLock>& lock,
                    Script* script);

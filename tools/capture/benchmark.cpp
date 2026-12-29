@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <span>
 #include <utility>
@@ -51,10 +52,39 @@ float clearance(const world::Placement& deck, world::Vec3 center) {
   return distance - placement::deck_half_width_m - placement::ball_radius_m;
 }
 
-void active(bool condition) {
+void active(bool condition, const char* message = "Expected a visible moving actor at 1080p") {
   if (!condition) {
-    throw Failure{{3, "INACTIVE_MOTION", "Expected a visible moving actor at 1080p", {}, {}}};
+    throw Failure{{3, "INACTIVE_MOTION", message, {}, {}}};
   }
+}
+
+// Keep the actor on the bank, in the same fixed view as the waterfall.
+// The controller normalizes walking input. One turn per two seconds gives
+// a radius of 33 cm at the default walking speed.
+sim::RobotInput bank_walk(std::uint64_t tick) {
+  const float angle = static_cast<float>(tick % 120) * std::numbers::pi_v<float> / 60;
+  return {-std::sin(angle), std::cos(angle), 0};
+}
+
+void river_activity(Json& result, const render::Readback& first, const render::Readback& last) {
+  const auto particles = last.columns.size() / 5;
+  active(particles == 250000 && first.columns.size() == last.columns.size(),
+         "Missing particle readback");
+  std::size_t changed = 0, foam = 0;
+  for (std::size_t i = 0; i < last.ids.size(); ++i) {
+    if ((first.ids[i] == 10U) != (last.ids[i] == 10U) && first.rgba[i] != last.rgba[i]) {
+      ++changed;
+    }
+    if (last.ids[i] == render::water_id && (last.albedo_roughness[i] & 255U)) {
+      ++foam;
+    }
+  }
+  result["particles"] = particles;
+  result["active_bands"] = std::ranges::count(last.ids, 9U);
+  result["active_spray"] = std::ranges::count(last.ids, 10U);
+  result["changed_spray_pixels"] = changed;
+  result["foam_pixels"] = foam;
+  result["foam_cells"] = std::ranges::count_if(last.whitewater, [](auto c) { return c[0] > .25F; });
 }
 } // namespace
 
@@ -62,6 +92,15 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
                bool validation, AllocationCounter counter, const PreviewMaterials& materials,
                bool return_trip, const render::Camera& destination) {
   active(frame.snapshot.playing);
+  const bool showcase = frame.overwash != nullptr;
+  if (showcase) {
+    active(materials.robot && !materials.route && frame.terrain.grass && !frame.cliffs.empty() &&
+               frame.water_tier == render::WaterTier::k250 && frame.rapids.foam &&
+               frame.rapids.falls,
+           "Showcase needs the robot, meadow, cliffs and 250k rapids");
+    // Retire SPH timestamps every frame. Only the two warmup probes copy particle data.
+    frame.water_audit = true;
+  }
   const bool valley = !frame.cliffs.empty();
   const auto from = frame.camera;
   const auto initial_calls = counter ? counter() : 0U;
@@ -72,10 +111,11 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   // The explicit switch gives the bare A/B control the same route as grass.
   const bool meadow = frame.terrain.grass || return_trip;
   const bool robot = bool(materials.robot);
-  const std::size_t route = meadow || robot ? 2 * lap : lap;
-  const std::size_t previews_needed = validation ? 1 : 1 + lap * runs / route;
+  const std::size_t route = showcase ? lap * runs : (meadow || robot ? 2 * lap : lap);
+  const std::size_t segments = validation ? 1 : 1 + lap * runs / route;
   std::array<Playback, runs + 1> previews;
-  for (auto& preview : std::span(previews).first(previews_needed)) {
+  // Showcase uses one continuous controller and solver through warmup and timing.
+  for (auto& preview : std::span(previews).first(showcase ? 1 : segments)) {
     checked(preview.load(frame.snapshot, 0, frame.terrain, materials));
     active(preview.has_actor());
   }
@@ -87,7 +127,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   Series grass_cull{}, grass_draw{}, grass{};
   Series opaque{}, snapshot{}, surface{}, resolve{}, resolve_display{}, bounce{}, contacts{}, fog{},
       upload{};
-  Series ball_x{}, ball_y{}, ground_impulse{};
+  Series ball_x{}, ball_y{}, ground_impulse{}, sph_force{};
   std::array<std::uint32_t, lap * runs> drawn{};
   std::vector<render::MeshletMetrics> clusters(valley && !validation ? gpu.size() : 0U);
   std::array<Series, render::Metrics::pass_count> passes{};
@@ -107,6 +147,12 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
            metrics.ball_visible);
     completed = metrics.completed_frames;
     const auto i = recorded++;
+    if (showcase) {
+      active(metrics.flow_tick == lap + i + 1 && metrics.flow_revision == frame.snapshot.revision &&
+                 metrics.sph_ms[3] > 0,
+             "Particle tick gap or missing integration time");
+      sph_force[i] = metrics.sph_ms[3];
+    }
     gpu[i] = metrics.gpu_ms;
     for (std::size_t pass = 0; pass < passes.size(); ++pass) {
       passes[pass][i] = metrics.pass_ms[pass];
@@ -133,27 +179,30 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   };
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
-  for (std::size_t r = 0; r < previews_needed; ++r) {
-    auto& preview = previews[r];
+  for (std::size_t r = 0; r < segments; ++r) {
+    auto& preview = previews[showcase ? 0 : r];
     if (r == 1) {
       completed = metrics.completed_frames;
       started = Clock::now();
     }
-    const auto ticks = r == 0 && !validation ? lap : route;
+    const auto ticks = r == 0 && (!validation || showcase) ? lap : route;
     for (std::size_t tick = 0; tick < ticks; ++tick) {
       const auto before = counter ? counter() : 0U;
       const auto begin = Clock::now();
       const auto previous = preview.pose.body.position;
+      if (showcase) {
+        preview.drive = bank_walk(preview.pose.body.tick);
+      }
       checked(preview.advance(1));
       const auto sim_ms = ms(begin);
       frame.ball = preview.transform();
       frame.robot = preview.robot_frame();
       frame.layout = preview.layout.get();
       frame.planks = preview.deck();
-      frame.waves = preview.waves();
+      frame.waves = showcase ? nullptr : preview.waves();
       frame.meadow = preview.meadow();
-      frame.motion_tick = tick + 1;
-      if (valley) {
+      frame.motion_tick = showcase ? preview.pose.body.tick : tick + 1;
+      if (valley && !showcase) {
         const auto f = static_cast<float>(tick) / static_cast<float>(ticks - 1);
         const auto lerp = [f](world::Vec3 a, world::Vec3 b) {
           return world::Vec3{std::lerp(a.x, b.x, f), std::lerp(a.y, b.y, f),
@@ -217,12 +266,13 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
         moved += distance(previous, frame.ball.center) > 0 ? 1U : 0U;
       }
     }
-    active(distance(frame.ball.center, origin) >= 1);
+    active(distance(frame.ball.center, origin) >= (showcase ? .2F : 1.F),
+           "Insufficient physical displacement");
     if (bridge) {
       fractures[r] = preview.planks()[placement::weak_plank].fracture_tick;
       if (robot) {
         active(preview.fractures == 0 && fractures[r] == 0 && drop[r] == 0);
-        if (ticks == route) {
+        if (ticks == route && !showcase) {
           active(support[r] > 100 && sag[r] > 0 && frame.ball.center.x > deck->end.x);
           if (r > 1) {
             active(sag[r] == sag[1] && support[r] == support[1]);
@@ -242,15 +292,19 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     }
   }
   // Include the tail in throughput and consume each timestamp set exactly once.
+  const auto before_drain = counter ? counter() : 0U;
   while (!validation && recorded < gpu.size()) {
     checked(renderer.collect());
     record_gpu();
   }
   const auto elapsed = ms(started);
+  if (counter) {
+    allocated += counter() - before_drain;
+  }
   active(first.ids.size() == std::size_t{1920} * 1080 && last.ids.size() == first.ids.size());
   const auto visible = std::ranges::count(first.ids, id);
   const auto final_visible = std::ranges::count(last.ids, id);
-  active(visible > 100 && final_visible > 100);
+  active(visible > 100 && final_visible > 100, "Actor hidden during motion probes");
   std::size_t changed = 0;
   for (std::size_t i = 0; i < first.ids.size(); ++i) {
     if ((first.ids[i] == id || last.ids[i] == id) && first.ids[i] != last.ids[i] &&
@@ -269,6 +323,15 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
               {"min_headroom_bytes", headroom},
               {"frames", validation ? 0U : gpu.size()}};
   add_optics(result, last);
+  if (showcase) {
+    river_activity(result, first, last);
+    result["last_particle_tick"] = metrics.flow_tick;
+    result["spray_light"] = frame.effects.spray_light;
+    result["hiz"] = frame.effects.meshlets && frame.effects.hiz;
+    if (!validation) {
+      result["sph_force_ms"] = sph_force;
+    }
+  }
   if (!robot && first.water_level_m && last.water_level_m) {
     result["probe_ball_z_m"] = probe_z;
     result["probe_water_level_m"] = {*first.water_level_m, *last.water_level_m};
@@ -290,13 +353,15 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   }
   if (frame.terrain.grass) {
     active(first.grass.sampled > 0 && last.grass.sampled > 0 && last.grass.untouched > 0 &&
-           last.grass.deflected * 10U >= last.grass.untouched * 9U && last.grass.pressed > 0);
+               last.grass.deflected * 10U >= last.grass.untouched * 9U &&
+               (showcase || last.grass.pressed > 0),
+           "Missing grass movement in the rendered view");
     result["grass_first"] = grass_counts(first.grass);
     result["grass_last"] = grass_counts(last.grass);
   }
   if (meadow) {
-    result["route_ticks"] = route;
-    result["probe_ticks"] = {1, validation ? route : lap};
+    result["route_ticks"] = showcase ? frame.motion_tick : route;
+    result["probe_ticks"] = {1, validation && !showcase ? route : lap};
   }
   result["water_pixels"] = {std::ranges::count(first.ids, render::water_id),
                             std::ranges::count(last.ids, render::water_id)};
@@ -307,7 +372,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
                {"plank_pixels", Json::array()},
                {"path_pixels", std::ranges::count(first.ids, render::path_id)},
                {"crossing_pixels", std::ranges::count(first.ids, render::crossing_id)}};
-    for (std::size_t i = 0; i < previews_needed; ++i) {
+    for (std::size_t i = 0; i < segments; ++i) {
       proof["fracture_ticks"].push_back(fractures[i]);
       proof["sag_mm"].push_back(sag[i]);
       proof["drop_m"].push_back(drop[i]);
@@ -322,7 +387,10 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
                                 : stable_id;
       const auto before = std::ranges::count(first.ids, stable_id);
       const auto after = std::ranges::count(last.ids, final_id);
-      active(before > 100 && after > 100);
+      // The bank route frames the falls and robot, not a deck crossing.
+      if (!showcase) {
+        active(before > 100 && after > 100);
+      }
       proof["plank_pixels"].push_back({before, after});
     }
     proof["min_clearance_m"] = min_clearance;

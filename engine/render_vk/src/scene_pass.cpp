@@ -203,6 +203,16 @@ void ScenePass::init(const Options& options) {
   pipelines();
 }
 
+void ScenePass::reset_scene() {
+  history_ = {};
+  adapted_ = false;
+  for (auto& slot : frames_) {
+    slot.mesh.reset();
+    slot.mirror.reset();
+    slot.water.reset();
+  }
+}
+
 // Called only after draining both fences. Keep the shader pipelines, mesh
 // uploads and fixed-size lighting resources across drawable size changes.
 void ScenePass::resize(VkExtent2D size, bool temporal) {
@@ -222,7 +232,10 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
   }
   for (auto& slot : frames_) {
     if (slot.mesh && slot.mesh->cliffs) {
-      slot.mesh.reset();
+      // Rebuild extent-dependent Hi-Z data, retaining the clock of a
+      // co-located particle solver until the new mesh adopts it.
+      slot.mesh->cliffs.reset();
+      slot.mesh->hash.clear();
     }
     slot.depth.reset();
     slot.history.reset();
@@ -337,6 +350,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   if (sph && (!field || field->tick != 0 || field->grid.rows != field->grid.columns ||
               field->grid.rows > 100 || field->grid.cell_m > .13 ||
               !(std::abs(frame.water_sill_m) <= 1000) ||
+              !(std::abs(frame.downstream_sill_m.value_or(0.F)) <= 1000) ||
               (frame.water_tier != WaterTier::k64 && frame.water_tier != WaterTier::k128 &&
                frame.water_tier != WaterTier::k250))) {
     fail(2, "INVALID_OVERWASH", "Expected a closed local square patch and tick-zero seed");

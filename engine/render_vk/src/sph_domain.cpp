@@ -63,7 +63,15 @@ void rasterize(std::vector<Cell>& map, const Geometry& scene, const Frame& frame
 
 // Narrow-band signed Euclidean distance to the continuous contour of each
 // cut triangle. Lower shelves remain mobile bed, even at the same XY.
-void distance_field(std::vector<Cell>& map, std::size_t n, float dx, float sill) {
+void distance_field(std::vector<Cell>& map, std::size_t n, float dx, float sill, float downstream) {
+  // A walkable lower bank may lie below the upstream free surface.
+  // Change only the contour, retaining the actual bed heights and slopes.
+  const auto contour_offset = [&](std::size_t i) {
+    // Let the jet leave the lip before imposing the tailwater contour.
+    // Blend over the first tenth of the channel downstream of the step.
+    const float ramp = std::clamp((float(i % n) / float(n) - .5F) * 10.F, 0.F, 1.F);
+    return map[i][0] - std::lerp(sill, downstream, ramp);
+  };
   for (std::size_t i = 0; i < map.size(); ++i) {
     if (!(std::abs(map[i][0]) <= 1024)) {
       fail(2, "INVALID_OVERWASH", "Patch extends beyond terrain");
@@ -75,7 +83,7 @@ void distance_field(std::vector<Cell>& map, std::size_t n, float dx, float sill)
   }
   const auto point = [&](std::size_t i) {
     const auto row = i / n;
-    return Vec3{static_cast<float>(i % n), static_cast<float>(row), map[i][0] - sill};
+    return Vec3{static_cast<float>(i % n), static_cast<float>(row), contour_offset(i)};
   };
   const auto cut = [&](Vec3 a, Vec3 b, Vec3 c) {
     std::array<Vec3, 2> hits{};
@@ -107,8 +115,8 @@ void distance_field(std::vector<Cell>& map, std::size_t n, float dx, float sill)
       cut(point(i - n - 1), point(i), point(i - 1));
     }
   }
-  for (auto& c : map) {
-    c[3] = std::sqrt(c[3]) * (c[0] > sill ? -dx : dx);
+  for (std::size_t i = 0; i < map.size(); ++i) {
+    map[i][3] = std::sqrt(map[i][3]) * (contour_offset(i) > 0 ? -dx : dx);
   }
 }
 } // namespace
@@ -120,7 +128,8 @@ SphDomain rasterize_water(const Frame& frame, const Geometry& scene) {
   const auto dx = static_cast<float>(grid.cell_m);
   data.ground.resize(n * n, Cell{-1e6F, 0, 0, 0});
   rasterize(data.ground, scene, frame);
-  distance_field(data.ground, n, dx, frame.water_sill_m);
+  distance_field(data.ground, n, dx, frame.water_sill_m,
+                 frame.downstream_sill_m.value_or(frame.water_sill_m));
   const auto& initial = *frame.overwash;
   // Stratified volume quantiles. Each ID carries exactly the same volume,
   // even when the last quantile of a row falls in another column.

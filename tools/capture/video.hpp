@@ -17,7 +17,7 @@ public:
   Video(Video&&) = delete;
   Video& operator=(Video&&) = delete;
 
-  void open(const std::filesystem::path& path, std::uint32_t rows);
+  void open(const std::filesystem::path& path, std::uint32_t rows, unsigned fps);
   void frame(std::span<const std::uint32_t> pixels) const;
   void finish();
 
