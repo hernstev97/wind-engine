@@ -146,6 +146,25 @@ class GrassBudgets(unittest.TestCase):
                     wind=True, tracks=True, transmission=True, gtao=True, shadows=True, samples=4,
                     agx=True, reflections=True, water=True, triplanar=True)
 
+    def test_post_limits_are_independent(self):
+        for count, high, error in ((900, .75, None), (900, .78, "post P50"),
+                                   (91, 1.1, None), (90, 1.2, None), (91, 1.2, "post P95")):
+            data = self.series(post=.65)
+            b = data["benchmark"]
+            tail = self.series(post=high)["benchmark"]
+            for key in ("post_ms", "gpu_ms"):
+                b[key][:count] = tail[key][:count]
+                b[key.replace("_ms", "_p95_ms")] = sorted(b[key])[1709]
+            gtao = b["passes_ms"]["gtao"]
+            gtao[:count] = tail["passes_ms"]["gtao"][:count]
+            b["passes_p95_ms"]["gtao"] = sorted(gtao)[1709]
+            if error:
+                with self.assertRaisesRegex(RuntimeError, error):
+                    budgets(data, False, True)
+            else:
+                result = budgets(data, False, True)
+                self.assertEqual(result["post_p50_ms"], .7 if count == 900 else .65)
+
     def test_gi_interval_and_limit(self):
         for value in (0., .25, 1.2):
             self.assertEqual(budgets(self.series(gi=value), False, True)["gi_p95_ms"], value)
@@ -192,7 +211,7 @@ class GrassBudgets(unittest.TestCase):
             budgets(data, False, True)
         with self.assertRaisesRegex(RuntimeError, "grass P95"):
             budgets(self.series(draw=1.75), False, True)
-        with self.assertRaisesRegex(RuntimeError, "post P95"):
+        with self.assertRaisesRegex(RuntimeError, "post P50"):
             budgets(self.series(post=.75), False, True)
 
     def test_reject_one_stall_and_one_empty_draw(self):

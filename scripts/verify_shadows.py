@@ -45,6 +45,12 @@ def collect(root):
     for label, views, flags in (("test", "views", []), ("fixed", "views", ["--no-pcss"]),
                                 ("split", "splits", [])):
         capture(label, examples/"receivers.json", examples/(views+".json"), "--sun-deg", 45, *flags)
+    sweep = json.loads((examples/"splits.json").read_text())
+    sweep["views"][1], sweep["views"][2] = sweep["views"][2], sweep["views"][1]
+    save(root/"sweep.json", sweep)
+    capture("sweep", examples/"receivers.json", root/"sweep.json", "--sun-deg", 45, "--sequence", 17)
+    capture("far", examples/"receivers.json", examples/"far-sweep.json",
+            "--sun-deg", 45, "--sequence", 181)
     for mode, name in (("gravel", "gravel"), ("gi-pair", "river-pair")):
         run(binaries/"rendercheck", "rapids", "--headless", mode, root/name)
     capture("grass", "examples/robot/scene.json", "examples/robot/views.json", "--character", "robot", "--grass")

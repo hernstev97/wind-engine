@@ -24,7 +24,7 @@ surfaces. Keep low-poly heightfield blocks and proxy shapes out of beauty views.
 | Vulkan validation | `VK_LAYER_KHRONOS_validation` + `validate_sync=true`: `0` errors, `0` open warnings, mandatory negative sync-hazard test |
 | Active effect proof (grass wind) | `>= 100,000` valid blades, `>= 25,000` drawn in close view, `>= 90%` visible untouched blades deflect `>= 1 cm` |
 
-## Phase 0 GPU Pass Budget (P95, 1080p)
+## Phase 0 GPU Pass Budget (P95 unless specified, 1080p)
 
 | Pass | Budget |
 | --- | ---: |
@@ -33,9 +33,19 @@ surfaces. Keep low-poly heightfield blocks and proxy shapes out of beauty views.
 | Terrain, bridge, rock, sphere/robot & direct lighting | 1.8 ms |
 | Compute grass (wind + persistent trails) | 1.8 ms |
 | Static lake & sky (WIND-9) | 1.0 ms |
-| Post-processing (AgX, GTAO) & output | 0.7 ms |
+| Post-processing & output | P50 ≤ 0.700 ms **and** P95 ≤ 1.100 ms |
 | Unallocated reserve | 1.0 ms |
 | **Total (direct GPU timestamp)** | **8.0 ms** |
+
+WIND-23 measured occasional increases of about 0.30–0.40 ms in individual
+GPU timestamp intervals during preemption on a shared 120 Hz desktop.
+For each launch, sum `gtao + compose + taa_display` per frame. Gameplay
+`composite` already includes `taa_display`. The median (mean of sorted
+samples 900 and 901, one-based) limits typical shader cost. The nearest-rank
+P95 (sample 1,710) independently limits the tail. Both limits are hard.
+Keep all 1,800 measurements, including interruptions. Do not pause host
+processes, subtract delays or pool launches. The direct frame budget and
+all other pass limits remain unchanged.
 
 WIND-28 gates **shadow maps plus screen-space contacts at P95 ≤ 1.2 ms**.
 Add the shadow raster interval and `contact_ms` of the **same frame** before
@@ -43,7 +53,7 @@ ranking all 1,800 samples in each launch. Retain the 1.1 ms shadow map limit.
 The contact interval starts after GI and ends at the sampled-image transition.
 Receiver-side PCSS runs inside the existing shading passes and is charged
 there. The combined interval does not measure that filtering separately.
-Keep all three launches per scene, the 0.7 ms post limit and direct 8 ms total.
+Keep all three launches per scene, both post limits and direct 8 ms total.
 See [shadow controls and measurements](rendercheck.md#directional-shadows-wind-28).
 
 WIND-27 additionally gates **GI P95 ≤ 1.2 ms** at 1920×1080 with TAA.

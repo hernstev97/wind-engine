@@ -142,7 +142,7 @@ def cold(proof):
 
 
 def budgets(report, validated, ao):
-    verify_gameplay(report, validated, ao, grass=True)
+    median_ms = verify_gameplay(report, validated, ao, grass=True)
     b = report["benchmark"]
     a, z = b["grass_first"], b["grass_last"]
     bridge = b["bridge"]
@@ -171,16 +171,17 @@ def budgets(report, validated, ao):
           "Inactive or miscounted indirect draw")
     # Attribute the compute pass to grass. Also bound all upload and
     # classification work together, without double counting it in the total.
-    costs = dict(b["passes_p95_ms"], water=b["water_p95_ms"], post=b["post_p95_ms"],
+    costs = dict(b["passes_p95_ms"], water=b["water_p95_ms"],
                  cull=p95(np.add(passes["cull"], passes["grass_cull"])),
                  grass=b["grass_p95_ms"])
-    for key, limit in {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1., "post": .7,
+    for key, limit in {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1.,
                        "grass": 1.8}.items():
         check(costs[key] <= limit, f"{key} P95 {costs[key]} > {limit} ms")
     check(max(b["frame_ms"]) < 33.33, "Frame exceeded 33.33 ms")
     return {**{k: v for k, v in b.items() if k != "passes_ms" and
                (not isinstance(v, list) or len(v) < 10)}, "frame_max_ms": max(b["frame_ms"]),
-            "peak_bytes": report["vram_peak_bytes"], "gtao": ao, "all_cull_p95_ms": costs["cull"]}
+            "peak_bytes": report["vram_peak_bytes"], "gtao": ao, "all_cull_p95_ms": costs["cull"],
+            "post_p50_ms": median_ms}
 
 
 def gameplay(proof):

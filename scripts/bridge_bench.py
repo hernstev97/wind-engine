@@ -142,7 +142,7 @@ def launches(proof):
 
 
 def gameplay_result(report, name, validated, ao):
-    verify_gameplay(report, validated, ao)
+    median_ms = verify_gameplay(report, validated, ao)
     bench = report["benchmark"]
     deck = bench["bridge"]
     check(deck["path_pixels"] >= 4000 and deck["crossing_pixels"] >= 250
@@ -154,8 +154,9 @@ def gameplay_result(report, name, validated, ao):
         return None
     row = {key: value for key, value in bench.items()
            if key != "passes_ms" and (not isinstance(value, list) or len(value) < 10)}
-    budgets = {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1., "post": .7}
-    measured = dict(row["passes_p95_ms"], water=row["water_p95_ms"], post=row["post_p95_ms"])
+    budgets = {"cull": .6, "shadows": 1.1, "scene": 1.8, "water": 1.}
+    measured = dict(row["passes_p95_ms"], water=row["water_p95_ms"])
+    row["post_p50_ms"] = median_ms
     row["over_pass_budget_ms"] = {k: measured[k]-v for k, v in budgets.items() if measured[k] > v}
     return dict(name=name, gtao=ao, peak_bytes=report["vram_peak_bytes"], **row)
 
