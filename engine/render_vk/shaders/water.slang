@@ -201,7 +201,7 @@ void crestLayer(float3 world, float blend, inout float3 direct, inout float3 ind
     float3 v = normalize(camera.eye-world);
     float3 env = horizon(reflect(-v,normal));
     float3 light = skyIrradiance(normal)+sunlight[9].rgb*saturate(dot(normal,camera.towardLight))
-                 * sunVisibility(world,zenith);
+                 * sunVisibility(world,zenith)*cloudSun(world);
     float3 body = lerp(float3(.038,.087,.094)*light/pi,env,
                        fresnel(float3(waterF0),dot(normal,v)).x);
     float air = smoothstep(.19,.81,.45*swell.x+.35*curl.x+.2*lace.x);
@@ -215,39 +215,52 @@ void crestLayer(float3 world, float blend, inout float3 direct, inout float3 ind
     geometric = normalize(lerp(geometric,zenith,opacity));
 }
 
+// Single-sample overlay. Reserve the existing lighting scratch image for
+// the last contributing parcel's view depth until composeMain consumes it.
+struct Mist {
+    float4 direct : SV_Target0;
+    uint id : SV_Target1;
+    float4 depth : SV_Target2;
+};
+
+[shader("fragment")]
+Mist mistMain(Varying input, out uint mask : SV_Coverage) {
+    mask = 0xffffffffu;
+    float r2 = dot(input.uv,input.uv);
+    float coverage = saturate(1-r2);
+    float age = -input.metal;
+    float mist = input.emission > .90 ? 1 : 0;
+    float gap = viewZ(bedDepth[int2(input.position.xy)])-dot(input.world-camera.eye,camera.forward);
+    float soft = smoothstep(0,lerp(.018,.28,mist),gap);
+    float opacity = lerp(.29,.0065,mist)*coverage*coverage*soft*
+                    smoothstep(0,.045,age)*(1-smoothstep(.13,.46,age));
+    if (mist>0) {
+        float2 q = input.world.xy+input.world.z*float2(.7,1.3);
+        float3 billow = field(q*4.6-float2(.6,2.1)*wind[1].z);
+        float cloud = field(q*17+billow.yz*.72-float2(2.4,6.1)*wind[1].z).x;
+        opacity *= .28+1.23*smoothstep(.22,.78,.62*billow.x+.38*cloud);
+    }
+    if (opacity<.0007) { mask=0; return (Mist)0; }
+    float3 beam = sunlight[9].rgb*cloudSun(input.world);
+    float3 light = skyIrradiance(zenith)+beam*saturate(camera.towardLight.z);
+    Mist o;
+    float3 scatter = float3(.64,.77,.8)*light/pi;
+    if (terrainEnabled(1u<<25)) {
+        // Evaluate at the droplet, before the hardware depth test and
+        // source-alpha blend. Use the same soft bed intersection as mist.
+        float mu = dot(normalize(input.world-camera.eye),camera.towardLight);
+        scatter += beam*coarseVisibility(input.world)*phaseHG(mu,.53)*lerp(1.1,2.1,mist);
+    }
+    o.direct = float4(scatter,opacity);
+    o.id = 10;
+    uint z = asuint(dot(input.world-camera.eye,camera.forward));
+    o.depth = float4((z >> uint4(0,8,16,24)) & 255u)/255;
+    return o;
+}
+
 [shader("fragment")]
 Output waterMain(Varying input, out uint mask : SV_Coverage) {
     mask = 0xffffffffu;
-    if (localField && input.id==10) {
-        float r2 = dot(input.uv,input.uv);
-        float coverage = saturate(1-r2);
-        float age = -input.metal;
-        float mist = input.emission > .90 ? 1 : 0;
-        float gap = viewZ(bedDepth[int2(input.position.xy)])-dot(input.world-camera.eye,camera.forward);
-        float soft = smoothstep(0,lerp(.018,.28,mist),gap);
-        float opacity = lerp(.29,.0065,mist)*coverage*coverage*soft*
-                        smoothstep(0,.045,age)*(1-smoothstep(.13,.46,age));
-        if (mist>0) {
-            float2 q = input.world.xy+input.world.z*float2(.7,1.3);
-            float3 billow = field(q*4.6-float2(.6,2.1)*wind[1].z);
-            float cloud = field(q*17+billow.yz*.72-float2(2.4,6.1)*wind[1].z).x;
-            opacity *= .28+1.23*smoothstep(.22,.78,.62*billow.x+.38*cloud);
-        }
-        if(opacity<.0007) { mask=0; return (Output)0; }
-        float3 light = skyIrradiance(zenith)+sunlight[9].rgb*saturate(camera.towardLight.z);
-        Output o = (Output)0;
-        float3 scatter = float3(.64,.77,.8)*light/pi;
-        if (terrainEnabled(1u<<25)) {
-            // Evaluate at the droplet, before the hardware depth test and
-            // source-alpha blend. Use the same soft bed intersection as mist.
-            float mu = dot(normalize(input.world-camera.eye),camera.towardLight);
-            float sun = coarseVisibility(input.world)*cloudSun(input.world);
-            scatter += sunlight[9].rgb*sun*phaseHG(mu,.53)*lerp(1.1,2.1,mist);
-        }
-        o.direct = float4(scatter,opacity);
-        o.id = 10;
-        return o;
-    }
     if (localField && input.id==9) {
         float t = input.uv.y;
         // A short hop at a scan is already covered by the reconstructed
@@ -276,7 +289,8 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float3 n = normalize(input.normal + lateral*(.17*warp.y+.12*cord.y+.07*thread.y));
         float3 v = normalize(camera.eye-input.world);
         float back = pow(saturate(dot(-v,camera.towardLight)),4);
-        float3 light = skyIrradiance(n)+sunlight[9].rgb*(.43+.4*saturate(dot(n,camera.towardLight))+.32*back);
+        float3 beam = sunlight[9].rgb*cloudSun(input.world);
+        float3 light = skyIrradiance(n)+beam*(.43+.4*saturate(dot(n,camera.towardLight))+.32*back);
         float3 sky = horizon(reflect(-v,n));
         float fresnelWeight = .05+.72*pow(1-saturate(dot(v,n)),5);
         // Composite the two optical depths against the actual opaque
@@ -341,7 +355,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
                                   - camera.forward*sqrt(saturate(1-r2)));
         float glint = pow(saturate(dot(normal,normalize(camera.towardLight-camera.forward))),12);
         Output drop = (Output)0;
-        drop.direct = float4(float3(.33,.56,.67)*(.55+1.6*r2) + sunlight[9].rgb*(.08+glint),1);
+        drop.direct = float4(float3(.33,.56,.67)*(.55+1.6*r2) + sunlight[9].rgb*cloudSun(input.world)*(.08+glint),1);
         drop.normals = drop.geometry = float4(.5*normal+.5,1);
         drop.albedoRoughness = float4(.73,.88,.95,.08);
         drop.id = 8;
@@ -467,7 +481,8 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         // Unresolved surface facets widen the reflected lobe in the rapids.
         F = lerp(F,.16*fade,.38*saturate(strength+bend));
     }
-    float3 beam = sunlight[9].rgb * shadow;
+    float3 incidentSun = sunlight[9].rgb * cloudSun(input.world);
+    float3 beam = incidentSun * shadow;
     float3 diffuse = skyIrradiance(zenith);
     // Scene-linear Beer-Lambert extinction in inverse metres. The solar
     // component also crosses the downwelling leg before reaching the bed.
@@ -523,7 +538,7 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
         float2 rim = float2(ddx(froth),ddy(froth));
         float3 bubbleN = normalize(n-1.6*(camera.right*rim.x-camera.up*rim.y));
         bubbles *= .72+.48*saturate(dot(bubbleN,camera.towardLight));
-        bubbles += .06*boil*sunlight[9].rgb/pi;
+        bubbles += .06*boil*incidentSun/pi;
         bubbles *= .65+.43*saturate(dot(n,camera.towardLight));
         direct = lerp(direct,bubbles,froth);
         indirect *= 1-froth;

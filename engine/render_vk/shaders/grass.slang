@@ -1,6 +1,7 @@
 #include "view.slang"
 #include "shadow_pcf.slang"
 #include "sky_hillaire.slang"
+#include "scattering.slang"
 #include "surface_output.slang"
 
 #include "grass_shape.slang"
@@ -67,7 +68,7 @@ Output grassPixel(Leaf leaf) {
         float scatter = .36*saturate(-cosine) + forward*(.23+1.23*tip);
         diffuse += base * float3(1.33,1.08,.43) * scatter;
     }
-    float3 direct = diffuse * sunlight[9].rgb * (shadow*cavity/pi);
+    float3 direct = diffuse * sunlight[9].rgb * (shadow*cavity*cloudSun(leaf.world)/pi);
     float3 indirect = base * skyIrradiance(normal) / pi;
     brushRing(leaf.world, direct, indirect);
     Output o;

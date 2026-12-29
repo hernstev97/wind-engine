@@ -34,7 +34,8 @@ Access access_for(VkImageLayout layout) {
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
   case VK_IMAGE_LAYOUT_GENERAL:
-    return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
+    return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+            VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
   default:
     fail(3, "UNKNOWN_LAYOUT", "Image layout has no access policy");
   }

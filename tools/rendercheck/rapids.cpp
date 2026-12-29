@@ -455,6 +455,12 @@ struct Trial {
     isolate("no-bloom", &render::Effects::bloom);
     isolate("no-spray-light", &render::Effects::spray_light);
     still(stream, falls, 150, "repeat", vista);
+    // Aim through the impact plume at both clear sky and solid receivers.
+    constexpr render::Camera beneath{{2.83F, -.58F, -2.25F}, {1.67F, -.42F, -1.37F}, 87};
+    still(stream, falls, 150, "beneath", beneath);
+    light.spray_light = false;
+    still(stream, falls, 150, "beneath-control", beneath);
+    light = fixed;
   }
   void sequence(const Reach& stream, const std::string& name, bool film = false) {
     const bool live = name == "live", control = name == "control";

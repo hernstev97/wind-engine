@@ -22,7 +22,7 @@ float3 probeLight(uint cell, float3 p, float pitch, float3 dir) {
     float3 n = normalize(float3((cell >> uint3(0,5,10)) & 31u)-15.5);
     if (dot(n,dir) >= 0) return 0;
     float3 root = float3((cell >> uint3(15,20,25)) & 31u)/31;
-    float lit = coarseVisibility(p + n*(pitch*.55));
+    float lit = coarseVisibility(p + n*(pitch*.55))*cloudSun(p);
     return root*root*(.96/pi)*(sunlight[9].rgb*(lit*saturate(dot(n,camera.towardLight)))
                                + skyIrradiance(n));
 }

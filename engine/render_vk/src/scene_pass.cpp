@@ -104,7 +104,7 @@ void upload_buffer(Buffer& buffer, const std::vector<T>& data, VkBufferUsageFlag
 template <class T>
 void read_plane(const Buffer& buffer, std::size_t index, std::vector<T>& result) {
   static_assert(sizeof(T) == sizeof(std::uint32_t));
-  const auto bytes = buffer.size_bytes / 13;
+  const auto bytes = buffer.size_bytes / 14;
   result.resize(bytes / sizeof(T));
   std::memcpy(result.data(), static_cast<const std::byte*>(buffer.mapped) + index * bytes, bytes);
 }
@@ -226,8 +226,9 @@ void ScenePass::resize(VkExtent2D size, bool temporal) {
   contacts.create(rgba8, sampled_storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, extent);
   visibility.create(rgba8, sampled_storage, extent);
   final_color.create(rgba8, output, extent);
-  lighting.create(rgba8, output, extent);
-  radiance.create(hdr, output | VK_IMAGE_USAGE_SAMPLED_BIT, extent);
+  lighting.create(rgba8, output | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, extent);
+  radiance.create(hdr, output | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                  extent);
   const auto cols = (extent.width + 3) / 4, rows = (extent.height + 3) / 4;
   bloom.create(hdr, sampled_storage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                {cols + (cols + 1) / 2, rows + 3});
@@ -296,7 +297,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto& mirror_ = frames_[gpu.index].mirror;
   const bool grass = frame.meadow && !frame.meadow->instances().empty();
   if (capture && !staging.handle) {
-    staging.create(13 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
+    staging.create(14 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
   const auto* field = frame.terrain.water ? frame.overwash : nullptr;
   const auto* waves = frame.terrain.water ? frame.waves : nullptr;
@@ -870,6 +871,9 @@ void ScenePass::record(const Frame& frame, bool capture) {
   if ((view.shadows & 2U) && view.shadow_radius == 46.F && mesh_->static_height) {
     view.shadows |= overhead_weight(view, *mesh_->static_height) << 10U;
   }
+  if (mesh_->sph && mesh_->sph->bands()) {
+    view.terrain_flags |= 1U << 27U;
+  }
   temporal_view(view, frame);
   // A first splash changes individual samples, not the camera history.
   // Keep the images resident across that transition, even on dry ticks.
@@ -1254,10 +1258,18 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   output->linear_rgba.resize(output->ids.size() * 4);
   std::memcpy(output->linear_rgba.data(), staging.mapped, 2 * plane_bytes);
   // Invert the camera projection on the *actual* D32 samples. Zero is reserved for sky.
-  for (auto& z : output->depth_m) {
-    z = z == 1.0F
-            ? 0.0F
-            : near_m * output->far_clip / (output->far_clip - z * (output->far_clip - near_m));
+  const auto* spray = static_cast<const std::byte*>(staging.mapped) + 13 * plane_bytes;
+  for (std::size_t i = 0; i < output->depth_m.size(); ++i) {
+    auto& z = output->depth_m[i];
+    if (output->ids[i] == 10U) {
+      // The visible particle owns the ID, while the D32 sample still
+      // represents the occluder behind this translucent layer.
+      std::memcpy(&z, spray + i * sizeof(float), sizeof(float));
+    } else {
+      z = z == 1.0F
+              ? 0.0F
+              : near_m * output->far_clip / (output->far_clip - z * (output->far_clip - near_m));
+    }
   }
 }
 

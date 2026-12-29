@@ -72,23 +72,56 @@ def layers(ids, depth, clear, mist, before, after):
     return dict(near=rock, ridge=ridge, far=far)
 
 
-def spray(ids, difference, display, *, gi=True):
+def spray(ids, difference, display):
     mask = ids == 10
     check(np.all(difference >= 0), "Spray darkening")
     lit = luma(difference)[mask]
     check((lit > .01).sum() > 1000 and (luma(display)[mask] > 1).sum() > 1000,
           "Insufficient spray scattering")
-    # WIND-27 samples direct radiance, including droplets. Only diffuse
-    # receivers (ground and rock here) can carry secondary illumination.
-    # Require exact isolation in the independent GI-disabled control.
+    # Mist is composited after GI. Even a small linear response on the
+    # receiver indicates a leak. The display is allowed to spread bloom.
     outside = difference[~mask]
-    peak = float(outside.max(initial=0))
-    ratio = float(outside.sum(dtype=float) / difference[mask].sum(dtype=float))
-    receivers = ((ids == 1) | (ids == 6)) & gi
-    check(not difference[~mask & ~receivers].any() and peak <= .001 and ratio < .001,
-          "Spray light leaked outside the visible layer")
+    check(not outside.any(), "Spray light leaked outside the visible layer")
     return dict(pixels=int(mask.sum()), lit=int((lit > .01).sum()), mean_gain=float(lit.mean()),
-                outside_pixels=int(outside.any(axis=1).sum()), outside_peak=peak, outside_fraction=ratio)
+                outside_pixels=int(outside.any(axis=1).sum()))
+
+
+def against_sky(ids, z, opaque, empty, gain):
+    mask = ids == 10
+    sky = (opaque == 0) & empty
+    front = sky & mask
+    rock = (opaque > 0) & mask
+    check(np.isfinite(z).all() and np.array_equal(z == 0, ids == 0) and
+          (front.sum() > 10000 and (sky & ~mask).sum() > 10000 and rock.sum() > 10000) and
+          (z[mask] > 0).all() and (z[mask] < 4).all() and (z[rock] <= opaque[rock]).all(),
+          "Missing separated spray depth")
+    check((gain[front] > .01).sum() > 1000 and not gain[~mask].any(), "Invalid spray over sky")
+    return dict(sky_pixels=int(front.sum()), solid_pixels=int(rock.sum()),
+                lit=int((gain[front] > .01).sum()), range_m=[float(z[front].min()), float(z[front].max())])
+
+
+def beneath(root, capture):
+    on, off = root/"beneath", root/"beneath-control"
+    for folder in (on, off):
+        report = read(folder)
+        row = report["views"][0]
+        check(all(report[key] == capture[key] for key in SCENE) and
+              report["hashes"]["binary"] == capture["binary"] and report["motion_tick"] == 150 and
+              report["fog"] and report["spray_light"] == (folder == on) and row["exposure"] == 1 and
+              row["camera_pose"] == read(on)["views"][0]["camera_pose"], "Invalid upward view")
+    a, b = on/"view-0", off/"view-0"
+    for plane in ("id.u32.bin", "depth.f32.bin", "opaque-depth.f32.bin", "normal.png"):
+        check(sha(a/plane) == sha(b/plane), "Unmatched spray silhouette")
+    ids = np.fromfile(a/"id.u32.bin", "<u4").reshape(SIZE)
+    z = np.fromfile(a/"depth.f32.bin", "<f4").reshape(SIZE)
+    opaque = np.fromfile(a/"opaque-depth.f32.bin", "<f4").reshape(SIZE)
+    # A resolved water sheet can occlude the opaque sky. Exclude it using
+    # the receiver normal, which remains cleared only on uncovered sky.
+    with Image.open(a/"normal.png") as im:
+        empty = ~np.asarray(im).any(axis=2)
+    delta = hdr(a)-hdr(b)
+    spray(ids, delta, rgb(a)-rgb(b))
+    return against_sky(ids, z, opaque, empty, luma(delta))
 
 
 def clouds(ids, depth, dimming):
@@ -223,7 +256,7 @@ def direct_spray(root, reference):
     for plane in ("id.u32.bin", "depth.f32.bin", "shadow.png", "contact.png", "gtao.png"):
         check(sha(a/plane) == sha(b/plane), "Mismatched direct spray geometry")
     ids = np.fromfile(a/"id.u32.bin", "<u4").reshape(SIZE)
-    return spray(ids, hdr(a)-hdr(b), rgb(a)-rgb(b), gi=False)
+    return spray(ids, hdr(a)-hdr(b), rgb(a)-rgb(b))
 
 
 def measure(pair, test, direct):
@@ -240,6 +273,7 @@ def measure(pair, test, direct):
           r["camera_pose"] == data[60 * (i // 60 % 2)]["camera_pose"] for i, r in enumerate(data)) and
           data[0]["camera_pose"] != data[60]["camera_pose"], "Invalid exposure trajectory")
     return dict(binary=capture["binary"], direct=direct_spray(direct, capture), **controls(pair, capture),
+                spray_over_sky=beneath(pair, capture), direct_over_sky=beneath(direct, read(direct)),
                 exposure=exposure(np.array([r["exposure"] for r in data])),
                 live=motion(test, sequence, read(pair/"after")["views"][0]["camera_pose"]))
 
