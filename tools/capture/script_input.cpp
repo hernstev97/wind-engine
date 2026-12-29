@@ -171,8 +171,10 @@ Step Script::parse_step(const Json& input) {
     allowed += "key ";
     sample.kind = name == "key_down" ? Kind::key_down : Kind::key_up;
     sample.key = input.at("key").get<std::string>();
-    constexpr std::array<std::string_view, 8> keys{"w", "a", "s", "d", "shift", "space", "q", "e"};
-    if (std::ranges::find(keys, sample.key) == keys.end()) {
+    constexpr std::array<std::string_view, 6> keys{"w", "a", "s", "d", "shift", "space"};
+    const bool vertical =
+        config_.preset != Scene::custom && (sample.key == "q" || sample.key == "e");
+    if (!vertical && std::ranges::find(keys, sample.key) == keys.end()) {
       reject("Unknown movement key");
     }
     add(sample);
@@ -180,10 +182,11 @@ Step Script::parse_step(const Json& input) {
     allowed += "key ";
     sample.kind = Kind::key;
     sample.key = input.at("key").get<std::string>();
-    constexpr std::array<std::string_view, 14> keys{
+    constexpr std::array<std::string_view, 13> keys{
         "ctrl+z", "ctrl+y", "ctrl+shift+z", "ctrl+s", "space", "w", "e", "p", "b",
-        "c",      "g",      "escape",       "f9",     "h"};
-    if (std::ranges::find(keys, sample.key) == keys.end()) {
+        "c",      "g",      "escape",       "f9"};
+    const bool hide_ui = config_.preset != Scene::custom && sample.key == "h";
+    if (!hide_ui && std::ranges::find(keys, sample.key) == keys.end()) {
       reject("Unknown editor shortcut");
     }
     sample.ctrl = sample.key.starts_with("ctrl+");
