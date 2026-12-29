@@ -73,12 +73,11 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
     // With no indirect radiance the entire visibility term vanishes.
     // Diagnostic output still needs the actual filtered AO and lighting.
     float4 indirect = indirectBuffer[at];
-    float contact = (camera.shadows & 4u) ? contactIn[at].a : 1;
+    float contact = (camera.shadows & 4u) != 0 ? contactIn[at].a : 1;
     float3 hdr = direct.rgb * contact;
     if (any(indirect.rgb != 0) || enabled(64)) {
         // GTAO and GI share the resolved geometry normal.
-        float4 aux = enabled(2|64|32768) || (camera.shadows & 4u) ? geometryBuffer[at] : float4(.5,.5,1,1);
-        float ao = bilateralVisibility(int2(at), normalize(aux.xyz * 2 - 1));
+        float ao = bilateralVisibility(int2(at));
         float4 surface = shadingNormals[at];
         float3 n = normalize(surface.xyz*2 - 1);
         float4 base = baseColors[at];
@@ -122,7 +121,7 @@ void composeMain(uint2 at : SV_DispatchThreadID) {
         }
         hdr += indirect.rgb * diffuse + bounce;
         if (enabled(64)) {
-            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * aux.a * contact
+            float3 light = coverage * (sunlight[9].rgb * saturate(dot(n,camera.towardLight)) * geometryBuffer[at].a * contact
                          + skyIrradiance(n) * diffuse + pi*bounce);
             debugLighting[at] = float4(srgb(light/12),ao);
         }
