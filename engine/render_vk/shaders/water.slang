@@ -11,41 +11,36 @@ bool fieldEnabled(uint flag) { return localField && terrainEnabled(flag); }
 static const float waterF0 = .02037; // Air to fresh water, IOR 1.333.
 static const float3 zenith = float3(0,0,1);
 
-float2 localWind(float2 world) {
-    float2 cell = clamp(world * .25 + 8, 0, 16);
-    uint2 at = min(uint2(cell), 15u);
-    float2 w = cell - float2(at);
-    uint i = 1u + at.x + 17u*at.y;
-    return lerp(lerp(wind[i].xy, wind[i+1].xy, w.x),
-                lerp(wind[i+17].xy, wind[i+18].xy, w.x), w.y);
-}
-
-// Keep the phase axes attached to the prevailing flow. Local gusts change
-// the slope and crosswind spread without spinning the whole wave pattern.
-float3 ripple(float2 world, float pixel, float shore, out float strength) {
-    float2 breeze = localWind(world);
-    strength = saturate(length(breeze)*.37);
+// Keep the phase axes attached to the prevailing flow. Local gusts and
+// terrain/rock wind-shadow shelter modulate wave slope & crosswind spread
+// directly from the shared 3D GPU wind volume.
+float3 ripple(float3 world, float pixel, float shore, out float strength) {
+    float4 windSample = sampleWindVolume(float3(world.xy, world.z + 0.30));
+    float2 breeze = windSample.xy;
+    strength = saturate(length(breeze) * .37);
     if (strength == 0 || !enabled(8)) return zenith;
-    float2 axis = normalize(wind[0].xy);
-    float2 side = float2(-axis.y,axis.x);
-    float2 p = float2(dot(world,axis),dot(world,side));
-    float t = wind[0].z;
-    float across = dot(breeze,side);
-    float2 swell = float2(sin(dot(p,float2(4.1,1.3))-6.5*t),
-                          sin(dot(p,float2(6.6,-3.9))-8.7*t));
-    float2 q = p + .039*swell;
-    float4 crest = sin(float4(dot(q,float2(13.7,4.2)),dot(q,float2(21.2,-7.3)),
-                              dot(q,float2(27.5,17.4)),dot(q,float2(43.6,-4.8))) -
-                       t*float4(11.9,14.8,17.9,20.8));
-    float2 slope = .016*swell + float2(dot(crest,float4(.029,.033,.02,.025)),
-                                         dot(crest,float4(.009,-.012,.013,-.003)))
-                          * (1-smoothstep(.03,.095,pixel));
-    float2 r = q + .013*crest.xw;
-    float2 capillary = field(r*float2(14,6) - float2(4.7*t,.21*t)).yz;
-    slope += float2(.046,.025) * capillary * (1-smoothstep(.009,.051,pixel));
+    float2 prev = gpuWindPrevailing();
+    float prevLen = length(prev);
+    float2 axis = prevLen > 1e-4 ? prev / prevLen : normalize(breeze);
+    float2 side = float2(-axis.y, axis.x);
+    float2 p = float2(dot(world.xy, axis), dot(world.xy, side));
+    float t = gpuWindTime();
+    float across = dot(breeze, side);
+    float2 swell = float2(sin(dot(p, float2(4.1, 1.3)) - 6.5 * t),
+                          sin(dot(p, float2(6.6, -3.9)) - 8.7 * t));
+    float2 q = p + .039 * swell;
+    float4 crest = sin(float4(dot(q, float2(13.7, 4.2)), dot(q, float2(21.2, -7.3)),
+                              dot(q, float2(27.5, 17.4)), dot(q, float2(43.6, -4.8))) -
+                       t * float4(11.9, 14.8, 17.9, 20.8));
+    float2 slope = .016 * swell + float2(dot(crest, float4(.029, .033, .02, .025)),
+                                         dot(crest, float4(.009, -.012, .013, -.003)))
+                          * (1 - smoothstep(.03, .095, pixel));
+    float2 r = q + .013 * crest.xw;
+    float2 capillary = field(r * float2(14, 6) - float2(4.7 * t, .21 * t)).yz;
+    slope += float2(.046, .025) * capillary * (1 - smoothstep(.009, .051, pixel));
     slope.y += across * slope.x * .31;
-    slope *= strength * shore * (1-smoothstep(.11,.38,pixel));
-    return normalize(float3(-axis*slope.x - side*slope.y,1));
+    slope *= strength * shore * (1 - smoothstep(.11, .38, pixel));
+    return normalize(float3(-axis * slope.x - side * slope.y, 1));
 }
 
 float viewZ(float d) {
@@ -358,8 +353,9 @@ Mist mistMain(Varying input, out uint mask : SV_Coverage) {
                     smoothstep(0,.045,age)*(1-smoothstep(.13,.46,age));
     if (mist>0) {
         float2 q = input.world.xy+input.world.z*float2(.7,1.3);
-        float3 billow = field(q*4.6-float2(.6,2.1)*wind[1].z);
-        float cloud = field(q*17+billow.yz*.72-float2(2.4,6.1)*wind[1].z).x;
+        float2 drift = gpuWindEnabled() ? sampleWindVolume(input.world).xy * 0.45 : float2(0.0);
+        float3 billow = field(q*4.6-(float2(.6,2.1)+drift)*wind[1].z);
+        float cloud = field(q*17+billow.yz*.72-(float2(2.4,6.1)+drift*2.0)*wind[1].z).x;
         opacity *= .28+1.23*smoothstep(.22,.78,.62*billow.x+.38*cloud);
     }
     // Fade to zero before dropping the sample. A hard opacity cutoff
@@ -593,8 +589,14 @@ Output waterMain(Varying input, out uint mask : SV_Coverage) {
                         saturate(.64+.22*web+.20*pores+.32*grain+.28*smoothstep(.5,.91,body));
             }
         }
+        if (gpuWindEnabled() && enabled(8)) {
+            float windStrength = 0.0;
+            float3 windRippleN = ripple(input.world, pixel, shore, windStrength);
+            n = normalize(n + float3(windRippleN.xy * 0.85, 0.0));
+            strength = max(strength, windStrength);
+        }
     } else {
-        n = ripple(input.world.xy,pixel,shore,strength);
+        n = ripple(input.world,pixel,shore,strength);
         if (terrainEnabled(16384)) {
             float2 d = float2(wind[290].z,0);
             float2 xy = input.world.xy;

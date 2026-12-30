@@ -53,6 +53,14 @@ struct Rock {
                                             std::string_view id, bool normal,
                                             std::span<char> destination) noexcept;
 
+[[nodiscard]] world::Status load_nature_disp(const std::filesystem::path& imported,
+                                             std::string_view id,
+                                             std::span<char> destination) noexcept;
+
+[[nodiscard]] world::Status load_pack_ground(const std::filesystem::path& directory,
+                                             std::span<char> color_dst,
+                                             std::span<char> normal_dst) noexcept;
+
 struct Sources {
   std::string gltf, buffer, manifest_hash;
 };
@@ -61,6 +69,8 @@ inline constexpr unsigned resolution = 4096;
 inline constexpr unsigned mip_count = 13;
 inline constexpr std::size_t map_bytes =
     ((std::size_t{resolution} * resolution * 4U - 1U) / 3U) * 4U;
+inline constexpr std::size_t disp_base_bytes = std::size_t{resolution} * resolution;
+inline constexpr std::size_t disp_bytes = ((std::size_t{resolution} * resolution * 4U - 1U) / 3U);
 inline constexpr std::array maps{"rock-color.rgba", "rock-normal.rgba", "ground-color.rgba",
                                  "ground-normal.rgba"};
 struct Package {

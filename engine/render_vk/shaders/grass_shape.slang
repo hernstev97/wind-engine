@@ -26,8 +26,8 @@ float2 meadowRot(float2 p) {
 }
 
 // Fast shadow caster position for primary shoots (leaves 0..2 only).
-// Shares the ecological macro/clump growth of leafPoint while keeping a
-// compact burial offset and skipping flower/herb fields, palettes, and normals.
+// Skips world-space multi-corner noise & trig across all 3 shadow cascades
+// so cascade shadows stay comfortably under budget while matching silhouettes.
 float3 leafShadowPoint(Blade b, uint vertex, float ringScale) {
     uint leaf = (vertex + 1) / 9;
     uint k = uint(clamp(int((vertex + 1) % 9) - 1, 0, 6));
@@ -39,11 +39,6 @@ float3 leafShadowPoint(Blade b, uint vertex, float ringScale) {
     seed ^= seed >> 15;
     float4 variation = float4(seed & 255, (seed >> 8) & 255, (seed >> 16) & 255, seed >> 24) / 255.0;
 
-    float2 p = b.anchor.xy;
-    float4 eco = meadowNoise4(p * 0.21 + float2(1.7, -2.3));
-    float macroGrowth = saturate(0.70 * eco.x + 0.30 * (0.5 + 0.5 * sin(dot(p, float2(0.95, -0.71)))));
-    float clump = saturate(0.65 * eco.z + 0.35 * (0.5 + 0.5 * sin(dot(p, float2(2.41, 1.83)) + eco.w * 4.0)));
-
     float press = saturate(b.depth / b.height);
     float3 axis = normalize(lerp(float3(0, 0, 1), b.ground, 0.58));
     float yaw = b.yaw + leaf * 2.39996 + (variation.x - 0.5) * 1.15;
@@ -54,11 +49,9 @@ float3 leafShadowPoint(Blade b, uint vertex, float ringScale) {
     float3 lay = float3(b.lay, 0);
     lay.z = -dot(lay, b.ground) / max(0.1, b.ground.z);
 
-    float slopeVigor = lerp(0.74, 1.0, smoothstep(0.78, 0.94, b.ground.z));
-    float patchGrowth = lerp(0.74, 1.14, macroGrowth) * lerp(0.86, 1.10, clump) * slopeVigor;
-    float bladeH = leaf == 0
-        ? b.height * clamp(patchGrowth, 0.72, 1.06) * (0.87 + 0.35 * variation.y)
-        : b.height * clamp(patchGrowth, 0.70, 1.06) * (0.69 + 0.40 * variation.y);
+    float slopeVigor = lerp(0.76, 1.0, smoothstep(0.78, 0.94, b.ground.z));
+    float bladeH = b.height * slopeVigor * (leaf == 0 ? (0.82 + 0.32 * variation.y)
+                                                      : (0.65 + 0.36 * variation.y));
     float lean = bladeH * (leaf == 0 ? (0.09 + 0.24 * variation.z) : (0.16 + 0.48 * variation.z));
     float3 bend = float3(b.bend, 0) * (leaf == 0 ? 1.0 : (bladeH / b.height));
     float3 sweep = lerp(outwards * lean + bend, lay * bladeH, press) * ringScale;
@@ -82,7 +75,8 @@ float3 leafShadowPoint(Blade b, uint vertex, float ringScale) {
 // botanical: x = kind (0 grass, 1 seed-ear, 2 clover/herb, 3 daisy, 4 buttercup, 5 violet),
 //            y = dry tip / hue accent, z = root contact AO, w = distance/ring vigor.
 float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 normal, out float2 uv,
-                 out float3 tint, out float4 botanical, out float2 rootXy) {
+                 out float3 tint, out float4 botanical, out float2 rootXy,
+                 float4 gpuWind = float4(0, 0, 0, 1), float windTime = 0.0) {
     uint leaf = (vertex + 1) / 9;
     uint k = uint(clamp(int((vertex + 1) % 9) - 1, 0, 6));
     float t = (k / 2) / 3.0;
@@ -103,9 +97,9 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 n
     float2 pr = meadowRot(p);
     // One 4-channel smooth noise fetch supplies stand height, moisture, and clumping.
     float4 eco = meadowNoise4(p * 0.21 + float2(1.7, -2.3));
-    float macroGrowth = saturate(0.70 * eco.x + 0.30 * (0.5 + 0.5 * sin(dot(p, float2(0.95, -0.71)))));
-    float moisture = saturate(0.72 * eco.y + 0.28 * (0.5 + 0.5 * sin(dot(pr, float2(0.83, 1.19)))));
-    float clump = saturate(0.65 * eco.z + 0.35 * (0.5 + 0.5 * sin(dot(p, float2(2.41, 1.83)) + eco.w * 4.0)));
+    float macroGrowth = eco.x;
+    float moisture = eco.y;
+    float clump = eco.z;
 
     // Only leaves 3..10 can ever carry wildflower colonies or herb-patch overrides;
     // one 4-channel noise fetch gives all 3 flower drifts plus the herb-patch field.
@@ -140,10 +134,15 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 n
     float press = saturate(b.depth / b.height);
     float3 axis = normalize(lerp(float3(0, 0, 1), b.ground, 0.58));
     bool close = leaf >= 3;
-    float distance = length(eye - b.anchor);
+    float3 eyeVec = eye - b.anchor;
+    float distance = sqrt(dot(eyeVec, eyeVec));
     float detailFade = close ? (1.0 - smoothstep(13.5, 20.0, distance)) : 1.0;
     float vigor = detailFade * ringScale;
-    float windSpeed = length(b.bend);
+    float gpuSpeed = length(gpuWind.xy);
+    float windSpeed = max(length(b.bend), gpuSpeed * 0.025);
+    // Live GPU gust sway vector (quadratic aerodynamic drag scaled by lee shelter, 0 when calm).
+    float2 gpuBendXY = gpuWind.xy * min(0.24 / max(1e-4, gpuSpeed), 0.0145 * gpuSpeed);
+    float gustWave = sin(windTime * 6.4 - dot(p, gpuWind.xy) * 0.55 + eco.w * 6.28318);
 
     // Local tangent basis for the root's clump orientation.
     float yaw = b.yaw + leaf * 2.39996 + (variation.x - 0.5) * 1.15;
@@ -188,12 +187,13 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 n
                                                     : (0.78 + 0.40 * fv.z));
         if (isFlowerSlot2) stemH *= 0.84;
         float stemLean = stemH * (0.10 + 0.20 * fv.y);
-        // Independent fine wind flutter proportional to wind speed (strictly 0 when calm).
-        float flutterAmp = min(1.0, windSpeed * 16.0);
-        float phase = dot(b.bend, float2(29.0, 21.0)) + fv.x * 6.28318;
+        // Synchronized GPU gust sway & shelter-damped flutter (strictly 0 when calm).
+        float flutterAmp = min(1.0, gpuSpeed * 0.45);
+        float phase = windTime * 7.8 - dot(p, gpuWind.xy) * 0.65 + fv.x * 6.28318;
         float3 flutter = (fAcross * sin(phase) + fOut * (0.55 * cos(phase * 1.37 + 1.1)))
-                       * (0.016 * stemH * flutterAmp * (1.0 - press));
-        float3 fBend = float3(b.bend, 0) * (1.32 * stemH / b.height) + flutter;
+                       * (0.024 * stemH * flutterAmp * (1.0 - press));
+        float2 coupledBend = gpuSpeed > 1e-4 ? lerp(b.bend, gpuBendXY, 0.45) : b.bend;
+        float3 fBend = float3(coupledBend, 0) * (1.36 * stemH / b.height) + flutter;
         float3 fSweep = lerp(fOut * stemLean + fBend, lay * stemH, press) * vigor;
         float fDrop = min(0.5 * stemH, (2.0 / 3.0) * dot(fBend, fBend) / max(0.05, stemH)) * (1.0 - press) * vigor;
         float buried = 0.036;
@@ -290,7 +290,8 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 n
 
         float leafLen = b.height * (herbPatch ? (0.34 + 0.30 * variation.y) : (0.26 + 0.24 * variation.y));
         float petioleH = leafLen * (0.34 + 0.24 * cv.z);
-        float3 hBend = float3(b.bend, 0) * (0.34 * leafLen / b.height);
+        float2 herbBend = gpuSpeed > 1e-4 ? lerp(b.bend, gpuBendXY, 0.35) : b.bend;
+        float3 hBend = float3(herbBend, 0) * (0.38 * leafLen / b.height);
         float3 hSweep = lerp(hOut * (leafLen * (0.98 + 0.36 * variation.z)) + hBend, lay * leafLen, press) * vigor;
         float buried = 0.036;
         float3 stem = axis * (petioleH * (1.0 - press) * vigor + buried);
@@ -313,10 +314,11 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 n
         float growth = lerp(0.88, 1.18, macroGrowth) * lerp(0.90, 1.12, clump);
         float stalkH = b.height * growth * (1.20 + 0.50 * variation.y);
         float stalkLean = stalkH * (0.14 + 0.26 * variation.z);
-        float flutterAmp = min(1.0, windSpeed * 15.0);
-        float phase = dot(b.bend, float2(24.0, 17.0)) + variation.w * 6.28318;
-        float3 flutter = across * (0.014 * stalkH * sin(phase) * flutterAmp * (1.0 - press));
-        float3 sBend = float3(b.bend, 0) * (1.22 * stalkH / b.height) + flutter;
+        float flutterAmp = min(1.0, gpuSpeed * 0.42);
+        float phase = windTime * 6.9 - dot(p, gpuWind.xy) * 0.58 + variation.w * 6.28318;
+        float3 flutter = across * (0.022 * stalkH * sin(phase) * flutterAmp * (1.0 - press));
+        float2 earBend = gpuSpeed > 1e-4 ? lerp(b.bend, gpuBendXY, 0.45) : b.bend;
+        float3 sBend = float3(earBend, 0) * (1.28 * stalkH / b.height) + flutter;
         float3 sSweep = lerp(outwards * stalkLean + sBend, lay * stalkH, press) * vigor;
         float earNod = 0.060 * stalkH * (1.0 - press) * vigor;
         float drop = min(0.5 * stalkH, (2.0 / 3.0) * dot(sBend, sBend) / max(0.05, stalkH)) * (1.0 - press) * vigor;
@@ -360,6 +362,11 @@ float3 leafPoint(Blade b, uint vertex, float3 eye, float ringScale, out float3 n
                                                             : (0.16 + 0.48 * variation.z))));
     float3 curl = outwards * lean;
     float3 bend = float3(b.bend, 0) * (leaf == 0 ? 1.0 : (bladeH / b.height));
+    if (leaf > 0 && gpuSpeed > 1e-4) {
+        // Couple secondary tillers directly to the 3D GPU wind volume (gust waves & lee shelter).
+        float2 eddy = gpuBendXY * (0.35 + 0.14 * gustWave * (0.6 + 0.4 * variation.x));
+        bend.xy = lerp(bend.xy, eddy * (bladeH / b.height), 0.38);
+    }
     float3 sweep = lerp(curl + bend, lay * bladeH, press) * vigor;
     float drop = min(0.5 * bladeH, (2.0 / 3.0) * dot(bend, bend) / max(0.05, bladeH)) * (1.0 - press) * vigor;
 

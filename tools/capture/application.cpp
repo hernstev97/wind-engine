@@ -307,6 +307,10 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.contact_waves = false;
     } else if (key == "--no-wind") {
       config.terrain.wind = false;
+    } else if (key == "--no-wind-shelter") {
+      config.terrain.wind_shelter = false;
+    } else if (key == "--wind-probes" && !editor) {
+      config.wind_probes_file = value();
     } else if (key == "--no-tracks") {
       config.terrain.tracks = false;
     } else if (key == "--no-transmission") {
@@ -660,6 +664,42 @@ void Session::prepare_scene() {
     reach = std::make_shared<Reach>(true, true, false, 0, false, false, true,
                                     config.preset == Scene::showcase);
   }
+  // Populate compact rock wind-shelter obstacles matching verified RockProxy bounds.
+  config.materials.wind_obstacles.clear();
+  constexpr std::array<std::array<float, 2>, 6> rock_extents{{
+      {0.78F, 0.50F},  // boulder_01
+      {1.37F, 0.74F},  // namaqualand_boulder_03
+      {1.26F, 0.95F},  // namaqualand_boulder_04
+      {0.47F, 0.33F},  // namaqualand_boulder_06
+      {0.12F, 0.072F}, // rock_07
+      {0.055F, 0.017F} // rock_09
+  }};
+  const auto append_obstacles = [&](std::span<const render::RiverRock> list) {
+    for (const auto& rock : list) {
+      if (rock.layer < rock_extents.size()) {
+        const auto ext = rock_extents[rock.layer];
+        config.materials.wind_obstacles.push_back(
+            {rock.center, ext[0] * rock.scale, ext[1] * rock.scale});
+      }
+    }
+  };
+  append_obstacles(cliffs);
+  if (reach) {
+    append_obstacles(reach->scans);
+  }
+  if (!config.wind_probes_file.empty()) {
+    const auto data = read_config(config.wind_probes_file, "MISSING_WIND_PROBES");
+    const auto& pts = data.at("probes");
+    if (data.size() != 2 || camera_integer(data.at("schema"), 1, 1) != 1 || !pts.is_array() ||
+        pts.empty() || pts.size() > 16) {
+      invalid("Expected 1..16 wind probe points");
+    }
+    wind_probes.clear();
+    wind_probes.reserve(pts.size());
+    for (const auto& pt : pts) {
+      wind_probes.push_back(vector_mm(pt));
+    }
+  }
   if (config.robot) {
     require(configure_robot());
   }
@@ -787,6 +827,7 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
                     ? active.waves()
                     : nullptr;
   frame.cliffs = cliffs;
+  frame.wind_probes = wind_probes;
   const auto seed = reach ? reach->water.read() : nature::OverwashView{};
   if (reach && config.terrain.water) {
     reach->bind(frame, seed, config.rapids);
@@ -1049,6 +1090,7 @@ Json Session::report(const Status& status) const {
                      : preview.grass_ring_stats()  ? "ring"
                                                    : "indirect"},
       {"wind", config.terrain.wind},
+      {"wind_shelter", config.terrain.wind_shelter},
       {"tracks", config.terrain.tracks},
       {"transmission", config.terrain.transmission},
       {"motion_tick", motion_tick},

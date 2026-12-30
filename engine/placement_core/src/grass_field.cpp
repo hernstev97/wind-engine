@@ -7,6 +7,7 @@
 namespace wind::placement {
 namespace {
 constexpr std::uint64_t period = 8ULL * nature::ticks_per_second;
+constexpr nature::Vec2 reference_breeze{3.8, 1.1};
 
 // Stagger the fronts across the prevailing flow. All lobes taper to zero
 // at the period boundary. The spring and contact clocks run continuously.
@@ -17,7 +18,7 @@ nature::Status breeze(nature::WindField& wind) noexcept {
                              nature::Gust{{-20, -17, .3}, {11, 3, 0}, {6.5, -.8, 0}, 7, 3.2, 4.8},
                              nature::Gust{{-15, -8, .3}, {10, -2, 0}, {4, 3.6, 0}, 6, 4.6, 3.4},
                              nature::Gust{{-22, 5, .3}, {10, 0, 0}, {4.2, -4, 0}, 8, 3, 5}};
-  return wind.reset({{3.8, 1.1}}, gusts);
+  return wind.reset({reference_breeze}, gusts);
 }
 } // namespace
 
@@ -41,7 +42,8 @@ std::optional<MeadowRingStats> GrassField::ring_stats() const noexcept {
 }
 
 nature::Status GrassField::build(const world::Snapshot& scene, std::span<const PathSpline> paths,
-                                 bool wind) noexcept {
+                                 bool wind, bool shelter,
+                                 std::span<const WindObstacle> obstacles) noexcept {
   GrassField next;
   if (auto result = next.packer_.build(scene, paths, {.path_margin_mm = 290}); !result) {
     return result;
@@ -50,6 +52,24 @@ nature::Status GrassField::build(const world::Snapshot& scene, std::span<const P
     return result;
   }
   next.windy_ = wind;
+  next.sheltered_ = shelter;
+  if (shelter) {
+    if (auto result = next.shelter_grid_.build(scene, obstacles); !result) {
+      return result;
+    }
+    if (auto result =
+            next.shelter_grid_.bake_canopy(static_cast<float>(grid.height_m), reference_breeze);
+        !result) {
+      return result;
+    }
+    if (auto result = next.shelter_grid_.fill_meadow(grid, reference_breeze, next.shelter_scratch_);
+        !result) {
+      return result;
+    }
+    if (auto result = next.field_.set_shelter(next.shelter_scratch_); !result) {
+      return result;
+    }
+  }
   if (auto result = next.pack(); !result) {
     return result;
   }
@@ -59,7 +79,9 @@ nature::Status GrassField::build(const world::Snapshot& scene, std::span<const P
 
 nature::Status GrassField::build_ring(const world::Snapshot& scene,
                                       std::span<const PathSpline> paths, bool wind,
-                                      MeadowRingConfig config, world::Vec3 initial_eye) noexcept {
+                                      MeadowRingConfig config, world::Vec3 initial_eye,
+                                      bool shelter,
+                                      std::span<const WindObstacle> obstacles) noexcept {
   GrassField next;
   next.ring_ = std::make_unique<MeadowStreamingRing>();
   if (auto result = next.ring_->init(scene, paths, config, next.packer_, initial_eye); !result) {
@@ -83,6 +105,25 @@ nature::Status GrassField::build_ring(const world::Snapshot& scene,
     return result;
   }
   next.windy_ = wind;
+  next.sheltered_ = shelter;
+  if (shelter) {
+    if (auto result = next.shelter_grid_.build(scene, obstacles); !result) {
+      return result;
+    }
+    if (auto result =
+            next.shelter_grid_.bake_canopy(static_cast<float>(shifted.height_m), reference_breeze);
+        !result) {
+      return result;
+    }
+    if (auto result =
+            next.shelter_grid_.fill_meadow(shifted, reference_breeze, next.shelter_scratch_);
+        !result) {
+      return result;
+    }
+    if (auto result = next.field_.set_shelter(next.shelter_scratch_); !result) {
+      return result;
+    }
+  }
   if (auto result = next.pack(); !result) {
     return result;
   }
@@ -118,6 +159,17 @@ nature::Status GrassField::update_camera(world::Vec3 eye_m) noexcept {
       std::llround((ring_center_y - half_field_y - current_origin.y) / grid.cell_m));
   if (auto result = field_.shift_origin(dx_cells, dy_cells); !result) {
     return result;
+  }
+  if (sheltered_ && shelter_grid_.valid()) {
+    // Re-sample shelter for the shifted origin using pre-allocated scratch (zero allocations).
+    if (auto result =
+            shelter_grid_.fill_meadow(field_.read().grid, reference_breeze, shelter_scratch_);
+        !result) {
+      return result;
+    }
+    if (auto result = field_.set_shelter(shelter_scratch_); !result) {
+      return result;
+    }
   }
   return packer_.update_from_meadow(field_.read());
 }

@@ -34,7 +34,7 @@ struct Arguments {
   Scene preset{};
   render::Rapids rapids{};
   fs::path scene{"examples/calibration/scene.json"};
-  fs::path views, ipc, presets, asset, movement, route;
+  fs::path views, ipc, presets, asset, movement, route, wind_probes_file;
   bool robot{}, fixed_camera{}, custom_views{}, valley{}, film{}, dive{};
   fs::path output, inputs, shader, script, video;
   render::Options gpu;
@@ -76,6 +76,7 @@ struct Session {
   [[nodiscard]] Status switch_scene(Scene name);
   void prime_river(render::Renderer& renderer, std::uint64_t ticks);
   std::vector<render::RiverRock> cliffs;
+  std::vector<world::Vec3> wind_probes;
   std::unique_ptr<world::World> world{std::make_unique<world::World>()};
   Cameras presets{}, draft_cameras{};
   struct ViewState {

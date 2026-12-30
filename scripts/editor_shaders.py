@@ -41,8 +41,9 @@ ENTRIES = (
     ("classifyClusters", "compute", "cluster_cull.slang"),
     ("recoverClusters", "compute", "cluster_cull.slang"),
     ("reduceDepth", "compute", "hiz.slang"),
+    ("windFieldMain", "compute", "wind_field.slang"),
 )
-SOURCES = ("cliff.slang", "clusters.slang", "cluster_cull.slang", "hiz.slang",
+SOURCES = ("cliff.slang", "clusters.slang", "cluster_cull.slang", "hiz.slang", "wind_field.slang", "wind_sample.slang", "ground_root.slang", "ground_blend.slang",
            "immersion.slang", "srgb.slang", "view.slang", "sky_hillaire.slang", "shadow_pcf.slang", "pbr_metallic_roughness.slang",
            "landscape.slang", "water.slang", "gtao.slang", "tonemap_agx.slang", "scene.slang", "composite.slang",
            "grass.slang", "surface_output.slang", "grass_cull.slang", "grass_instance.slang",

@@ -107,7 +107,7 @@ struct TerrainEffects {
   bool triplanar{true}, wetness{true}, water{true}, reflections{true};
   bool refraction{true}, absorption{true}, caustics{true}, meniscus{true}, water_probe{};
   bool paths{true}, crossings{true}, bridges{true}, bending{true};
-  bool grass{}, direct_grass{}, wind{true}, tracks{true}, transmission{true};
+  bool grass{}, direct_grass{}, wind{true}, wind_shelter{true}, tracks{true}, transmission{true};
 };
 
 // Position and XYZW rotation come from the same completed physics tick.
@@ -189,6 +189,8 @@ struct Frame {
   bool warmup{}; // Advance temporal state without acquiring or presenting an editor image.
   bool freeze_at_preset{};             // Software pause source at the startup dimensions.
   std::span<const RiverRock> cliffs{}; // Scanned instances with projected-size LOD selection.
+  // Optional 3D world-space wind probe points (up to 16), read back as (ux, uy, uz, shelter).
+  std::span<const world::Vec3> wind_probes{};
 };
 
 struct TerrainSample {
@@ -220,7 +222,8 @@ struct Readback {
   std::vector<std::uint32_t> opaque_ids, water_optics;
   std::vector<float> opaque_depth_m;
   std::vector<TerrainSample> terrain;
-  std::vector<std::uint16_t> cluster_coverage; // Bits 0-1: LOD+1, bit 2: recovered in pass two.
+  std::vector<std::uint16_t> cluster_coverage;   // Bits 0-1: LOD+1, bit 2: recovered in pass two.
+  std::vector<std::array<float, 4>> wind_probes; // Sampled GPU wind (ux, uy, uz, shelter).
   std::vector<std::uint32_t> presented_rgba;
 };
 
@@ -243,7 +246,7 @@ inline constexpr float blade_radius = 1.65F;
 inline constexpr unsigned revolution_ticks = 240;
 
 struct ShaderModule {
-  static constexpr std::size_t generation_size = 32;
+  static constexpr std::size_t generation_size = 33;
   std::string entry, signature;
   std::vector<std::uint32_t> code;
 };

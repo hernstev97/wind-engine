@@ -120,37 +120,13 @@ ScenePass::ScenePass(Device& device)
       msaa_depth_(gpu), frames_{Resources(gpu), Resources(gpu)} {}
 
 ScenePass::~ScenePass() {
-  for (auto pipeline : {cliff_,
-                        cliff_shadow_,
-                        cliff_mirror_,
-                        classify_,
-                        recover_,
-                        reduce_,
-                        river_depth_,
-                        lake_pipeline_,
-                        water_pipeline_,
-                        mist_pipeline_,
-                        shade_,
-                        sun_,
-                        reflect_,
-                        cull_,
-                        sky_pipeline_,
-                        projection_,
-                        ao_,
-                        gi_,
-                        gi_resolve_,
-                        composite_,
-                        temporal_,
-                        contact_,
-                        grass_draw_,
-                        grass_shadow_,
-                        grass_cull_,
-                        grass_compact_,
-                        fog_,
-                        down_,
-                        up_,
-                        meter_,
-                        display_}) {
+  for (auto pipeline :
+       {cliff_,       cliff_shadow_,  cliff_mirror_,   classify_,      recover_,    reduce_,
+        river_depth_, lake_pipeline_, water_pipeline_, mist_pipeline_, shade_,      sun_,
+        reflect_,     cull_,          sky_pipeline_,   projection_,    ao_,         gi_,
+        gi_resolve_,  composite_,     temporal_,       contact_,       grass_draw_, grass_shadow_,
+        grass_cull_,  grass_compact_, wind_field_,     fog_,           down_,       up_,
+        meter_,       display_}) {
     if (pipeline) {
       vkDestroyPipeline(gpu.handle, pipeline, nullptr);
     }
@@ -194,6 +170,14 @@ void ScenePass::init(const Options& options) {
   shadow.create(depth_format,
                 VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                 shadow_atlas);
+  for (auto& slot : frames_) {
+    slot.wind_volume.create(hdr, sampled_storage, {WindObstacles::vol_xy, WindObstacles::vol_xy},
+                            VK_SAMPLE_COUNT_1_BIT, 1, 1, WindObstacles::vol_z);
+    slot.wind_schedule.create(WindObstacles::schedule_rows * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                              Buffer::Memory::upload);
+    slot.wind_probes.create(WindObstacles::max_probes * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                            Buffer::Memory::readback);
+  }
   if (!options.single_sample && options.quality != Quality::fast && supports_msaa(gpu.physical)) {
     samples_ = VK_SAMPLE_COUNT_4_BIT;
   }
@@ -420,11 +404,23 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto scene = geometry(frame, materials_ ? &materials_->package.rock : nullptr,
                         river_ ? std::span<const assets::Rock>(river_->rocks)
                                : std::span<const assets::Rock>{});
+  const bool scanned = !scene.relief && has_scan(frame.snapshot);
+  if (!scanned && !ground_pack_ &&
+      (scene.relief || !frame.river_rocks.empty() || !frame.cliffs.empty() ||
+       !frame.snapshot.paths.empty()) &&
+      std::filesystem::is_regular_file(asset_root_ / "imported/nature.lock.json") &&
+      std::filesystem::is_regular_file(asset_root_ / "pack/package.json")) {
+    load_ground_pack();
+  }
   if (scene.draws.empty() || scene.draws.size() > gpu.properties.limits.maxDrawIndirectCount ||
       scene.vertices.empty() || scene.indices.empty() || scene.caster_draws == 0) {
     fail(3, "DRAW_LIMIT", "Invalid number of draw commands or vertices");
   }
   auto next = std::make_unique<Mesh>(gpu);
+  next->wind_obstacles = std::make_unique<WindObstacles>(gpu);
+  next->wind_obstacles->build(frame, materials_ ? &materials_->package.rock : nullptr,
+                              river_ ? std::span<const assets::Rock>(river_->rocks)
+                                     : std::span<const assets::Rock>{});
   if (!frame.cliffs.empty()) {
     cliff_pipelines();
     if (previous && same_cliffs(*previous)) {
@@ -859,6 +855,21 @@ std::uint32_t jitter(std::uint32_t index, std::uint32_t base) {
   // With 4x MSAA keep the sequence within half a pixel peak-to-peak.
   return static_cast<std::uint32_t>(std::lround((value - .5F) * 128)) & 255U;
 }
+std::uint64_t hash_bytes(std::uint64_t h, std::span<const std::byte> bytes) noexcept {
+  for (const auto b : bytes) {
+    h ^= static_cast<std::uint64_t>(b);
+    h *= 1099511628211ULL;
+  }
+  return h;
+}
+
+std::uint64_t actor_pose_hash(const Frame& frame) noexcept {
+  std::uint64_t h = 14695981039346656037ULL;
+  h = hash_bytes(h, std::as_bytes(std::span{&frame.ball, 1U}));
+  h = hash_bytes(h, std::as_bytes(frame.robot.joints));
+  h = hash_bytes(h, std::as_bytes(frame.planks));
+  return h;
+}
 } // namespace
 
 void ScenePass::temporal_view(View& view, const Frame& frame) {
@@ -869,7 +880,10 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
   auto& previous = history_.view;
   const auto delta = view.eye - previous.eye;
   const bool robot = frame.robot.asset && frame.effects.draw_robot;
-  const bool moving = frame.snapshot.playing || frame.motion_tick != history_.tick;
+  const auto pose_hash = actor_pose_hash(frame);
+  const bool actor_moving =
+      frame.snapshot.playing || (history_.valid && pose_hash != history_.actor_hash);
+  const bool moving = actor_moving || frame.motion_tick != history_.tick;
   const bool camera_motion = view.eye != previous.eye || view.forward != previous.forward;
   const bool changed = moving || camera_motion;
   const bool reuse =
@@ -900,9 +914,16 @@ void ScenePass::temporal_view(View& view, const Frame& frame) {
                    view.far_clip,
                    view.image_size,
                    0};
-  history_ = {view, frame.motion_tick,      frame.snapshot.revision, phase,
-              true, frame.snapshot.playing, bool(frame.meadow),      robot};
-  view.features |= 512U | (moving ? 2048U : 0U);
+  history_ = {view,
+              frame.motion_tick,
+              pose_hash,
+              frame.snapshot.revision,
+              phase,
+              true,
+              frame.snapshot.playing,
+              bool(frame.meadow),
+              robot};
+  view.features |= 512U | (actor_moving ? 2048U : 0U);
   if (reuse) {
     view.features |= 1024U;
     // At rest MSAA already resolves subpixel coverage. Moving a static
@@ -1111,13 +1132,34 @@ void ScenePass::record(const Frame& frame, bool capture) {
     maps.image.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
   }
   upload_materials();
+  upload_ground_pack();
   upload_river();
+  if (mesh_->wind_obstacles) {
+    mesh_->wind_obstacles->upload(gpu.cmd());
+  }
   if (materials_) {
     frames_[gpu.index].material_upload = std::move(materials_->transfer);
+  }
+  auto& slot = frames_[gpu.index];
+  slot.wind_probe_count =
+      capture ? std::min(frame.wind_probes.size(), WindObstacles::max_probes) : 0U;
+  if (mesh_->wind_obstacles) {
+    pack_wind_schedule(frame, mesh_->wind_obstacles->domain, slot.wind_schedule,
+                       ground_pack_ != nullptr);
   }
   vkCmdBindDescriptorSets(gpu.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, layout_, 0, 1, &set_, 0,
                           nullptr);
   lighting_tables(view);
+  slot.wind_volume.begin_attachment(VK_IMAGE_LAYOUT_GENERAL);
+  vkCmdBindPipeline(gpu.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, wind_field_);
+  vkCmdDispatch(gpu.cmd(), WindObstacles::vol_xy / 8, WindObstacles::vol_xy / 8,
+                WindObstacles::vol_z / 4);
+  slot.wind_volume.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+  if (slot.wind_probe_count > 0) {
+    buffer_barrier(gpu.cmd(), slot.wind_probes, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                   VK_ACCESS_2_HOST_READ_BIT);
+  }
   if (mesh_->grass) {
     mesh_->grass->upload();
   }
@@ -1239,6 +1281,9 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   gpu.metrics.meshlets = mesh_->cliffs ? mesh_->cliffs->results() : MeshletMetrics{};
   gpu.metrics.grass = {};
   mesh_->transfer.reset();
+  if (mesh_->wind_obstacles) {
+    mesh_->wind_obstacles->transfer.reset();
+  }
   if (mesh_->texture) {
     mesh_->texture->transfer.reset();
   }
@@ -1246,6 +1291,7 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
     mesh_->robot_maps->transfer.reset();
   }
   frames_[gpu.index].material_upload.reset();
+  frames_[gpu.index].ground_upload.reset();
   frames_[gpu.index].river_upload.reset();
   gpu.metrics.visible_draws = 0;
   gpu.metrics.ball_visible = false;
@@ -1274,6 +1320,13 @@ void ScenePass::finish(const placement::MeadowInstancePacker* meadow, Readback* 
   }
   if (mesh_->sph) {
     mesh_->sph->unpack(*output);
+  }
+  output->wind_probes.clear();
+  if (frames_[gpu.index].wind_probe_count > 0) {
+    frames_[gpu.index].wind_probes.invalidate();
+    output->wind_probes.resize(frames_[gpu.index].wind_probe_count);
+    std::memcpy(output->wind_probes.data(), frames_[gpu.index].wind_probes.mapped,
+                output->wind_probes.size() * sizeof(std::array<float, 4>));
   }
   output->cols = extent.width;
   output->rows = extent.height;

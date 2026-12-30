@@ -319,6 +319,12 @@ Json write_view(const fs::path& folder, const Shot& shot) {
   if (shot.meshlets.candidates) {
     row["meshlets"] = meshlet_counts(shot.meshlets);
   }
+  if (!image.wind_probes.empty()) {
+    auto& list = row["wind_probes"] = Json::array();
+    for (const auto& probe : image.wind_probes) {
+      list.push_back({{"velocity_m_s", {probe[0], probe[1], probe[2]}}, {"shelter", probe[3]}});
+    }
+  }
   add_optics(row, image);
   return row;
 }

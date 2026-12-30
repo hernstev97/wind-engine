@@ -55,14 +55,14 @@ Spring blade_spring() noexcept {
 
 template <class T>
 void shift_plane(std::vector<T>& data, std::size_t columns, std::size_t rows, std::int64_t dx,
-                 std::int64_t dy) noexcept {
+                 std::int64_t dy, T fill_value = T{}) noexcept {
   if (dx == 0 && dy == 0) {
     return;
   }
   const auto cols = static_cast<std::int64_t>(columns);
   const auto row_count = static_cast<std::int64_t>(rows);
   if (std::abs(dx) >= cols || std::abs(dy) >= row_count) {
-    std::ranges::fill(data, T{});
+    std::ranges::fill(data, fill_value);
     return;
   }
   const auto y_begin = dy >= 0 ? std::int64_t{0} : row_count - 1;
@@ -75,14 +75,15 @@ void shift_plane(std::vector<T>& data, std::size_t columns, std::size_t rows, st
     const auto src_y = y + dy;
     const auto dst_row = static_cast<std::size_t>(y) * columns;
     if (src_y < 0 || src_y >= row_count) {
-      std::fill_n(data.data() + dst_row, columns, T{});
+      std::fill_n(data.data() + dst_row, columns, fill_value);
       continue;
     }
     const auto src_row = static_cast<std::size_t>(src_y) * columns;
     for (std::int64_t x = x_begin; x != x_end; x += x_step) {
       const auto src_x = x + dx;
       data[dst_row + static_cast<std::size_t>(x)] =
-          (src_x >= 0 && src_x < cols) ? data[src_row + static_cast<std::size_t>(src_x)] : T{};
+          (src_x >= 0 && src_x < cols) ? data[src_row + static_cast<std::size_t>(src_x)]
+                                       : fill_value;
     }
   }
 }
@@ -113,6 +114,7 @@ Status Meadow::reset(MeadowConfig config) noexcept {
     next.depth_.resize(count);
     next.lay_x_.resize(count);
     next.lay_y_.resize(count);
+    next.shelter_.assign(count, 1.0F);
     next.wind_row_.resize(config.columns);
   } catch (const std::bad_alloc&) {
     return {Error::initialization, "Meadow storage unavailable"};
@@ -123,6 +125,28 @@ Status Meadow::reset(MeadowConfig config) noexcept {
     }
   }
   *this = std::move(next);
+  return {};
+}
+
+Status Meadow::set_shelter(std::span<const float> factors) noexcept {
+  if (depth_.empty()) {
+    return {Error::initialization, "Reset the meadow before setting shelter"};
+  }
+  if (factors.empty()) {
+    std::ranges::fill(shelter_, 1.0F);
+    has_shelter_ = false;
+    return {};
+  }
+  if (factors.size() != shelter_.size()) {
+    return {Error::invalid_input, "Shelter grid size does not match meadow"};
+  }
+  for (const float factor : factors) {
+    if (!std::isfinite(factor) || factor < 0.0F || factor > 1.0F) {
+      return {Error::invalid_input, "Shelter factor must be finite and in [0, 1]"};
+    }
+  }
+  std::ranges::copy(factors, shelter_.begin());
+  has_shelter_ = true;
   return {};
 }
 
@@ -148,6 +172,9 @@ Status Meadow::shift_origin(std::int64_t dx_cells, std::int64_t dy_cells) noexce
   shift_plane(depth_, grid_.columns, grid_.rows, dx_cells, dy_cells);
   shift_plane(lay_x_, grid_.columns, grid_.rows, dx_cells, dy_cells);
   shift_plane(lay_y_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  if (has_shelter_) {
+    shift_plane(shelter_, grid_.columns, grid_.rows, dx_cells, dy_cells, 1.0F);
+  }
   grid_ = next_grid;
   if (grid_.accumulate_tracks) {
     history_.shift_origin(dx_cells, dy_cells);
@@ -260,7 +287,12 @@ void Meadow::bend(const WindField& wind) noexcept {
     wind.row({first_x, row_y, grid_.height_m}, grid_.cell_m, wind_row_);
     for (std::size_t x = 0; x < grid_.columns; ++x) {
       const auto i = y * grid_.columns + x;
-      const auto flow = wind_row_[x];
+      auto flow = wind_row_[x];
+      if (has_shelter_) {
+        const double factor = static_cast<double>(shelter_[i]);
+        flow.x *= factor;
+        flow.y *= factor;
+      }
       const double speed = std::sqrt(flow.x * flow.x + flow.y * flow.y);
       // Horizontal drag / stiffness, limited to 85% of the remaining standing height.
       const double limit = 0.85 * std::max(0.0, grid_.height_m - depression[i]);

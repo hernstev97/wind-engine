@@ -38,6 +38,12 @@ public:
   [[nodiscard]] std::uint64_t tick() const noexcept {
     return tick_;
   }
+  [[nodiscard]] const WindProfile& profile() const noexcept {
+    return profile_;
+  }
+  [[nodiscard]] std::span<const Gust> gusts() const noexcept {
+    return std::span(gusts_).first(count_);
+  }
   // World XY and height above the local surface, all in metres. Returns velocity in m/s.
   [[nodiscard]] Result<Vec3> sample(Vec3 position_m) const noexcept;
 

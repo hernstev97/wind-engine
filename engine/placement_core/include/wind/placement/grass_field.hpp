@@ -2,8 +2,11 @@
 
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 #include <wind/nature/wind_field.hpp>
 #include <wind/placement/meadow_packer.hpp>
+#include <wind/placement/wind_shelter.hpp>
 
 namespace wind::placement {
 
@@ -28,11 +31,14 @@ public:
                                              .half_depth_pa = 1200,
                                              .accumulate_tracks = true};
   [[nodiscard]] nature::Status build(const world::Snapshot& scene,
-                                     std::span<const PathSpline> paths, bool wind) noexcept;
+                                     std::span<const PathSpline> paths, bool wind,
+                                     bool shelter = true,
+                                     std::span<const WindObstacle> obstacles = {}) noexcept;
   [[nodiscard]] nature::Status build_ring(const world::Snapshot& scene,
                                           std::span<const PathSpline> paths, bool wind,
-                                          MeadowRingConfig config,
-                                          world::Vec3 initial_eye = {}) noexcept;
+                                          MeadowRingConfig config, world::Vec3 initial_eye = {},
+                                          bool shelter = true,
+                                          std::span<const WindObstacle> obstacles = {}) noexcept;
   // Recenter the streaming ring and wind/track window around the camera (zero allocations).
   [[nodiscard]] nature::Status update_camera(world::Vec3 eye_m) noexcept;
   [[nodiscard]] nature::Status step(nature::Vec2 point_m, double impulse_ns) noexcept;
@@ -45,6 +51,9 @@ public:
   [[nodiscard]] nature::MeadowView read() const noexcept {
     return field_.read();
   }
+  [[nodiscard]] std::span<const float> shelter() const noexcept {
+    return field_.shelter();
+  }
   [[nodiscard]] std::optional<MeadowRingStats> ring_stats() const noexcept;
 
 private:
@@ -52,8 +61,11 @@ private:
   MeadowInstancePacker packer_;
   nature::WindField wind_;
   nature::Meadow field_;
+  WindShelterGrid shelter_grid_;
+  std::vector<float> shelter_scratch_;
   std::optional<nature::Vec2> previous_;
   bool windy_{};
+  bool sheltered_{};
 };
 
 } // namespace wind::placement

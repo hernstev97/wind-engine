@@ -30,8 +30,10 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
     const auto& surface = materials.grass_surface ? *materials.grass_surface : snapshot;
     const auto result = materials.grass_ring
                             ? grass->build_ring(surface, layout->paths, effects.wind,
-                                                *materials.grass_ring, materials.grass_ring_eye)
-                            : grass->build(surface, layout->paths, effects.wind);
+                                                *materials.grass_ring, materials.grass_ring_eye,
+                                                effects.wind_shelter, materials.wind_obstacles)
+                            : grass->build(surface, layout->paths, effects.wind,
+                                           effects.wind_shelter, materials.wind_obstacles);
     if (!result) {
       return problem(result);
     }

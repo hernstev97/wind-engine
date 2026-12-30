@@ -270,6 +270,63 @@ void travelling_wave() {
   oracle("wave delay over 2 m s", static_cast<double>(peaks[1] - peaks[0]) / 60.0, 1.0);
 }
 
+void shelter_attenuation() {
+  Meadow blades;
+  MeadowConfig config{2, 1, {0.0, 0.0}, 0.25};
+  config.height_m = 0.5;
+  config.drag_area_m2 = 0.002;
+  config.stiffness_n_per_m = 0.1;
+  checked(blades.reset(config));
+
+  // Invalid shelter rejections must leave existing shelter untouched.
+  const std::array<float, 2> bad_neg{-0.1F, 1.0F};
+  const std::array<float, 2> bad_hi{1.0F, 1.2F};
+  const std::array<float, 2> bad_nan{std::numeric_limits<float>::quiet_NaN(), 1.0F};
+  const std::array<float, 1> bad_size{0.5F};
+  require(!blades.set_shelter(bad_neg) && !blades.set_shelter(bad_hi) &&
+              !blades.set_shelter(bad_nan) && !blades.set_shelter(bad_size),
+          "invalid shelter accepted");
+
+  // Cell 0 is exposed Luv (1.0), Cell 1 is Lee (0.5). In the linear drag regime
+  // equilibrium bend scales quadratically with local wind speed: x_lee / x_luv == s^2 == 0.25.
+  const std::array<float, 2> shelter{1.0F, 0.5F};
+  checked(blades.set_shelter(shelter));
+  require(blades.shelter().size() == 2 && blades.shelter()[0] == 1.0F &&
+              blades.shelter()[1] == 0.5F,
+          "shelter plane not stored");
+
+  WindField steady;
+  checked(steady.reset({{3.0, 0.0}, config.height_m, 0.01}));
+  for (int tick = 0; tick < 180; ++tick) {
+    checked(blades.step(steady));
+  }
+  const auto view = blades.read();
+  const double luv = view.bend_x_m[0];
+  const double lee = view.bend_x_m[1];
+  require(luv > 0.05 && lee > 0.0, "missing steady bend under shelter");
+  oracle("lee quadratic drag ratio", lee / luv, 0.25, 1.0e-5);
+
+  // Verify shift_origin preserves the active shelter plane without resetting to 1.0.
+  checked(blades.shift_origin(1, 0));
+  require(blades.shelter().size() == 2 && blades.shelter()[0] == 0.5F &&
+              blades.shelter()[1] == 1.0F,
+          "shift_origin lost shelter plane");
+
+  // Long calm decay gate (600 ticks): residuals must snap cleanly to exact 0.0f
+  // with zero NaN/Inf or subnormal float traps.
+  const WindField calm;
+  for (int tick = 0; tick < 600; ++tick) {
+    checked(blades.step(calm));
+  }
+  const auto settled = blades.read();
+  for (std::size_t i = 0; i < 2; ++i) {
+    require(std::isfinite(settled.bend_x_m[i]) && settled.bend_x_m[i] == 0.0F &&
+                settled.speed_x_m_s[i] == 0.0F && settled.bend_y_m[i] == 0.0F &&
+                settled.speed_y_m_s[i] == 0.0F,
+            "sheltered meadow left residual or subnormal after calm decay");
+  }
+}
+
 } // namespace
 
 void wind() {
@@ -301,6 +358,7 @@ void meadow() {
   tracks_and_decay();
   repeated_contacts();
   travelling_wave();
+  shelter_attenuation();
 }
 
 } // namespace wind::nature::test

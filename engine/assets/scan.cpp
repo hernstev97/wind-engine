@@ -240,6 +240,77 @@ world::Status load_nature_map(const fs::path& imported, std::string_view id, boo
   });
 }
 
+world::Status load_nature_disp(const fs::path& imported, std::string_view id,
+                               std::span<char> destination) noexcept {
+  return checked([&] {
+    const auto lock = read(imported / "nature.lock.json", 65536, "MISSING_PACK", id);
+    expect(!fs::is_symlink(imported) && digest(lock) == WIND_NATURE_PACKAGE, "ASSET_HASH",
+           "nature lock", id);
+    const auto package = metadata(lock);
+    const auto name = std::string(id) + "/disp.r8";
+    const auto path = imported / name;
+    expect(destination.size() == disp_bytes &&
+               package.at("manifest_sha256") == WIND_SCAN_MANIFEST &&
+               package.at("files").contains(name) && !fs::is_symlink(path.parent_path()) &&
+               fs::is_regular_file(fs::symlink_status(path)),
+           "INVALID_ASSET", "nature disp", id);
+    std::ifstream input(path, std::ios::binary);
+    expect(input.read(destination.data(), disp_base_bytes) &&
+               input.peek() == std::char_traits<char>::eof() && !input.bad() &&
+               digest({destination.data(), disp_base_bytes}) ==
+                   package.at("files").at(name).get<std::string>(),
+           "ASSET_HASH", name, id);
+    // Generate the remaining 12 linear box-filtered mip levels in-place for shimmer-free sampling.
+    auto* bytes = reinterpret_cast<unsigned char*>(destination.data());
+    std::size_t src_off = 0;
+    std::size_t dst_off = disp_base_bytes;
+    for (unsigned mip = 1; mip < mip_count; ++mip) {
+      const std::size_t src_side = std::size_t{resolution} >> (mip - 1U);
+      const std::size_t dst_side = src_side >> 1U;
+      const unsigned char* src = bytes + src_off;
+      unsigned char* dst = bytes + dst_off;
+      for (std::size_t y = 0; y < dst_side; ++y) {
+        const unsigned char* row0 = src + (2U * y) * src_side;
+        const unsigned char* row1 = src + (2U * y + 1U) * src_side;
+        for (std::size_t x = 0; x < dst_side; ++x) {
+          const unsigned sum = unsigned(row0[2U * x]) + unsigned(row0[2U * x + 1U]) +
+                               unsigned(row1[2U * x]) + unsigned(row1[2U * x + 1U]);
+          dst[y * dst_side + x] = static_cast<unsigned char>((sum + 2U) >> 2U);
+        }
+      }
+      src_off = dst_off;
+      dst_off += dst_side * dst_side;
+    }
+  });
+}
+
+world::Status load_pack_ground(const fs::path& directory, std::span<char> color_dst,
+                               std::span<char> normal_dst) noexcept {
+  return checked([&] {
+    const auto pack = directory / "pack";
+    const auto text = read(pack / "package.json", 65536, "MISSING_PACK", "stony_dirt_path");
+    expect(!fs::is_symlink(pack) && digest(text) == WIND_SCAN_PACKAGE, "ASSET_HASH",
+           "derived package differs from the build pin", "stony_dirt_path");
+    const auto data = metadata(text);
+    expect(data.at("schema") == 1 && data.at("manifest_sha256") == WIND_SCAN_MANIFEST &&
+               data.at("resolution") == resolution && data.at("mips") == mip_count &&
+               color_dst.size() == map_bytes && normal_dst.size() == map_bytes,
+           "INVALID_ASSET", "stale derived package", "stony_dirt_path");
+    const auto load_slot = [&](const char* name, std::span<char> dst) {
+      const auto path = pack / name;
+      expect(fs::is_regular_file(fs::symlink_status(path)), "INVALID_ASSET", name,
+             "stony_dirt_path");
+      std::ifstream input(path, std::ios::binary);
+      expect(input.read(dst.data(), map_bytes) && input.peek() == std::char_traits<char>::eof() &&
+                 !input.bad() &&
+                 digest({dst.data(), map_bytes}) == data.at("maps").at(name).get<std::string>(),
+             "ASSET_HASH", name, "stony_dirt_path");
+    };
+    load_slot("ground-color.rgba", color_dst);
+    load_slot("ground-normal.rgba", normal_dst);
+  });
+}
+
 world::Status load_rock(const fs::path& imported, std::string_view id, Rock& result) noexcept {
   return checked([&] {
     const auto lock = read(imported / "nature.lock.json", 65536, "MISSING_PACK", id);
