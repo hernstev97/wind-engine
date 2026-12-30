@@ -22,6 +22,8 @@ struct PreviewMaterials {
   sim::Movement movement{};
   // Optional subset of the same terrain triangles, for dry banks on a hydraulic patch.
   std::shared_ptr<const world::Snapshot> grass_surface;
+  std::optional<placement::MeadowRingConfig> grass_ring;
+  world::Vec3 grass_ring_eye{};
   float ball_mass_kg{};
   float timber_kg_m3{sim::Box{}.density_kg_m3};
 };
@@ -36,6 +38,10 @@ public:
   [[nodiscard]] const placement::MeadowInstancePacker* meadow() const {
     return grass ? &grass->meadow() : nullptr;
   }
+  [[nodiscard]] std::optional<placement::MeadowRingStats> grass_ring_stats() const {
+    return grass ? grass->ring_stats() : std::nullopt;
+  }
+  [[nodiscard]] world::Status update_grass_camera(world::Vec3 eye_m);
   [[nodiscard]] world::Status advance(std::uint32_t ticks);
   [[nodiscard]] render::RigidTransform transform() const;
   [[nodiscard]] const nature::LakeWaveField* waves() const {

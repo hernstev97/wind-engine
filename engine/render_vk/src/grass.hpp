@@ -29,7 +29,10 @@ struct GrassBuffers final {
   std::vector<std::array<float, 2>> wind;
   std::vector<VkBufferCopy> changes;
   const bool direct;
-  std::uint32_t count{}, blocks{};
+  std::uint32_t capacity{}, count{}, blocks{}, max_blocks{}, previous_count{};
+  Vec3 last_eye{};
+  std::uint32_t last_ring_fade{};
+  bool seeded{};
   std::array<std::uint32_t, 2> reference_count{};
   std::vector<std::uint32_t> reference;
   std::vector<DrawIndex> indices;

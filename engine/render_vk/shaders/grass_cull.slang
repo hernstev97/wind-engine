@@ -1,12 +1,5 @@
 #include "grass_shape.slang"
 
-struct Frustum {
-    float4 planes[6];
-    float3 eye; float rangeSquared;
-    uint count; uint blocks; uint vertices; uint lodMask;
-    float detailSquared; uint detailVertices; uint capture; uint padding;
-};
-[[vk::binding(29,0)]] StructuredBuffer<Frustum> frusta;
 [[vk::binding(30,0)]] RWStructuredBuffer<uint> runs;
 [[vk::binding(28,0)]] RWStructuredBuffer<uint2> compacted;
 [[vk::binding(31,0)]] RWStructuredBuffer<uint> indirect;
@@ -30,7 +23,7 @@ bool inside(Blade b, Frustum f, out bool detail) {
 groupshared uint mask[16];
 
 // One bit per root per list. The near list only adds younger leaves,
-// never additional primary blades or IDs. Every block owns its two masks.
+// herbs and blossoms, never additional primary blades or IDs. Every block owns its two masks.
 [shader("compute")]
 [numthreads(256,1,1)]
 void grassCull(uint index : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint block : SV_GroupID) {
@@ -63,6 +56,8 @@ groupshared uint sums[256];
 [numthreads(256,1,1)]
 void grassCompact(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
     Frustum f = frusta[0];
+    uint capacity, stride;
+    blades.GetDimensions(capacity, stride);
     uint index = thread.x;
     uint block = group.x, list = group.y;
     uint base = list*f.blocks;
@@ -92,14 +87,15 @@ void grassCompact(uint3 thread : SV_DispatchThreadID, uint lane : SV_GroupIndex,
     [unroll] for (uint i = 0; i < 7; ++i) slot += i < word ? countbits(mask[i]) : 0;
     if (slot >= f.count) return;
     Blade blade = animatedBlade(index);
-    compacted[list*f.count+slot] = uint2(index,blade.id);
+    compacted[list*capacity+slot] = uint2(index,blade.id);
     // Compare the actual vertex function with its zero-bend counterpart
     // on capture only. XYZ is in world metres, W is the horizontal excursion.
     if (list == 0 && f.capture != 0) {
-        float3 n, tint; float2 uv;
-        float3 point = leafPoint(blade,6,f.eye,n,uv,tint);
+        float3 n, tint; float2 uv, rootXy; float4 bot;
+        float rScale = ringFadeWeight(blade.anchor, f.eye, f.ringFade);
+        float3 point = leafPoint(blade,6,f.eye,rScale,n,uv,tint,bot,rootXy);
         blade.bend = 0;
-        float3 calm = leafPoint(blade,6,f.eye,n,uv,tint);
+        float3 calm = leafPoint(blade,6,f.eye,rScale,n,uv,tint,bot,rootXy);
         tips[slot] = float4(point,length(point.xy-calm.xy));
     }
 }

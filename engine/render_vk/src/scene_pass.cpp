@@ -323,7 +323,7 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
   auto& mesh_ = frames_[gpu.index].mesh;
   auto& water_ = frames_[gpu.index].water;
   auto& mirror_ = frames_[gpu.index].mirror;
-  const bool grass = frame.meadow && !frame.meadow->instances().empty();
+  const bool grass = frame.meadow && frame.meadow->capacity() > 0;
   if (capture && !staging.handle) {
     staging.create(14 * plane_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Buffer::Memory::readback);
   }
@@ -403,7 +403,8 @@ void ScenePass::prepare(const Frame& frame, bool capture) {
       mesh_->water == frame.terrain.water && mesh_->reflections == frame.terrain.reflections &&
       mesh_->paths == frame.terrain.paths && mesh_->crossings == frame.terrain.crossings &&
       mesh_->bridges == frame.terrain.bridges && bool(mesh_->grass) == grass &&
-      (!grass || mesh_->grass->direct == frame.terrain.direct_grass)) {
+      (!grass || (mesh_->grass->direct == frame.terrain.direct_grass &&
+                  mesh_->grass->capacity == frame.meadow->capacity()))) {
     return;
   }
   // The old resources stay valid until all allocations and uploads succeed.

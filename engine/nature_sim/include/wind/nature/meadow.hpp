@@ -46,6 +46,8 @@ class GrassTrackHistory {
 public:
   [[nodiscard]] Status reset(const MeadowConfig& grid) noexcept;
   [[nodiscard]] Result<MeadowView> step(MeadowView raw) noexcept;
+  // Shift grid origin by integer cells in-place without reallocating.
+  void shift_origin(std::int64_t dx_cells, std::int64_t dy_cells) noexcept;
 
 private:
   friend class Meadow;
@@ -70,6 +72,8 @@ public:
 
   // Allocates all storage once. Failure preserves the previous field.
   [[nodiscard]] Status reset(MeadowConfig config = {}) noexcept;
+  // Recenter the fixed wind/track window by integer cells in-place (zero allocations).
+  [[nodiscard]] Status shift_origin(std::int64_t dx_cells, std::int64_t dy_cells) noexcept;
   // Advance one 60 Hz tick. The caller advances a shared wind field once for all consumers.
   [[nodiscard]] Status step(const WindField& wind, std::span<const Track> tracks = {}) noexcept;
   // Valid until the next successful step, reset, move or destruction.

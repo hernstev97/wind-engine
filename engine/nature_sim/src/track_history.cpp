@@ -70,6 +70,59 @@ Result<MeadowView> GrassTrackHistory::step(MeadowView raw) noexcept {
   return {raw};
 }
 
+void GrassTrackHistory::shift_origin(std::int64_t dx_cells, std::int64_t dy_cells) noexcept {
+  if (depth_.empty() || (dx_cells == 0 && dy_cells == 0)) {
+    return;
+  }
+  const auto next_origin_x = grid_.origin_m.x + static_cast<double>(dx_cells) * grid_.cell_m;
+  const auto next_origin_y = grid_.origin_m.y + static_cast<double>(dy_cells) * grid_.cell_m;
+  auto candidate = grid_;
+  candidate.origin_m = {next_origin_x, next_origin_y};
+  if (!candidate.valid_mapping()) {
+    return;
+  }
+  const auto columns = grid_.columns;
+  const auto rows = grid_.rows;
+  const auto cols = static_cast<std::int64_t>(columns);
+  const auto row_count = static_cast<std::int64_t>(rows);
+  const bool full_clear =
+      dx_cells <= -cols || dx_cells >= cols || dy_cells <= -row_count || dy_cells >= row_count;
+  auto shift = [&](auto& data) {
+    using Value = typename std::remove_reference_t<decltype(data)>::value_type;
+    if (full_clear) {
+      std::ranges::fill(data, Value{});
+      return;
+    }
+    const auto y_begin = dy_cells >= 0 ? std::int64_t{0} : row_count - 1;
+    const auto y_end = dy_cells >= 0 ? row_count : std::int64_t{-1};
+    const auto y_step = dy_cells >= 0 ? std::int64_t{1} : std::int64_t{-1};
+    const auto x_begin = dx_cells >= 0 ? std::int64_t{0} : cols - 1;
+    const auto x_end = dx_cells >= 0 ? cols : std::int64_t{-1};
+    const auto x_step = dx_cells >= 0 ? std::int64_t{1} : std::int64_t{-1};
+    for (std::int64_t y = y_begin; y != y_end; y += y_step) {
+      const auto src_y = y + dy_cells;
+      const auto dst_row = static_cast<std::size_t>(y) * columns;
+      if (src_y < 0 || src_y >= row_count) {
+        std::fill_n(data.data() + dst_row, columns, Value{});
+        continue;
+      }
+      const auto src_row = static_cast<std::size_t>(src_y) * columns;
+      for (std::int64_t x = x_begin; x != x_end; x += x_step) {
+        const auto src_x = x + dx_cells;
+        data[dst_row + static_cast<std::size_t>(x)] =
+            (src_x >= 0 && src_x < cols) ? data[src_row + static_cast<std::size_t>(src_x)]
+                                         : Value{};
+      }
+    }
+  };
+  shift(previous_);
+  shift(baseline_);
+  shift(depth_);
+  shift(loaded_);
+  grid_.origin_m.x += static_cast<double>(dx_cells) * grid_.cell_m;
+  grid_.origin_m.y += static_cast<double>(dy_cells) * grid_.cell_m;
+}
+
 void GrassTrackHistory::advance(std::span<const float> peaks) noexcept {
   const double decay = std::exp2(-step_s * Meadow::bio_time_scale / grid_.recovery_half_life_s);
   const auto recover = [decay](float depth) {

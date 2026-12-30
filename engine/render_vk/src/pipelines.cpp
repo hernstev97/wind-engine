@@ -106,7 +106,7 @@ void ScenePass::create_descriptors() {
     if (i == 8 || i == 10 || i == 12 || i == 25) {
       access |= VK_SHADER_STAGE_FRAGMENT_BIT;
     }
-    if (i == 8 || i == 25 || i == 27 || i == 28 || i == 38) {
+    if (i == 8 || i == 25 || i == 27 || i == 28 || i == 29 || i == 38) {
       access |= VK_SHADER_STAGE_VERTEX_BIT;
     }
     if (i == 44) {
@@ -192,7 +192,7 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   buffers[38] = {mesh.grass ? mesh.grass->bends.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[28] = {mesh.grass ? mesh.grass->visible.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   const bool indirect = mesh.grass && !mesh.grass->direct;
-  buffers[29] = {indirect ? mesh.grass->parameters.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
+  buffers[29] = {mesh.grass ? mesh.grass->parameters.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[30] = {indirect ? mesh.grass->runs.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[31] = {indirect ? mesh.grass->command.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
   buffers[32] = {indirect ? mesh.grass->tips.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};

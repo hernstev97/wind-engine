@@ -27,9 +27,12 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
   }
   if (effects.grass) {
     grass = std::make_unique<placement::GrassField>();
-    if (auto result = grass->build(materials.grass_surface ? *materials.grass_surface : snapshot,
-                                   layout->paths, effects.wind);
-        !result) {
+    const auto& surface = materials.grass_surface ? *materials.grass_surface : snapshot;
+    const auto result = materials.grass_ring
+                            ? grass->build_ring(surface, layout->paths, effects.wind,
+                                                *materials.grass_ring, materials.grass_ring_eye)
+                            : grass->build(surface, layout->paths, effects.wind);
+    if (!result) {
       return problem(result);
     }
     track_ = effects.tracks;
@@ -64,6 +67,16 @@ world::Status Playback::load(const world::Snapshot& snapshot, std::uint64_t elap
     return problem(result);
   }
   return advance(static_cast<std::uint32_t>(elapsed));
+}
+
+world::Status Playback::update_grass_camera(world::Vec3 eye_m) {
+  if (!grass) {
+    return {};
+  }
+  if (auto status = grass->update_camera(eye_m); !status) {
+    return problem(status);
+  }
+  return {};
 }
 
 world::Status Playback::walk(std::uint32_t ticks) {

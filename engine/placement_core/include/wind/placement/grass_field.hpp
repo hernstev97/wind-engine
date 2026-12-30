@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <wind/nature/wind_field.hpp>
 #include <wind/placement/meadow_packer.hpp>
@@ -13,6 +14,13 @@ namespace wind::placement {
 // then interpolates the final view into the upload rows only once.
 class GrassField {
 public:
+  GrassField() noexcept;
+  ~GrassField();
+  GrassField(const GrassField&) = delete;
+  GrassField& operator=(const GrassField&) = delete;
+  GrassField(GrassField&&) noexcept;
+  GrassField& operator=(GrassField&&) noexcept;
+
   static constexpr nature::MeadowConfig grid{.columns = 256,
                                              .rows = 256,
                                              .origin_m = {-32, -32},
@@ -21,6 +29,12 @@ public:
                                              .accumulate_tracks = true};
   [[nodiscard]] nature::Status build(const world::Snapshot& scene,
                                      std::span<const PathSpline> paths, bool wind) noexcept;
+  [[nodiscard]] nature::Status build_ring(const world::Snapshot& scene,
+                                          std::span<const PathSpline> paths, bool wind,
+                                          MeadowRingConfig config,
+                                          world::Vec3 initial_eye = {}) noexcept;
+  // Recenter the streaming ring and wind/track window around the camera (zero allocations).
+  [[nodiscard]] nature::Status update_camera(world::Vec3 eye_m) noexcept;
   [[nodiscard]] nature::Status step(nature::Vec2 point_m, double impulse_ns) noexcept;
   // Discrete sole contacts share one clock. Never sweep across a lifted foot.
   [[nodiscard]] nature::Status step(std::span<const nature::Track> contacts) noexcept;
@@ -31,8 +45,10 @@ public:
   [[nodiscard]] nature::MeadowView read() const noexcept {
     return field_.read();
   }
+  [[nodiscard]] std::optional<MeadowRingStats> ring_stats() const noexcept;
 
 private:
+  std::unique_ptr<MeadowStreamingRing> ring_;
   MeadowInstancePacker packer_;
   nature::WindField wind_;
   nature::Meadow field_;
