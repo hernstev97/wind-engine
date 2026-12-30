@@ -2,6 +2,7 @@
 #include <cmath>
 #include <utility>
 #include <wind/placement/grass_field.hpp>
+#include <wind/placement/meadow_ring.hpp>
 
 namespace wind::placement {
 namespace {
@@ -30,6 +31,15 @@ nature::Status wind_at(nature::WindField& field, std::uint64_t tick) noexcept {
   return {};
 }
 
+GrassField::GrassField() noexcept = default;
+GrassField::~GrassField() = default;
+GrassField::GrassField(GrassField&&) noexcept = default;
+GrassField& GrassField::operator=(GrassField&&) noexcept = default;
+
+std::optional<MeadowRingStats> GrassField::ring_stats() const noexcept {
+  return ring_ && ring_->initialized() ? std::optional(ring_->stats()) : std::nullopt;
+}
+
 nature::Status GrassField::build(const world::Snapshot& scene, std::span<const PathSpline> paths,
                                  bool wind) noexcept {
   GrassField next;
@@ -45,6 +55,71 @@ nature::Status GrassField::build(const world::Snapshot& scene, std::span<const P
   }
   *this = std::move(next);
   return {};
+}
+
+nature::Status GrassField::build_ring(const world::Snapshot& scene,
+                                      std::span<const PathSpline> paths, bool wind,
+                                      MeadowRingConfig config, world::Vec3 initial_eye) noexcept {
+  GrassField next;
+  next.ring_ = std::make_unique<MeadowStreamingRing>();
+  if (auto result = next.ring_->init(scene, paths, config, next.packer_, initial_eye); !result) {
+    return result;
+  }
+  const auto stats = next.ring_->stats();
+  auto shifted = grid;
+  const double ring_center_x =
+      (static_cast<double>(stats.origin_tx) + 0.5 * static_cast<double>(stats.tiles_per_axis)) *
+      static_cast<double>(config.tile_size_m);
+  const double ring_center_y =
+      (static_cast<double>(stats.origin_ty) + 0.5 * static_cast<double>(stats.tiles_per_axis)) *
+      static_cast<double>(config.tile_size_m);
+  const double half_field_x = 0.5 * static_cast<double>(grid.columns) * grid.cell_m;
+  const double half_field_y = 0.5 * static_cast<double>(grid.rows) * grid.cell_m;
+  shifted.origin_m = {
+      std::round((ring_center_x - half_field_x) / grid.cell_m) * grid.cell_m,
+      std::round((ring_center_y - half_field_y) / grid.cell_m) * grid.cell_m,
+  };
+  if (auto result = next.field_.reset(shifted); !result) {
+    return result;
+  }
+  next.windy_ = wind;
+  if (auto result = next.pack(); !result) {
+    return result;
+  }
+  *this = std::move(next);
+  return {};
+}
+
+nature::Status GrassField::update_camera(world::Vec3 eye_m) noexcept {
+  if (!ring_ || !ring_->initialized()) {
+    return {};
+  }
+  const auto before = ring_->stats();
+  if (auto result = ring_->update(eye_m, packer_); !result) {
+    return result;
+  }
+  const auto after = ring_->stats();
+  if (after.origin_tx == before.origin_tx && after.origin_ty == before.origin_ty) {
+    return {};
+  }
+  const auto cfg = ring_->config();
+  const double ring_center_x =
+      (static_cast<double>(after.origin_tx) + 0.5 * static_cast<double>(after.tiles_per_axis)) *
+      static_cast<double>(cfg.tile_size_m);
+  const double ring_center_y =
+      (static_cast<double>(after.origin_ty) + 0.5 * static_cast<double>(after.tiles_per_axis)) *
+      static_cast<double>(cfg.tile_size_m);
+  const double half_field_x = 0.5 * static_cast<double>(grid.columns) * grid.cell_m;
+  const double half_field_y = 0.5 * static_cast<double>(grid.rows) * grid.cell_m;
+  const auto current_origin = field_.read().grid.origin_m;
+  const auto dx_cells = static_cast<std::int64_t>(
+      std::llround((ring_center_x - half_field_x - current_origin.x) / grid.cell_m));
+  const auto dy_cells = static_cast<std::int64_t>(
+      std::llround((ring_center_y - half_field_y - current_origin.y) / grid.cell_m));
+  if (auto result = field_.shift_origin(dx_cells, dy_cells); !result) {
+    return result;
+  }
+  return packer_.update_from_meadow(field_.read());
 }
 
 nature::Status GrassField::step(nature::Vec2 point_m, double impulse_ns) noexcept {

@@ -7,6 +7,7 @@
 #include <type_traits>
 #include <vector>
 #include <wind/nature/meadow.hpp>
+#include <wind/placement/meadow_types.hpp>
 #include <wind/world/terrain.hpp>
 
 namespace wind::world {
@@ -44,13 +45,7 @@ static_assert(offsetof(PackedGrassInstance, anchor_m) == 0 &&
               offsetof(PackedGrassInstance, instance_id) == 56 &&
               offsetof(PackedGrassInstance, reserved) == 60);
 
-struct GrassScatter {
-  std::uint32_t strata_per_axis{336}, seed{1};
-  float min_normal_z{0.75F};
-  float shore_clearance_m{0.05F}; // vertical distance above each lake plane, inside its disk
-  std::uint32_t path_margin_mm{150};
-  float height_m{0.30F}; // before field attachment and outside its footprint
-};
+class MeadowStreamingRing;
 
 class MeadowInstancePacker {
 public:
@@ -65,15 +60,28 @@ public:
   [[nodiscard]] std::span<const PackedGrassInstance> instances() const noexcept {
     return instances_;
   }
+  // Fixed slot ceiling for constant-memory streaming buffers (>= instances().size()).
+  [[nodiscard]] std::size_t capacity() const noexcept {
+    return capacity_ > instances_.size() ? capacity_ : instances_.size();
+  }
+  [[nodiscard]] GrassRingFade ring_fade() const noexcept {
+    return ring_fade_;
+  }
 
 private:
   friend struct GrassFrustumCuller;
+  friend class MeadowStreamingRing;
+  void reserve_fixed(std::size_t max_instances, float blade_length_m, GrassRingFade fade);
+  void begin_ring_pack() noexcept;
+  void push_ring_instance(const PackedGrassInstance& blade) noexcept;
   void map_cells(const nature::MeadowConfig& grid) noexcept;
   std::vector<PackedGrassInstance> instances_;
   // The culler reads immutable SoA data, independent of the dynamic upload rows.
   std::vector<float> x_, y_, z_, weight_x_, weight_y_;
   std::vector<std::uint32_t> ids_, seeds_, cells_;
   nature::MeadowConfig mapped_{0, 0};
+  std::size_t capacity_{};
+  GrassRingFade ring_fade_{};
   float height_m_{};
 };
 

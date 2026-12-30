@@ -115,7 +115,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     if (reset) {
         tagOut = movingTag;
     } else if (enabled(1024) && enabled(4096) && enabled(8192) &&
-        (spray || liquid || kind == 1 || kind == 6 || kind == 11 || id == 0)) {
+        (spray || liquid || grass || kind == 1 || kind == 6 || kind == 11 || id == 0)) {
         // At a fixed camera the unjittered footprint is exactly one texel.
         // A silhouette can alternate between water and rock every frame.
         // Keep both contributors, but never moving object history.
@@ -149,8 +149,8 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
             hi = max(hi,sample);
         }
         float3 clipped = max(0,fromYCoCg(clamp(toYCoCg(old.rgb),lo,hi)));
-        bool boundary = edge || liquid != (tag == liquidTag);
-        bool valid = tag == liquidTag || tag == stableTag;
+        bool boundary = edge || liquid != (tag == liquidTag) || grass != (tag == grassTag);
+        bool valid = tag == liquidTag || tag == stableTag || tag == grassTag;
         if (valid && !spray) {
             accepted = true;
             // Integrate subpixel silhouettes, but keep the rapidly changing
@@ -279,7 +279,11 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
         }
         mean /= 9;
         float3 sigma = sqrt(max(0,moment/9-mean*mean));
-        float3 clipped = fromYCoCg(clamp(toYCoCg(old.rgb),mean-1.35*sigma,mean+1.35*sigma));
+        // Sample-zero depth flips between thin blades and their background.
+        // Do not mistake these coverage changes for a moving rigid object.
+        bool foliage = grass || tag == grassTag;
+        float clipK = (foliage && enabled(8192)) ? 2.1 : 1.35;
+        float3 clipped = fromYCoCg(clamp(toYCoCg(old.rgb),mean-clipK*sigma,mean+clipK*sigma));
         // Correct the subpixel shift with a centred finite difference.
         float2 offset = float2(int(camera.features << 8) >> 24, int(camera.features) >> 24) / 256.0;
         float3 local = fromYCoCg(mean);
@@ -289,18 +293,15 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
             fresh = max(0,color + limitedSlope(left,color,right)*offset.x
                                 + limitedSlope(bottom,color,top)*offset.y);
         }
-        // Sample-zero depth flips between thin blades and their background.
-        // Do not mistake these coverage changes for a moving rigid object.
-        bool foliage = grass || tag == grassTag;
         bool valid = (tag == stableTag || tag == grassTag) &&
                      (foliage || abs(depth-prevZ) < max(.035,.025*prevZ));
         if (inside) prior = tag;
         if (inside && valid) {
             accepted = true;
-            color = lerp(fresh,max(0,clipped),foliage ? .9 : .78);
+            color = lerp(fresh,max(0,clipped),foliage ? (enabled(8192) ? .93 : .9) : .78);
             // Bound the negative sharpening lobe against the centre, too.
             // Specular neighbours may be orders of magnitude brighter.
-            detail = .18*(color-min(local,2*color));
+            detail = foliage ? 0 : .18*(color-min(local,2*color));
         } else color = fresh;
     }
     // Never feed sharpened values or display-referred colours back.

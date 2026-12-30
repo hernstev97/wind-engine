@@ -53,6 +53,40 @@ Spring blade_spring() noexcept {
           static_cast<float>(-omega * omega * s), static_cast<float>(c - decay * s)};
 }
 
+template <class T>
+void shift_plane(std::vector<T>& data, std::size_t columns, std::size_t rows, std::int64_t dx,
+                 std::int64_t dy) noexcept {
+  if (dx == 0 && dy == 0) {
+    return;
+  }
+  const auto cols = static_cast<std::int64_t>(columns);
+  const auto row_count = static_cast<std::int64_t>(rows);
+  if (std::abs(dx) >= cols || std::abs(dy) >= row_count) {
+    std::ranges::fill(data, T{});
+    return;
+  }
+  const auto y_begin = dy >= 0 ? std::int64_t{0} : row_count - 1;
+  const auto y_end = dy >= 0 ? row_count : std::int64_t{-1};
+  const auto y_step = dy >= 0 ? std::int64_t{1} : std::int64_t{-1};
+  const auto x_begin = dx >= 0 ? std::int64_t{0} : cols - 1;
+  const auto x_end = dx >= 0 ? cols : std::int64_t{-1};
+  const auto x_step = dx >= 0 ? std::int64_t{1} : std::int64_t{-1};
+  for (std::int64_t y = y_begin; y != y_end; y += y_step) {
+    const auto src_y = y + dy;
+    const auto dst_row = static_cast<std::size_t>(y) * columns;
+    if (src_y < 0 || src_y >= row_count) {
+      std::fill_n(data.data() + dst_row, columns, T{});
+      continue;
+    }
+    const auto src_row = static_cast<std::size_t>(src_y) * columns;
+    for (std::int64_t x = x_begin; x != x_end; x += x_step) {
+      const auto src_x = x + dx;
+      data[dst_row + static_cast<std::size_t>(x)] =
+          (src_x >= 0 && src_x < cols) ? data[src_row + static_cast<std::size_t>(src_x)] : T{};
+    }
+  }
+}
+
 } // namespace
 
 Status Meadow::reset(MeadowConfig config) noexcept {
@@ -89,6 +123,35 @@ Status Meadow::reset(MeadowConfig config) noexcept {
     }
   }
   *this = std::move(next);
+  return {};
+}
+
+Status Meadow::shift_origin(std::int64_t dx_cells, std::int64_t dy_cells) noexcept {
+  if (depth_.empty()) {
+    return {Error::initialization, "Reset the meadow before shifting"};
+  }
+  if (dx_cells == 0 && dy_cells == 0) {
+    return {};
+  }
+  auto next_grid = grid_;
+  next_grid.origin_m.x += static_cast<double>(dx_cells) * grid_.cell_m;
+  next_grid.origin_m.y += static_cast<double>(dy_cells) * grid_.cell_m;
+  if (!next_grid.valid_mapping() ||
+      !detail::bounded(Vec2{center(next_grid.origin_m.x, next_grid.columns - 1, next_grid.cell_m),
+                            center(next_grid.origin_m.y, next_grid.rows - 1, next_grid.cell_m)})) {
+    return {Error::invalid_input, "Shifted meadow origin out of bounds"};
+  }
+  shift_plane(bend_x_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  shift_plane(bend_y_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  shift_plane(speed_x_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  shift_plane(speed_y_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  shift_plane(depth_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  shift_plane(lay_x_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  shift_plane(lay_y_, grid_.columns, grid_.rows, dx_cells, dy_cells);
+  grid_ = next_grid;
+  if (grid_.accumulate_tracks) {
+    history_.shift_origin(dx_cells, dy_cells);
+  }
   return {};
 }
 

@@ -167,7 +167,9 @@ Status MeadowInstancePacker::build(const world::Snapshot& scene, std::span<const
     }
   }
   next.height_m_ = scatter.height_m;
-  next.instances_.reserve(static_cast<std::size_t>(side) * side);
+  next.capacity_ = static_cast<std::size_t>(side) * side;
+  next.ring_fade_ = {};
+  next.instances_.reserve(next.capacity_);
   for (std::uint32_t row = 0; row < side; ++row) {
     for (std::uint32_t column = 0; column < side; ++column) {
       const auto id = 1 + row * side + column;
@@ -224,6 +226,52 @@ Status MeadowInstancePacker::build(const world::Snapshot& scene, std::span<const
   return {};
 } catch (...) {
   return {Error::initialization, "Could not allocate grass buffers"};
+}
+
+void MeadowInstancePacker::reserve_fixed(std::size_t max_instances, float blade_length_m,
+                                         GrassRingFade fade) {
+  MeadowInstancePacker next;
+  next.capacity_ = max_instances;
+  next.height_m_ = blade_length_m;
+  next.ring_fade_ = fade;
+  next.instances_.reserve(max_instances);
+  next.x_.reserve(max_instances);
+  next.y_.reserve(max_instances);
+  next.z_.reserve(max_instances);
+  next.ids_.reserve(max_instances);
+  next.seeds_.reserve(max_instances);
+  next.cells_.reserve(max_instances);
+  next.weight_x_.reserve(max_instances);
+  next.weight_y_.reserve(max_instances);
+  *this = std::move(next);
+}
+
+void MeadowInstancePacker::begin_ring_pack() noexcept {
+  instances_.clear();
+  x_.clear();
+  y_.clear();
+  z_.clear();
+  ids_.clear();
+  seeds_.clear();
+  cells_.clear();
+  weight_x_.clear();
+  weight_y_.clear();
+  mapped_ = {0, 0};
+}
+
+void MeadowInstancePacker::push_ring_instance(const PackedGrassInstance& blade) noexcept {
+  if (instances_.size() >= capacity_) {
+    return;
+  }
+  instances_.push_back(blade);
+  x_.push_back(blade.anchor_m.x);
+  y_.push_back(blade.anchor_m.y);
+  z_.push_back(blade.anchor_m.z);
+  ids_.push_back(blade.instance_id);
+  seeds_.push_back(blade.variation_seed);
+  cells_.push_back(outside);
+  weight_x_.push_back(0.0F);
+  weight_y_.push_back(0.0F);
 }
 
 void MeadowInstancePacker::map_cells(const nature::MeadowConfig& grid) noexcept {
@@ -296,8 +344,8 @@ GrassCullResult GrassFrustumCuller::cull(const MeadowInstancePacker& meadow,
     return invalid;
   }
   for (const auto& [n, d] : frustum.planes) {
-    // The full projection volume is contained in the +/-64 m cube.
-    const float bound = 64 * (std::abs(n.x) + std::abs(n.y) + std::abs(n.z)) + std::abs(d);
+    // Support both bounded 64 m worlds and 15 km^2 streaming ring coordinates.
+    const float bound = 8192.0F * (std::abs(n.x) + std::abs(n.y) + std::abs(n.z)) + std::abs(d);
     if (n == Vec3{} || !std::isfinite(bound)) {
       return invalid;
     }

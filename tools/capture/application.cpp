@@ -47,6 +47,19 @@ std::uint64_t number(std::string_view text, std::uint64_t limit) {
   return result;
 }
 
+Json ring_json(const placement::MeadowRingStats& stats) {
+  return {{"origin_tx", stats.origin_tx},
+          {"origin_ty", stats.origin_ty},
+          {"tiles_per_axis", stats.tiles_per_axis},
+          {"max_instances", stats.max_instances},
+          {"active_instances", stats.active_instances},
+          {"tiles_built", stats.tiles_built},
+          {"tiles_reused", stats.tiles_reused},
+          {"ring_shifts", stats.ring_shifts},
+          {"fixed_cpu_bytes", stats.fixed_cpu_bytes},
+          {"fixed_gpu_instance_bytes", stats.fixed_gpu_instance_bytes}};
+}
+
 void apply_preset(Arguments& config, Scene name) {
   config.preset = name;
   config.robot = name != Scene::rapids;
@@ -92,6 +105,7 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     config.scene = args[cursor++];
   }
   std::set<std::string_view> seen;
+  std::optional<std::uint64_t> ring_fade_end_cm;
   while (cursor < args.size()) {
     const std::string_view key = args[cursor++];
     if (!seen.insert(key).second) {
@@ -270,12 +284,25 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
       config.terrain.bridges = false;
     } else if (key == "--no-bending") {
       config.terrain.bending = false;
-    } else if (key == "--grass" || key == "--direct-grass") {
+    } else if (key == "--grass" || key == "--direct-grass" || key == "--grass-ring") {
       if (config.terrain.grass) {
         invalid("Select only one grass draw path");
       }
       config.terrain.grass = true;
       config.terrain.direct_grass = key == "--direct-grass";
+      if (key == "--grass-ring") {
+        config.materials.grass_ring = placement::MeadowRingConfig{
+            .tile_size_m = 4.0F,
+            .tiles_per_axis = 8,
+            .strata_per_tile = 21,
+            .hysteresis_m = 0.5F,
+            .fade_start_m = 9.5F,
+            .fade_end_m = 13.0F,
+            .scatter = {.path_margin_mm = 290},
+        };
+      }
+    } else if (key == "--grass-ring-fade-end-cm" && !editor) {
+      ring_fade_end_cm = number(value(), 65535);
     } else if (key == "--no-contact-waves") {
       config.contact_waves = false;
     } else if (key == "--no-wind") {
@@ -314,6 +341,12 @@ void parse(Arguments& config, std::span<char*> args, bool editor) {
     } else {
       invalid("Unknown argument");
     }
+  }
+  if (ring_fade_end_cm) {
+    if (!config.materials.grass_ring) {
+      invalid("--grass-ring-fade-end-cm requires --grass-ring");
+    }
+    config.materials.grass_ring->fade_end_m = static_cast<float>(*ring_fade_end_cm) * 0.01F;
   }
   if (config.headless) {
     if (config.script.empty() || config.output.empty() || config.frames || !config.inputs.empty()) {
@@ -678,6 +711,10 @@ void Session::prepare_scene() {
   if (preview.robot() && !config.custom_views) {
     focus_robot();
   }
+  if (config.materials.grass_ring) {
+    config.materials.grass_ring_eye = cameras[0].eye;
+    require(preview.update_grass_camera(cameras[0].eye));
+  }
 }
 
 Status Session::switch_scene(Scene name) try {
@@ -737,7 +774,10 @@ void Session::capture(render::Renderer& renderer, std::size_t view, Capture mode
   const bool show_tool = mode == Capture::editor_planes || mode == Capture::display;
   const auto tool =
       editor && show_tool && !snapshot->playing ? editor->footprint() : render::Footprint{};
-  const auto& active = brush ? brush_preview : preview;
+  auto& active = brush ? brush_preview : preview;
+  if (active.grass_ring_stats()) {
+    require(active.update_grass_camera(cameras[view].eye));
+  }
   render::Frame frame{*snapshot,           cameras[view],  motion_tick,
                       config.shadows,      config.effects, config.terrain,
                       active.transform(),  model,          tool,
@@ -1006,6 +1046,7 @@ Json Session::report(const Status& status) const {
       {"grass_id", render::grass_id},
       {"grass_path", !config.terrain.grass         ? "off"
                      : config.terrain.direct_grass ? "direct"
+                     : preview.grass_ring_stats()  ? "ring"
                                                    : "indirect"},
       {"wind", config.terrain.wind},
       {"tracks", config.terrain.tracks},
@@ -1017,6 +1058,9 @@ Json Session::report(const Status& status) const {
       {"tip_displacement_m", snapshot && (preview.has_actor() || render::has_scan(*snapshot))
                                  ? 0.0F
                                  : motion.tip_displacement_m}};
+  if (const auto ring = preview.grass_ring_stats()) {
+    result["meadow_ring"] = ring_json(*ring);
+  }
   if (config.preset != Scene::custom) {
     result["scene_name"] = scene_names.at(static_cast<unsigned>(config.preset));
     if (counter && editor) {
@@ -1132,6 +1176,12 @@ Json Session::execute(std::span<char*> args) {
           require(preview.advance(1));
           ++motion_tick;
         }
+        std::size_t ring_allocs = 0;
+        if (preview.grass_ring_stats()) {
+          const auto before_ring = counter ? counter() : 0U;
+          require(preview.update_grass_camera(cameras[0].eye));
+          ring_allocs = counter ? counter() - before_ring : 0U;
+        }
         // A camera move over a paused world still advances the 60 Hz exposure clock.
         capture(renderer, 0, Capture::scene, i ? 1.F / 60.F : 0.F);
         if (record) {
@@ -1150,6 +1200,13 @@ Json Session::execute(std::span<char*> args) {
           samples.push_back(write_sample(folder, shots.back(), motion_tick));
         }
         samples.back()["sun_elevation_deg"] = config.effects.sun_elevation_deg;
+        if (const auto ring = preview.grass_ring_stats()) {
+          auto info = ring_json(*ring);
+          info["update_heap_calls"] = ring_allocs;
+          info["vram_used_bytes"] = metrics.vram_used_bytes;
+          info["allocation_bytes"] = metrics.allocation_bytes;
+          samples.back()["meadow_ring"] = std::move(info);
+        }
         shots.clear();
       }
       if (record) {

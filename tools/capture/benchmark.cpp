@@ -102,6 +102,7 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
     frame.water_audit = true;
   }
   const bool valley = !frame.cliffs.empty();
+  const bool grass_ring = materials.grass_ring.has_value();
   const auto from = frame.camera;
   const auto initial_calls = counter ? counter() : 0U;
   std::size_t setup_calls = 0, allocated = 0, sampled = 0;
@@ -179,6 +180,8 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
   };
   auto started = Clock::now();
   std::uint64_t headroom = ~std::uint64_t{};
+  std::uint64_t vram_min = ~std::uint64_t{}, vram_max = 0;
+  std::uint64_t alloc_min = ~std::uint64_t{}, alloc_max = 0;
   for (std::size_t r = 0; r < segments; ++r) {
     auto& preview = previews[showcase ? 0 : r];
     if (r == 1) {
@@ -202,14 +205,18 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       frame.waves = showcase ? nullptr : preview.waves();
       frame.meadow = preview.meadow();
       frame.motion_tick = showcase ? preview.pose.body.tick : tick + 1;
-      if (valley && !showcase) {
+      if ((valley || grass_ring) && !showcase) {
         const auto f = static_cast<float>(tick) / static_cast<float>(ticks - 1);
-        const auto lerp = [f](world::Vec3 a, world::Vec3 b) {
-          return world::Vec3{std::lerp(a.x, b.x, f), std::lerp(a.y, b.y, f),
-                             std::lerp(a.z, b.z, f)};
+        const float u = grass_ring ? (1.0F - std::abs(2.0F * f - 1.0F)) : f;
+        const auto lerp = [u](world::Vec3 a, world::Vec3 b) {
+          return world::Vec3{std::lerp(a.x, b.x, u), std::lerp(a.y, b.y, u),
+                             std::lerp(a.z, b.z, u)};
         };
         frame.camera.eye = lerp(from.eye, destination.eye);
         frame.camera.target = lerp(from.target, destination.target);
+      }
+      if (grass_ring) {
+        checked(preview.update_grass_camera(frame.camera.eye));
       }
       if (bridge) {
         min_clearance = std::min(min_clearance, clearance(*deck, frame.ball.center));
@@ -252,6 +259,10 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
       active(metrics.ball_visible && preview.pose.body.active);
       headroom = std::min(headroom, metrics.vram_budget_bytes - metrics.vram_used_bytes);
       if (r > 0) {
+        vram_min = std::min(vram_min, metrics.vram_used_bytes);
+        vram_max = std::max(vram_max, metrics.vram_used_bytes);
+        alloc_min = std::min(alloc_min, metrics.allocation_bytes);
+        alloc_max = std::max(alloc_max, metrics.allocation_bytes);
         const auto i = (r - 1) * route + tick;
         if (metrics.completed_frames != completed) {
           record_gpu();
@@ -358,6 +369,32 @@ Json benchmark(render::Renderer& renderer, render::Metrics& metrics, render::Fra
            "Missing grass movement in the rendered view");
     result["grass_first"] = grass_counts(first.grass);
     result["grass_last"] = grass_counts(last.grass);
+    if (grass_ring) {
+      std::uint64_t total_shifts = 0, total_built = 0, total_reused = 0;
+      const auto& last_preview = previews[showcase ? 0 : segments - 1];
+      const auto final_ring = last_preview.grass_ring_stats();
+      for (const auto& p : std::span(previews).first(showcase ? 1 : segments)) {
+        if (const auto s = p.grass_ring_stats()) {
+          total_shifts += s->ring_shifts;
+          total_built += s->tiles_built;
+          total_reused += s->tiles_reused;
+        }
+      }
+      if (final_ring) {
+        result["meadow_ring"] = {
+            {"tiles_per_axis", final_ring->tiles_per_axis},
+            {"max_instances", final_ring->max_instances},
+            {"active_instances", final_ring->active_instances},
+            {"ring_shifts", total_shifts},
+            {"tiles_built", total_built},
+            {"tiles_reused", total_reused},
+            {"fixed_cpu_bytes", final_ring->fixed_cpu_bytes},
+            {"fixed_gpu_instance_bytes", final_ring->fixed_gpu_instance_bytes},
+            {"vram_drift_bytes", vram_max >= vram_min ? vram_max - vram_min : 0U},
+            {"allocation_drift_bytes", alloc_max >= alloc_min ? alloc_max - alloc_min : 0U},
+        };
+      }
+    }
   }
   if (meadow) {
     result["route_ticks"] = showcase ? frame.motion_tick : route;

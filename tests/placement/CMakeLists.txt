@@ -63,18 +63,22 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 placement_test(meadow_allocations meadow_allocations.cpp)
+placement_test(meadow_ring_tests meadow_ring_tests.cpp)
 if(NOT WIND_SANITIZER STREQUAL "address,undefined")
   foreach(symbol malloc calloc realloc aligned_alloc posix_memalign _Znwm _Znam _ZnwmSt11align_val_t _ZnamSt11align_val_t)
     target_link_options(meadow_allocations PRIVATE "LINKER:--wrap=${symbol}")
+    target_link_options(meadow_ring_tests PRIVATE "LINKER:--wrap=${symbol}")
     target_link_options(grass_field_tests PRIVATE "LINKER:--wrap=${symbol}")
     target_link_options(bridge_physics PRIVATE "LINKER:--wrap=${symbol}")
   endforeach()
 endif()
 add_test(NAME placement.meadow_allocations COMMAND meadow_allocations)
+add_test(NAME placement.meadow_ring COMMAND meadow_ring_tests)
 
 add_test(NAME placement.cpu_links
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/check_cpu.py"
           "$<TARGET_FILE:placement_core>" "$<TARGET_FILE:placement_tests>"
           "$<TARGET_FILE:placement_bench>" "$<TARGET_FILE:placement_jolt_tests>"
           "$<TARGET_FILE:meadow_packer_tests>" "$<TARGET_FILE:meadow_bench>"
-          "$<TARGET_FILE:grass_field_tests>" "$<TARGET_FILE:meadow_allocations>" "$<TARGET_FILE:layout_tests>" "$<TARGET_FILE:bridge_physics>")
+          "$<TARGET_FILE:grass_field_tests>" "$<TARGET_FILE:meadow_allocations>"
+          "$<TARGET_FILE:meadow_ring_tests>" "$<TARGET_FILE:layout_tests>" "$<TARGET_FILE:bridge_physics>")
