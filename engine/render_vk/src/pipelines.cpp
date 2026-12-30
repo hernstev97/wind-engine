@@ -33,6 +33,7 @@
 #include "shaders/taaMain.hpp"
 #include "shaders/vertexMain.hpp"
 #include "shaders/waterMain.hpp"
+#include "shaders/windFieldMain.hpp"
 #include "sph.hpp"
 
 #include <algorithm>
@@ -76,6 +77,7 @@ struct Shader final {
 
 namespace {
 constexpr unsigned material_slots = 32;
+constexpr unsigned disp_slots = 4;
 static_assert(river_materials.size() <= material_slots);
 constexpr auto sampled = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
 constexpr auto storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -89,14 +91,15 @@ constexpr std::array types{
     buffer,  sampled, buffer,  sampled,      storage,      sampled, sampled, sampled, buffer,
     sampled, sampled, buffer,  storage,      sampled,      storage, sampled, storage, sampled,
     sampled, storage, storage, sampled,      sampler_type, storage, sampled, buffer,  buffer,
-    storage, sampled, storage, buffer,       buffer,       sampled};
+    storage, sampled, storage, buffer,       buffer,       sampled, storage, sampled, sampled,
+    sampled, buffer,  buffer,  sampled};
 } // namespace
 
 void ScenePass::create_descriptors() {
   std::array<VkDescriptorSetLayoutBinding, types.size()> spec{};
   for (std::uint32_t i = 0; i < types.size(); ++i) {
     VkShaderStageFlags access = VK_SHADER_STAGE_COMPUTE_BIT;
-    if ((i == 45 || i == 46) || (i >= 2 && i <= 7) || i == 68 || i == 24 || i == 26 ||
+    if ((i == 45 || i == 46 || i == 75) || (i >= 2 && i <= 7) || i == 68 || i == 24 || i == 26 ||
         (i >= 33 && i <= 37)) {
       access = VK_SHADER_STAGE_FRAGMENT_BIT;
     }
@@ -112,10 +115,11 @@ void ScenePass::create_descriptors() {
     if (i == 44) {
       access = VK_SHADER_STAGE_VERTEX_BIT;
     }
-    if (i == 43 || i == 36 || i == 67) {
+    if (i == 43 || i == 36 || i == 58 || i == 67 || i == 70 || i == 73) {
       access = stages;
     }
-    spec[i] = {i, types[i], (i == 45 || i == 46) ? material_slots : 1U, access, nullptr};
+    const std::uint32_t count = (i == 45 || i == 46) ? material_slots : i == 75 ? disp_slots : 1U;
+    spec[i] = {i, types[i], count, access, nullptr};
   }
   auto binding =
       info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
@@ -211,7 +215,15 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   // When the scan is absent no material maps are allocated or fetched. The
   // statically declared slots must still reference a valid sampled image.
   for (std::size_t i = 0; i < assets::maps.size(); ++i) {
-    image(4 + i, materials_ ? materials_->images[i] : sky);
+    if (materials_ && materials_->images[i]) {
+      image(4 + i, *materials_->images[i]);
+    } else if (ground_pack_ && i == 2) {
+      image(6, *ground_pack_->path_color);
+    } else if (ground_pack_ && i == 3) {
+      image(7, *ground_pack_->path_normal);
+    } else {
+      image(4 + i, sky);
+    }
   }
   image(9, sky);
   image(10, sky);
@@ -245,8 +257,13 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
     binding.descriptorCount = material_slots;
     binding.pImageInfo = table[i].data();
     for (unsigned j = 0; j < material_slots; ++j) {
-      const auto& map = river_ && j < river_materials.size() ? *river_->maps[i][j] : sky;
-      table[i][j] = {VK_NULL_HANDLE, map.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+      const Image* map = &sky;
+      if (river_ && j < river_materials.size() && river_->maps[i][j]) {
+        map = river_->maps[i][j].get();
+      } else if (ground_pack_ && j >= 6 && j < 9) {
+        map = (i == 0 ? ground_pack_->color[j - 6] : ground_pack_->normal[j - 6]).get();
+      }
+      table[i][j] = {VK_NULL_HANDLE, map->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     }
   }
   buffers[47] = {mesh.probes.handle ? mesh.probes.handle : mesh.bounds.handle, 0, VK_WHOLE_SIZE};
@@ -266,6 +283,22 @@ void ScenePass::bind_mesh(const Resources& slot, const Mesh& mesh) const {
   image(60, bloom);
   images[60].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
   buffers[61] = buffers[62] = {exposure.handle, 0, VK_WHOLE_SIZE};
+  if (!mesh.wind_obstacles) {
+    fail(3, "WIND_FIELD", "Missing wind obstacle volume");
+  }
+  image(69, slot.wind_volume);
+  image(70, slot.wind_volume);
+  image(71, mesh.wind_obstacles->volume);
+  image(72, mesh.wind_obstacles->ground);
+  buffers[73] = {slot.wind_schedule.handle, 0, VK_WHOLE_SIZE};
+  buffers[74] = {slot.wind_probes.handle, 0, VK_WHOLE_SIZE};
+  std::array<VkDescriptorImageInfo, disp_slots> disp_table{};
+  writes[75].descriptorCount = disp_slots;
+  writes[75].pImageInfo = disp_table.data();
+  for (unsigned j = 0; j < disp_slots; ++j) {
+    const Image& img = ground_pack_ && j < 3 ? *ground_pack_->disp[j] : sky;
+    disp_table[j] = {VK_NULL_HANDLE, img.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  }
   if (slot.history.handle) {
     static_assert(Device::flight_count == 2);
     image(39, (&slot == &frames_[0] ? frames_[1] : frames_[0]).history);
@@ -294,6 +327,7 @@ void ScenePass::pipelines() {
   pipeline.pPushConstantRanges = &range;
   check(vkCreatePipelineLayout(gpu.handle, &pipeline, nullptr, &layout_), "Scene pipeline layout");
   cull_ = compute_pipeline("cullMain", spirv::cullMain);
+  wind_field_ = compute_pipeline("windFieldMain", spirv::windFieldMain);
   sky_pipeline_ = compute_pipeline("skyMain", spirv::skyMain);
   projection_ = compute_pipeline("projectMain", spirv::projectMain);
   gi_resolve_ = compute_pipeline("giResolve", spirv::giResolve);
@@ -360,7 +394,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       "taaMain",         "giMain",      "giResolve",    "contactMain",    "fogMain",
       "bloomDown",       "bloomUp",     "exposureMain", "displayMain",    "mistMain",
       "cliffVertex",     "cliffShadow", "cliffPixel",   "cliffMirror",    "classifyClusters",
-      "recoverClusters", "reduceDepth"};
+      "recoverClusters", "reduceDepth", "windFieldMain"};
   constexpr std::array interfaces{
       spirv::composeMain_signature,     spirv::gtaoMain_signature,
       spirv::cullMain_signature,        spirv::skyMain_signature,
@@ -377,7 +411,8 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
       spirv::mistMain_signature,        spirv::cliffVertex_signature,
       spirv::cliffShadow_signature,     spirv::cliffPixel_signature,
       spirv::cliffMirror_signature,     spirv::classifyClusters_signature,
-      spirv::recoverClusters_signature, spirv::reduceDepth_signature};
+      spirv::recoverClusters_signature, spirv::reduceDepth_signature,
+      spirv::windFieldMain_signature};
   static_assert(names.size() == ShaderModule::generation_size && interfaces.size() == names.size());
   if (modules.size() != 1 && modules.size() != names.size()) {
     fail(2, "SHADER_LAYOUT", "Incomplete set of entry points");
@@ -401,7 +436,7 @@ void ScenePass::reload_shaders(std::span<const ShaderModule> modules) {
                            &down_,           &up_,          &meter_,
                            &display_,        &cliff_,       &cliff_shadow_,
                            &cliff_mirror_,   &classify_,    &recover_,
-                           &reduce_};
+                           &reduce_,         &wind_field_};
   struct Swap {
     VkDevice device;
     std::array<VkPipeline, std::tuple_size_v<decltype(targets)>> handles{};

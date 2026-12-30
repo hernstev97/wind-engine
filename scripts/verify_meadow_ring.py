@@ -195,8 +195,9 @@ def verify_ring(args, out: Path):
             f"non-zero engine GPU allocation drift: {bench_ring}")
     require(bench_ring["vram_drift_bytes"] <= 16 * 1024 * 1024 and bench["min_headroom_bytes"] >= 1024 ** 3,
             f"VRAM drift or headroom violation: {bench_ring}")
-    require(bench["fps"] >= 100.0 and bench["gpu_p95_ms"] <= 8.0 and bench["grass_p95_ms"] <= 1.8,
-            f"streaming ring benchmark exceeded budgets: fps={bench['fps']:.1f} gpu_p95={bench['gpu_p95_ms']:.3f} grass_p95={bench['grass_p95_ms']:.3f}")
+    require(bench["fps"] >= 100.0 and bench["gpu_p95_ms"] <= 8.0 and bench["grass_p95_ms"] <= 1.8 and
+            bench["frame_p99_ms"] <= 16.67,
+            f"streaming ring benchmark exceeded budgets: fps={bench['fps']:.1f} gpu_p95={bench['gpu_p95_ms']:.3f} grass_p95={bench['grass_p95_ms']:.3f} frame_p99={bench['frame_p99_ms']:.3f}")
 
     # 3. Negative control: popping fade radius (15.0 m > min_edge_distance_m = 13.5 m) must fail cleanly.
     neg_code, neg_report = run_tool(

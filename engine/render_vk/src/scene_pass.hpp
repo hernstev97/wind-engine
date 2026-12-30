@@ -3,6 +3,7 @@
 #include "device.hpp"
 #include "geometry.hpp"
 #include "grass.hpp"
+#include "wind_field.hpp"
 
 #include <array>
 #include <memory>
@@ -88,6 +89,7 @@ private:
     std::shared_ptr<const RobotAsset> robot;
     std::shared_ptr<Texture> robot_maps;
     std::unique_ptr<GrassBuffers> grass;
+    std::unique_ptr<WindObstacles> wind_obstacles;
     VkDeviceSize index_offset{};
     std::uint32_t draw_count{}, caster_indices{}, caster_draws{}, ball_draw{};
     bool horizon{}, crests{}, water{}, reflections{}, relief{}, paths{}, crossings{}, bridges{},
@@ -123,18 +125,22 @@ private:
     Buffer wind, samples;
   };
   struct Resources {
-    explicit Resources(Device& device) : depth(device), history(device), classes(device) {}
-    Image depth, history, classes;
+    explicit Resources(Device& device)
+        : depth(device), history(device), classes(device), wind_volume(device),
+          wind_schedule(device), wind_probes(device) {}
+    Image depth, history, classes, wind_volume;
+    Buffer wind_schedule, wind_probes;
+    std::size_t wind_probe_count{};
     std::unique_ptr<Mesh> mesh;
     std::unique_ptr<Mirror> mirror;
     std::unique_ptr<Water> water;
     VkDescriptorSet descriptors{};
-    std::unique_ptr<Buffer> material_upload, river_upload;
+    std::unique_ptr<Buffer> material_upload, river_upload, ground_upload;
   };
   std::array<Resources, Device::flight_count> frames_;
   struct History {
     View view{};
-    std::uint64_t tick{};
+    std::uint64_t tick{}, actor_hash{};
     std::uint32_t revision{}, phase{};
     bool valid{}, playing{}, grass{}, robot{};
   } history_;
@@ -151,18 +157,28 @@ private:
   void temporal_view(View& view, const Frame& frame);
   bool capture_landscape_{}, capture_water_{};
   struct Materials {
-    explicit Materials(Device& device)
-        : images{Image(device), Image(device), Image(device), Image(device)} {}
     assets::Package package;
-    std::array<Image, 4> images;
+    std::array<std::shared_ptr<Image>, 4> images;
     std::unique_ptr<Buffer> transfer;
+    bool shared_path{};
+  };
+  struct GroundPack {
+    // 0 = ganges_river_pebbles (slot 6), 1 = mossy_rock (slot 7), 2 = forest_floor (slot 8)
+    std::array<std::shared_ptr<Image>, 3> color, normal;
+    std::array<std::unique_ptr<Image>, 3> disp;
+    std::shared_ptr<Image> path_color, path_normal;
+    std::unique_ptr<Buffer> transfer;
+    bool shared_path{};
   };
   struct River {
-    std::array<std::array<std::unique_ptr<Image>, river_materials.size()>, 2> maps;
+    std::array<std::array<std::shared_ptr<Image>, river_materials.size()>, 2> maps;
     std::array<assets::Rock, 6> rocks;
     std::unique_ptr<Buffer> transfer;
   };
+  std::unique_ptr<GroundPack> ground_pack_;
   std::unique_ptr<River> river_;
+  void load_ground_pack();
+  void upload_ground_pack();
   void load_river();
   void upload_river();
   std::filesystem::path asset_root_;
@@ -176,7 +192,7 @@ private:
   VkPipeline river_depth_{}, lake_pipeline_{}, water_pipeline_{}, mist_pipeline_{}, shade_{},
       sun_{}, reflect_{}, cull_{}, sky_pipeline_{}, projection_{}, ao_{}, contact_{}, gi_{},
       gi_resolve_{}, composite_{}, temporal_{}, grass_draw_{}, grass_shadow_{}, grass_cull_{},
-      grass_compact_{};
+      grass_compact_{}, wind_field_{};
 
   VkPipeline fog_{}, down_{}, up_{}, meter_{}, display_{};
 

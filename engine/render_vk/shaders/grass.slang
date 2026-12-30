@@ -1,4 +1,6 @@
 #include "view.slang"
+#include "wind_sample.slang"
+#include "ground_root.slang"
 #include "shadow_pcf.slang"
 #include "sky_hillaire.slang"
 #include "scattering.slang"
@@ -6,6 +8,7 @@
 
 #include "grass_shape.slang"
 [[vk::binding(28,0)]] StructuredBuffer<uint2> visible;
+[[vk::binding(45,0)]] Texture2D<float4> riverColor[32];
 
 struct Leaf {
     float4 position : SV_Position;
@@ -93,7 +96,9 @@ Leaf grassVertex(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInsta
     float2 rootXy;
     float3 rawTint;
     float4 bot;
-    leaf.world = leafPoint(blade, vertex, camera.eye, rScale, leaf.normal, uv2, rawTint, bot, rootXy);
+    float4 gpuWind = sampleWindVolume(blade.anchor + float3(0, 0, blade.height));
+    leaf.world = leafPoint(blade, vertex, camera.eye, rScale, leaf.normal, uv2, rawTint, bot, rootXy,
+                           gpuWind, gpuWindTime());
     float heightAbove = dot(leaf.world - blade.anchor, blade.ground);
     leaf.uv = float3(uv2, heightAbove);
     leaf.tint = rawTint;
@@ -103,13 +108,14 @@ Leaf grassVertex(uint vertex : SV_VulkanVertexID, uint instance : SV_VulkanInsta
     uint kVert = uint(clamp(int((vertex + 1) % 9) - 1, 0, 6));
     float3 toEyeV = camera.eye - blade.anchor;
     float distSqV = dot(toEyeV, toEyeV);
-    // Within 5 m on procedural landscape terrain, grassPixel evaluates the exact 5-octave soil match.
-    // Between 5 m and 12 m, compute the 2-octave fast match only on lower provoking vertices (k <= 3).
-    // Beyond 12 m the 7 cm root zone is sub-pixel, so use a fast analytical olive-soil constant.
-    bool needVertexSoil = bot.x < 2.5 && kVert <= 3 && distSqV < 144.0 &&
+    // When the 4K ground pack is active, grassPixel samples the exact mipmapped 4K meadow
+    // soil directly on close root pixels (< 10 m) and avoids vertex-shader procedural octaves.
+    bool needVertexSoil = !groundPackEnabled() && bot.x < 2.5 && kVert <= 3 && distSqV < 144.0 &&
                           (distSqV >= 25.0 || terrainEnabled(1u << 30));
-    leaf.rootSoil = needVertexSoil ? meadowGroundColorFast(rootXy, blade.ground)
-                                   : float3(0.088, 0.118, 0.036);
+    leaf.rootSoil = needVertexSoil
+                        ? meadowGroundColorFast(rootXy, blade.ground)
+                        : (terrainEnabled(1u << 30) ? float3(0.068, 0.084, 0.032)
+                                                    : float3(0.084, 0.118, 0.035));
     leaf.groundNormal = blade.ground;
 
     float3 rel = leaf.world - camera.eye;
@@ -237,13 +243,23 @@ Output grassPixel(Leaf leaf) {
     // Pressed/trampled blades expose their paler dry undersides along the track.
     base = lerp(base, float3(0.235, 0.195, 0.070), 0.75 * pressed);
 
-    // Fuse root-emergence albedo & roughness seamlessly into the exact underlying soil.
-    // Within 5 m on procedural landscape terrain, match all five landscape.slang octaves
-    // (broad/medium/grain/fines/grit) so close-up roots never exhibit a rectangular color cut.
+    // Fuse root-emergence albedo & roughness seamlessly into the exact underlying 4K ground.
     float3 soilBase = leaf.rootSoil;
-    float soilRough = 0.91;
+    float soilRough = 0.89;
     if (rootSoilBlend > 0.001) {
-        if (distSq < 25.0 && !terrainEnabled(1u << 30)) {
+        if (groundPackEnabled() && distSq < 100.0) {
+            // Fast 1-plane Z-projected 4K lookup matching ground_blend.slang's exact meadow grade.
+            float2 planeP = float2(leaf.world.x, -leaf.world.y);
+            float2 uv = (planeP + groundMacroWarp(planeP)) * (1.0 / 2.65);
+            float2 dx = ddx(uv), dy = ddy(uv);
+            float level = max(0.0, 12.0 + 0.5 * log2(max(1e-12, max(dot(dx, dx), dot(dy, dy)))));
+            float3 rawCol = riverColor[8].SampleLevel(linearSampler, uv, level).rgb;
+            float dispVal = groundDisp[2].SampleLevel(linearSampler, uv, level);
+            float3 mCol = riverColor[8].SampleLevel(linearSampler, groundMacroUv(uv), min(12.0, level + 2.5)).rgb;
+            float macroMod = lerp(0.82, 1.20, saturate(dot(mCol, float3(0.299, 0.587, 0.114)) * 3.4));
+            soilBase = harmonizeMeadowAlbedo(rawCol, dispVal, macroMod, leaf.world, terrainEnabled(1u << 30));
+            soilRough = clamp(lerp(0.84, 0.95, 1.0 - 0.35 * dispVal), 0.76, 0.97);
+        } else if (!groundPackEnabled() && distSq < 25.0 && !terrainEnabled(1u << 30)) {
             float pixelWidth = (distSq * invDist) / max(1.0, camera.scaleY * 540.0);
             soilBase = meadowGroundColorExact(leaf.world.xy, leaf.groundNormal, pixelWidth, soilRough);
         }

@@ -1,4 +1,5 @@
 #include "view.slang"
+#include "wind_sample.slang"
 #include "scattering.slang"
 #include "shadow_pcf.slang"
 #include "sky_hillaire.slang"
@@ -483,6 +484,12 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         if (terrainEnabled(1048576))
             result.world.xy += side*margin.x*(.13+.39*smoothstep(.04,.52,t));
         result.world.xy += side*margin.x*smoothstep(.04,.44,t)*flutter;
+        if (gpuWindEnabled() && t > 0.02) {
+            float3 sheetAir = sampleWindVolume(result.world).xyz;
+            float freeFall = smoothstep(0.02, 0.45, t);
+            float sheetDrag = (0.018 + 0.055 * abs(margin.x)) * freeFall * t;
+            result.world.xy += sheetAir.xy * sheetDrag;
+        }
         result.crest.x = abs(margin.x);
         result.uv = float2(s,t);
         result.material = float4(lip.xy,section.xy);
@@ -492,13 +499,25 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
         float4 jet = asfloat(bands.Load4(48+32*instance));
         float4 speed = asfloat(bands.Load4(64+32*instance));
         float3 center = jet.xyz+float3(wind[0].xy+.5*wind[0].z,wind[0].w);
-        float2 motion = float2(dot(camera.right,speed.xyz),dot(camera.up,speed.xyz));
-        float2 axis = motion*rsqrt(max(1e-8,dot(motion,motion)));
         // A sparse, expanding population of entrained aerosol travels
         // above the ballistic droplets. Both keep the impact's XY drift.
         float age = -jet.w;
         float mist = speed.w > .90 ? 1 : 0;
         center.z += mist*age*(.66+1.2*frac(speed.w*158.7));
+        if (gpuWindEnabled()) {
+            // Closed-form aerodynamic drag drift in the shared 3D GPU wind volume.
+            // Ballistic droplets (mist==0) keep low drag; fine ~50 um aerosol mist (mist==1)
+            // has short Stokes relaxation time (tau ~ 0.08 s -> dragK ~ 12 s^-1).
+            float3 airVel = sampleWindVolume(center).xyz;
+            float dragK = lerp(0.85, 12.0, mist);
+            float ageClamped = max(0.0, age);
+            float expTerm = exp(-dragK * ageClamped);
+            float driftTime = max(0.0, ageClamped - (1.0 - expTerm) / dragK);
+            center += airVel * driftTime;
+            speed.xyz += airVel * (1.0 - expTerm);
+        }
+        float2 motion = float2(dot(camera.right,speed.xyz),dot(camera.up,speed.xyz));
+        float2 axis = motion*rsqrt(max(1e-8,dot(motion,motion)));
         float width = lerp(.0025+.012*speed.w*speed.w,.21+.86*age,mist);
         float2 delta = axis*v.position.y*(width+.005*length(motion))
                      + float2(axis.y,-axis.x)*v.position.x*width;
@@ -509,6 +528,11 @@ Varying vertexMain(Vertex v, uint instance : SV_VulkanInstanceID) {
     } else if (v.id == 8) {
         float3 center = wind[291+2*instance].xyz;
         float3 velocity = wind[292+2*instance].xyz;
+        if (gpuWindEnabled()) {
+            float3 airVel = sampleWindVolume(center).xyz;
+            center.xy += airVel.xy * 0.04;
+            velocity.xy += airVel.xy * 0.35;
+        }
         float2 motion = float2(dot(camera.right,velocity),dot(camera.up,velocity));
         float speed = length(motion);
         float2 axis = speed>.001 ? motion/speed : float2(0,1);
@@ -554,6 +578,7 @@ float3 calibrationGrid(float3 p, float3 n) {
 }
 
 #include "landscape.slang"
+#include "ground_blend.slang"
 
 #include "surface_output.slang"
 #include "water.slang"
@@ -668,9 +693,16 @@ float shoreFilm(float3 p, out float immersed) {
     return head >= -.001*history.z ? history.y : 0;
 }
 
-Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
+Material surfaceMaterial<let FastReflection : bool>(
+    Varying input, inout float3 n, bool frontFace, out float wet, out float rock) {
     Material mat = {input.material.rgb, input.material.a, input.metal, n, 1};
     wet = rock = 0;
+    float3 dpx = ddx(input.world);
+    float3 dpy = ddy(input.world);
+    bool organicTerrain = groundPackEnabled() && !enabled(1) &&
+                          ((input.id == 1 && (terrainEnabled(1u << 30) ||
+                                              (!terrainEnabled(1048576) && terrainEnabled(1)))) ||
+                           input.id == 3);
     if (input.id == 11) {
         // Tilt the bedding planes and break them at faults. Filter the
         // small outcrops by projected footprint before perturbing the normal.
@@ -684,25 +716,26 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
         mat.normal = normalize(n-.55*detail*(gradient-n*dot(n,gradient)));
         mat.base = lerp(float3(.122,.101,.079),mat.base,smoothstep(.46,.93,n.z))*
                    (.53+.48*grain+.48*layer);
+    } else if (organicTerrain) {
+        if (FastReflection) {
+            mat = reflectionGroundMaterial(
+                input.world, n, dpx, dpy, input.wetnessOrDepth, terrainEnabled(1u << 30),
+                input.id == 3, wet, rock);
+        } else {
+            float rGround;
+            float groundRock;
+            mat = organicGroundMaterial(
+                input.world, n, dpx, dpy, input.wetnessOrDepth, terrainEnabled(1u << 30),
+                wet, groundRock, rGround, input.id == 3);
+            if (input.id == 3) {
+                applyOrganicPath(mat, rGround, input.world, n, dpx, dpy, input.uv, wet);
+            } else {
+                rock = groundRock;
+            }
+        }
     } else if (terrainEnabled(1u<<30) && input.id==1) {
         wet = terrainEnabled(4) ? smoothstep(0,1,input.wetnessOrDepth) : 0;
         rock = 1-smoothstep(.72,.93,n.z);
-        float shore = smoothstep(.38,.82,input.wetnessOrDepth);
-        mat = groundMaterial(input.world,n,8);
-        if (shore > 0) {
-            Material bed = groundMaterial(input.world,n,6);
-            mat.base = lerp(mat.base,bed.base,shore);
-            mat.rough = lerp(mat.rough,bed.rough,shore);
-            mat.normal = normalize(lerp(mat.normal,bed.normal,shore));
-            mat.ao = lerp(mat.ao,bed.ao,shore);
-        }
-        if (rock > 0) {
-            Material face = groundMaterial(input.world,n,7);
-            mat.base = lerp(mat.base,face.base,rock);
-            mat.rough = lerp(mat.rough,face.rough,rock);
-            mat.normal = normalize(lerp(mat.normal,face.normal,rock));
-            mat.ao = lerp(mat.ao,face.ao,rock);
-        }
         mat.base *= 1-.55*wet;
         mat.rough = lerp(mat.rough,min(mat.rough,.20),wet);
     } else if (terrainEnabled(1048576) && (input.id == 6 || input.id == 1)) {
@@ -711,33 +744,56 @@ Material surfaceMaterial(Varying input, inout float3 n, bool frontFace, out floa
             mat = cliffMaterial(input.uv,n,input.tangent,uint(input.metal));
         } else {
             // The bed and the banks meet on shared triangles. Pick the rock
-            // projection by slope and height, independent of the chunk ID.
+            // projection by slope and elevation with 4K relief blending.
             float elevation = input.world.z-wind[0].w;
             float grade = smoothstep(.68,.93,n.z);
             float gravel = grade*(1-smoothstep(-.23,-.025,elevation));
-            if (gravel<1) mat = groundMaterial(input.world,n,7);
-            if (gravel>0) {
-                Material bed = groundMaterial(input.world,n,6);
-                if (gravel==1) mat = bed;
-                else {
-                    mat.base = lerp(mat.base,bed.base,gravel);
-                    mat.normal = normalize(lerp(mat.normal,bed.normal,gravel));
-                    mat.ao = lerp(mat.ao,bed.ao,gravel);
-                    mat.rough = lerp(mat.rough,bed.rough,gravel);
+            float3 w = groundTriplanarWeights(n);
+            if (FastReflection) {
+                float rTmp = 0.5;
+                if (gravel >= 0.5) {
+                    mat = sampleDominantAxis<0>(input.world, n, dpx, dpy, w, 1.32, 1.5, rTmp);
+                    mat.base *= lerp(0.82, 1.08, rTmp);
+                } else {
+                    mat = sampleDominantAxis<1>(input.world, n, dpx, dpy, w, 3.15, 1.5, rTmp);
+                    harmonizeRockLayer(mat, rTmp, input.world, n, 1.0);
+                }
+            } else {
+                float rRock = 0.5, mRock = 1.0, rBed = 0.5, mBed = 1.0;
+                bool needDisp = gravel > 0.001 && gravel < 0.999;
+                if (gravel < 0.999) {
+                    mat = sampleOrganicLayer<1>(
+                        input.world, n, dpx, dpy, w, 3.15, true, 0.0, rRock, mRock);
+                    harmonizeRockLayer(mat, rRock, input.world, n, mRock);
+                }
+                if (gravel > 0.001) {
+                    Material bed = sampleOrganicLayer<0>(
+                        input.world, n, dpx, dpy, w, 1.32, needDisp, 0.0, rBed, mBed);
+                    bed.base *= mBed * lerp(0.82, 1.08, rBed);
+                    if (gravel >= 0.999) {
+                        mat = bed;
+                    } else {
+                        float wBed = reliefMix(rRock, rBed, gravel, 0.24);
+                        blendMaterial(mat, bed, wBed);
+                    }
                 }
             }
         }
     } else if (input.id == 6) {
-        mat.base = landscape(input.world, mat.normal, mat.base, 0, 0, mat.rough, rock, true);
-        if (!enabled(8)) mat.normal = n;
-    } else if (input.id == 1) {
-        if (enabled(1)) mat = groundMaterial(input.world, n);
-        else if (terrainEnabled(1)) {
-            wet = terrainEnabled(4) ? smoothstep(0, 1, input.wetnessOrDepth) : 0;
-            float bed = smoothstep(1,1.52,input.wetnessOrDepth);
-            mat.base = landscape(input.world, mat.normal, mat.base, wet, bed, mat.rough, rock);
+        if (!FastReflection) {
+            mat.base = landscape(input.world, mat.normal, mat.base, 0, 0, mat.rough, rock, true);
             if (!enabled(8)) mat.normal = n;
-        } else mat.base = calibrationGrid(input.world, n);
+        }
+    } else if (input.id == 1) {
+        if (!FastReflection) {
+            if (enabled(1)) mat = groundMaterial(input.world, n);
+            else if (terrainEnabled(1)) {
+                wet = terrainEnabled(4) ? smoothstep(0, 1, input.wetnessOrDepth) : 0;
+                float bed = smoothstep(1,1.52,input.wetnessOrDepth);
+                mat.base = landscape(input.world, mat.normal, mat.base, wet, bed, mat.rough, rock);
+                if (!enabled(8)) mat.normal = n;
+            } else mat.base = calibrationGrid(input.world, n);
+        }
     } else if (input.id == 3 || input.tangent.w < -3.5) {
         float3 p = input.world;
         float3 w = n*n;
@@ -847,14 +903,15 @@ float4 reflectionMain(Varying input, bool frontFace : SV_IsFrontFace,
         return float4(sheetSurface(input,v,backdrop).direct.rgb,2);
     }
     float wet, rock, shadow;
-    Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
+    Material mat = surfaceMaterial<true>(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
     float3 ambient = indirectBrdf(mat,input.world,v)*mat.ao;
     if (!underwater) return float4(direct+ambient,1);
     Background hit = (Background)0;
     hit.hit = input.world;
     hit.column = max(0,column);
-    float gain = causticGain(hit,terrainEnabled(1024) ? 1 : saturate(length(wind[0].xy)*.37),
+    float gain = causticGain(hit,terrainEnabled(1024) ? 1 :
+                             saturate(length(sampleWindVolume(float3(input.world.xy,immersion[0].x+.3)).xy)*.37),
                              length(fwidth(input.world)));
     float airCos = camera.towardLight.z;
     float sunPath = hit.column*1.333/sqrt(1.333*1.333-1+airCos*airCos);
@@ -869,13 +926,14 @@ Output pixelMain(Varying input, bool frontFace : SV_IsFrontFace) {
     float3 n = normalize(input.normal);
     float3 v = normalize(camera.eye - input.world);
     float wet, rock, shadow;
-    Material mat = surfaceMaterial(input, n, frontFace, wet, rock);
+    Material mat = surfaceMaterial<false>(input, n, frontFace, wet, rock);
     float3 direct = directLight(input, mat, n, v, shadow);
     if (nearHeight(uint2(input.position.xy))<0 && terrainEnabled(128)) {
         Background bed = (Background)0;
         bed.hit = input.world;
         bed.column = max(0,immersion[0].x-input.world.z);
-        direct *= 1+causticGain(bed,terrainEnabled(1024) ? 1 : saturate(length(wind[0].xy)*.37),
+        direct *= 1+causticGain(bed,terrainEnabled(1024) ? 1 :
+                                saturate(length(sampleWindVolume(float3(input.world.xy,immersion[0].x+.3)).xy)*.37),
                                 length(fwidth(input.world)));
     }
     // A submerged mineral surface sees diffuse water radiance, not the

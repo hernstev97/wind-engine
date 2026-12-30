@@ -115,7 +115,7 @@ void taaMain(uint2 at : SV_DispatchThreadID) {
     if (reset) {
         tagOut = movingTag;
     } else if (enabled(1024) && enabled(4096) && enabled(8192) &&
-        (spray || liquid || grass || kind == 1 || kind == 6 || kind == 11 || id == 0)) {
+        (spray || liquid || !reactive)) {
         // At a fixed camera the unjittered footprint is exactly one texel.
         // A silhouette can alternate between water and rock every frame.
         // Keep both contributors, but never moving object history.

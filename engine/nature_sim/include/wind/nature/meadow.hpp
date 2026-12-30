@@ -72,6 +72,11 @@ public:
 
   // Allocates all storage once. Failure preserves the previous field.
   [[nodiscard]] Status reset(MeadowConfig config = {}) noexcept;
+  // Optional per-cell wind shelter factor in [0, 1] (1 = exposed). Empty resets to exposed.
+  [[nodiscard]] Status set_shelter(std::span<const float> factors) noexcept;
+  [[nodiscard]] std::span<const float> shelter() const noexcept {
+    return has_shelter_ ? std::span<const float>(shelter_) : std::span<const float>{};
+  }
   // Recenter the fixed wind/track window by integer cells in-place (zero allocations).
   [[nodiscard]] Status shift_origin(std::int64_t dx_cells, std::int64_t dy_cells) noexcept;
   // Advance one 60 Hz tick. The caller advances a shared wind field once for all consumers.
@@ -85,9 +90,10 @@ private:
 
   MeadowConfig grid_{};
   std::uint64_t tick_{};
-  std::vector<float> bend_x_, bend_y_, speed_x_, speed_y_, depth_, lay_x_, lay_y_;
+  std::vector<float> bend_x_, bend_y_, speed_x_, speed_y_, depth_, lay_x_, lay_y_, shelter_;
   std::vector<Vec3> wind_row_;
   GrassTrackHistory history_;
+  bool has_shelter_{};
 };
 
 } // namespace wind::nature

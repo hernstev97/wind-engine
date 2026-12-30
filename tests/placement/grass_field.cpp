@@ -12,6 +12,7 @@
 #include <vector>
 #include <wind/placement/grass_field.hpp>
 #include <wind/placement/layout.hpp>
+#include <wind/placement/wind_shelter.hpp>
 #include <wind/sim/ball.hpp>
 
 namespace {
@@ -233,6 +234,72 @@ void controls(world::Snapshot scene) {
   }
   require(west && east, "Outer anchors outside simulation");
 }
+
+void wind_shelter_lee() {
+  // Flat open world with one solid 4K boulder WindObstacle at (0, 0, 0) in the path
+  // of the prevailing northeast-bound wind (placement::wind_at blows toward +X/+Y).
+  world::World world;
+  checked(world.load(R"({"schema":1,"generator":2,"seed":77,"commands":[]})"));
+  const auto snap = world.snapshot();
+  require(snap != nullptr, "Empty flat world snapshot failed");
+  const std::array<placement::WindObstacle, 1> boulder{
+      {{world::Vec3{0.0F, 0.0F, 0.0F}, 2.4F, 3.2F}}};
+
+  nature::WindField wind;
+  checked(placement::wind_at(wind, 120));
+  const auto v0 = wind.sample({0.0, 0.0, 0.3}).value;
+  const double v_mag = std::hypot(v0.x, v0.y);
+  require(v_mag > 1.0, "Prevailing wind too weak for shelter probe");
+  const float ux = static_cast<float>(v0.x / v_mag);
+  const float uy = static_cast<float>(v0.y / v_mag);
+
+  placement::WindShelterGrid grid;
+  checked(grid.build(*snap, boulder));
+  const float s_luv = grid.sample(-4.5F * ux, -4.5F * uy, 0.3F, {v0.x, v0.y});
+  const float s_lee = grid.sample(3.4F * ux, 3.4F * uy, 0.3F, {v0.x, v0.y});
+  const float s_aloft = grid.sample(3.4F * ux, 3.4F * uy, 4.8F, {v0.x, v0.y});
+  std::cout << "shelter luv=" << s_luv << " lee=" << s_lee << " aloft=" << s_aloft << '\n';
+  require(s_luv > 0.98F && s_lee < 0.65F && s_aloft > 0.98F,
+          "Boulder wind-shadow grid failed Luv/Lee/Aloft check");
+
+  // Compare GrassField blade deflection in Luv vs Lee with shelter ON vs negative control OFF.
+  const auto run_field = [&](bool use_shelter) {
+    placement::GrassField field;
+    checked(field.build(*snap, {}, true, use_shelter, boulder));
+    const auto alloc_before = calls.load();
+    for (int tick = 1; tick <= 120; ++tick) {
+      checked(field.step({}, 0.0F));
+    }
+    checked(field.pack());
+    require(calls.load() == alloc_before, "Wind-sheltered grass step allocated");
+    double sum_luv = 0.0, sum_lee = 0.0;
+    std::size_t n_luv = 0, n_lee = 0;
+    const float lx = -4.5F * ux, ly = -4.5F * uy;
+    const float rx = 3.4F * ux, ry = 3.4F * uy;
+    for (const auto& blade : field.meadow().instances()) {
+      const float bend = std::hypot(blade.bend_x_m, blade.bend_y_m);
+      if (std::hypot(blade.anchor_m.x - lx, blade.anchor_m.y - ly) < 1.2F) {
+        sum_luv += bend;
+        ++n_luv;
+      } else if (std::hypot(blade.anchor_m.x - rx, blade.anchor_m.y - ry) < 1.2F) {
+        sum_lee += bend;
+        ++n_lee;
+      }
+    }
+    require(n_luv > 20 && n_lee > 20, "Insufficient Luv/Lee grass blades");
+    return std::pair{sum_luv / static_cast<double>(n_luv), sum_lee / static_cast<double>(n_lee)};
+  };
+
+  const auto [luv_on, lee_on] = run_field(true);
+  const auto [luv_off, lee_off] = run_field(false);
+  std::cout << "grass_bend_m shelter_on luv=" << luv_on << " lee=" << lee_on
+            << " ratio=" << (lee_on / luv_on) << " shelter_off luv=" << luv_off
+            << " lee=" << lee_off << " ratio=" << (lee_off / luv_off) << '\n';
+  require(luv_on > 0.02 && lee_on < 0.55 * luv_on,
+          "Lee grass deflection not attenuated behind boulder");
+  require(std::abs(lee_off / luv_off - 1.0) < 0.20 && lee_off > lee_on * 1.6,
+          "Negative control (--no-wind-shelter) did not restore Lee deflection");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -254,6 +321,7 @@ int main(int argc, char** argv) {
   } else if (std::string_view(argv[2]) == "controls") {
     wind_schedule();
     controls(*world.snapshot());
+    wind_shelter_lee();
   } else {
     require(argc == 4, "Unknown grass test");
     traverse(*world.snapshot(), argv[3]);

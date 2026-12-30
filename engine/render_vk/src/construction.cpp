@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <wind/placement/bridge_assembly.hpp>
 #include <wind/placement/layout.hpp>
@@ -259,14 +260,99 @@ void add_routes(Geometry& scene, const Frame& frame) {
   if (!frame.layout || frame.layout->paths.size() != frame.snapshot.paths.size()) {
     fail(3, "MISSING_LAYOUT", "A path needs a projected strip");
   }
+  const auto shore_wetness = [&](Vec3 p) -> float {
+    float wet = 0.0F;
+    for (const auto& lake : frame.snapshot.lakes) {
+      const float band = std::max(0.05F, static_cast<float>(lake.wet_band_mm) * 0.001F);
+      const float dist = std::hypot(p.x - lake.center.x, p.y - lake.center.y);
+      if (dist > lake.radius + band + 0.5F) {
+        continue;
+      }
+      const float t = std::clamp((lake.center.z + band - p.z) / band, 0.0F, 1.0F);
+      wet = std::max(wet, t);
+    }
+    return wet;
+  };
+  const auto joins_bridge = [&](Vec3 end_m) -> bool {
+    for (const auto& placement : frame.snapshot.placements) {
+      if (placement.prefab != "timber-bridge") {
+        continue;
+      }
+      if (std::hypot(end_m.x - placement.position.x, end_m.y - placement.position.y) < 1.25F ||
+          std::hypot(end_m.x - placement.end.x, end_m.y - placement.end.y) < 1.25F) {
+        return true;
+      }
+    }
+    return false;
+  };
   for (const auto& route : frame.layout->paths) {
     if (frame.terrain.paths) {
       const Part strip{scene, path_id};
       const auto& mesh = route.strip();
+      const auto samples = route.samples();
+      const bool start_open = !samples.empty() && !joins_bridge(samples.front().position_m);
+      const bool end_open = !samples.empty() && !joins_bridge(samples.back().position_m);
+      const float total_arc_m =
+          samples.empty() ? 0.0F : static_cast<float>(samples.back().arc_mm * 0.001);
+      const auto path_uv = [&](Vec3 p) -> std::array<float, 2> {
+        if (samples.size() < 2) {
+          return {0.0F, 0.0F};
+        }
+        float best_d2 = std::numeric_limits<float>::max();
+        float best_u = 0.0F;
+        float best_s = 0.0F;
+        float best_half_w = 0.5F;
+        for (std::size_t i = 1; i < samples.size(); ++i) {
+          const auto a = samples[i - 1].position_m;
+          const auto b = samples[i].position_m;
+          const float dx = b.x - a.x, dy = b.y - a.y;
+          const float len2 = dx * dx + dy * dy;
+          if (!(len2 > 1e-8F)) {
+            continue;
+          }
+          const float t = std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len2, 0.0F, 1.0F);
+          const float px = a.x + t * dx, py = a.y + t * dy;
+          const float rx = p.x - px, ry = p.y - py;
+          const float d2 = rx * rx + ry * ry;
+          if (d2 < best_d2) {
+            best_d2 = d2;
+            const float inv_len = 1.0F / std::sqrt(len2);
+            const float cross_m = (rx * (-dy) + ry * dx) * inv_len;
+            best_half_w = std::max(0.1F, static_cast<float>(samples[i - 1].width_mm) * 0.0005F);
+            best_u = std::clamp(cross_m / best_half_w, -1.0F, 1.0F);
+            best_s = static_cast<float>(
+                std::lerp(samples[i - 1].arc_mm, samples[i].arc_mm, static_cast<double>(t)) *
+                0.001);
+          }
+        }
+        // Smoothly round-feather free meadow path endpoints so no straight rectangular mesh cap
+        // shows, while keeping bridge-abutment joins full-width all the way under the stone
+        // landing.
+        const float cap_fade_m = std::max(0.55F, best_half_w * 0.95F);
+        float cap_u = 0.0F;
+        if (start_open) {
+          cap_u = std::max(cap_u, std::clamp(1.0F - best_s / cap_fade_m, 0.0F, 1.0F));
+        }
+        if (end_open) {
+          cap_u =
+              std::max(cap_u, std::clamp(1.0F - (total_arc_m - best_s) / cap_fade_m, 0.0F, 1.0F));
+        }
+        const float radial_u = std::clamp(std::hypot(best_u, cap_u), 0.0F, 1.0F);
+        return {std::copysign(radial_u, best_u), best_s};
+      };
       for (const auto& tri : mesh.triangles) {
         for (auto index : tri) {
-          scene.vertices.push_back(
-              {mesh.positions_m[index], mesh.normals[index], gravel, path_id, {}, 0});
+          const auto p = mesh.positions_m[index];
+          scene.vertices.push_back({p,
+                                    mesh.normals[index],
+                                    gravel,
+                                    path_id,
+                                    {},
+                                    0,
+                                    path_uv(p),
+                                    {},
+                                    0.0F,
+                                    shore_wetness(p)});
         }
       }
       strip.finish();
