@@ -23,7 +23,7 @@ Wasser verhält sich je nach Situation völlig anders — ein ruhiger Bergsee br
 <Screenshot
   src="diagrams/sph-water-pipeline.svg"
   alt="Ablauf der 15 Compute-Kernel der 250K-SPH-SWE-Pipeline von Spatial Hash über Kräfte und SDF-Kollision bis zu Schaum-Advektion und Wasserfall-Vorhängen"
-  caption="Die 250K GPU SPH-SWE-Pipeline (WIND-24/18/25): Pro 60-Hz-Tick laufen 3 Partikel-Substeps (dt = 1/180 s), danach rekonstruieren 6 Oberflächen- und Schaum-Kernel das Flussbild, 32-Segment-Wasserfälle und Gischt."
+  caption="Die 250K GPU SPH-SWE-Pipeline (WIND-24/18/25): Pro 60-Hz-Tick laufen 3 Partikel-Substeps bei 250K (dt = 1/180 s; 2 Substeps bei 64K/128K), danach rekonstruieren 7 Oberflächen-, Schaum- und Vorhang-Kernel das Flussbild, 32-Segment-Wasserfälle und Gischt (8 + 7 = 15 Kernel)."
   source="docs-site/scripts/generate_diagrams.py (nach engine/render_vk/src/sph.cpp & shaders/sph.slang, rapids.slang)"
 />
 
@@ -33,7 +33,7 @@ Wasser verhält sich je nach Situation völlig anders — ein ruhiger Bergsee br
 | --- | --- | --- |
 | **CPU-Wellengitter** | `nature::LakeWaveField` (`lake_wave_field.hpp/.cpp`) | 2D-gedämpfte Wellengleichung (gestaffeltes Gitter), reflektierende Ufer, `BodyContact`-Ankopplung (Roboter/Bohlen/Kugel), bis `256` ballistische Tropfen mit Wind-Widerstand & Sekundärwellen. |
 | **CPU-Flachwasser** | `nature::ShallowWater`, `nature::Overwash` (`shallow_water.cpp`, `overwash.cpp`) | Konservative 2D-SWE mit Quellen (`Spring`), offenen Rändern, Wasserfall-Lippen-Erkennung (`WaterfallEmitter`) und exponentiell abtrocknender Nässe (`film_m = 3 mm`). |
-| **GPU-SPH-Kern** | `render::Sph` (`sph.hpp`, `sph.cpp`, `sph_domain.cpp`), `sph.slang`, `rapids.slang` | `64k` / `128k` / `250k` Partikel, 3× verfeinerte Domäne, `RockProxy`-SDF-Kollisionen, 9-Ebenen-1-cm-Nässehistorie, 3 phasenversetzte UV-Schaum-Charts, 32-Segment-Wasserfall-Vorhänge & Gischt. |
+| **GPU-SPH-Kern** | `sph.hpp`, `sph.cpp`, `sph_domain.cpp` (`detail::Sph`), `sph.slang`, `rapids.slang` | `64k` / `128k` / `250k` Partikel, 3× verfeinerte Domäne, `RockProxy`-SDF-Kollisionen, 1 Basisfeld + 8 RGBA-Nässehistorie-Ebenen (32× 1-cm-Scheiben), 3 phasenversetzte UV-Schaum-Charts, 32-Segment-Wasserfall-Vorhänge & Gischt. |
 | **Optik & Unterwasser** | `water.cpp`, `water.slang`, `immersion.slang`, `scene.slang` (`classifyEye`) | Brechung (`±14 px`), Beer-Lambert-Extinktion, Voronoi-Kaustik, planare Spiegelung (`W/2×H/2`), `384×384` Luft-Hemisphäre, Snell-Fenster & TIR, Split-Nahebene für Halb-Tauch-Kameras. |
 | **Fluss-Szene** | `capture::Reach` (`tools/capture/river.cpp`) | Prozeduraler Flusscanyon (`80×80` Raster à `0,12 m`, 3-m-Wasserfall-Stufe, 12–28 gescannte Felsen), genutzt von `Showcase`, `Stromschnellen` und `rendercheck rapids`. |
 
@@ -47,11 +47,19 @@ Wasser verhält sich je nach Situation völlig anders — ein ruhiger Bergsee br
 />
 
 ### Wie funktioniert der nahtlose Tauchübergang?
+
+```mermaid
+flowchart LR
+  C1["1. cullMain (scene.slang)\nclassifyEye → medium-Puffer\n(Höhe & guard in immersion[0].z)"] --> C2["2. immersion.slang\nnearHeight(at) schneidet exakt\ndie Kamera-Nahebene"]
+  C2 --> C3["3. composite.slang\nEinmalige Beer-Lambert-Extinktion\ngenau auf dem Wasser-Strahlstück"]
+  C3 --> C4["4. scene_pass.cpp + taa.slang\nCPU stoppt Halton-Jitter bei Split,\nTAA leert Historie bei guard/Wechsel"]
+```
+
 Besonders knifflig in 3D-Engines ist der Moment, in dem die Kamera **genau durch die Wasseroberfläche** taucht (halb Luft, halb Wasser):
-1. `cullMain` (Thread 0 in `scene.slang`) testet die Kameraposition exakt gegen das aktuell verschobene Wasserdreieck und schreibt Wasserstand, signierte Augenhöhe und einen Nahebenen-Schutz (`nearPlaneGuard`) in den `medium`-Puffer.
+1. `cullMain` (Thread 0 in `scene.slang`) testet die Kameraposition exakt gegen das aktuell verschobene Wasserdreieck und schreibt Wasserstand, signierte Augenhöhe und das Nahebenen-Schutzflag (`bool guard` in `immersion[0].z`) in den `medium`-Puffer.
 2. `nearHeight(at)` in `immersion.slang` projiziert die Wasseroberfläche **pixelgenau auf die Kamera-Nahebene** — obere Bildzeilen liegen in der Luft, untere im Wasser, ohne schwarze Spaltzeilen.
 3. `composite.slang` berechnet für jeden Pixel exakt das Stück des Sehstrahls, das wirklich im Wasser liegt, und wendet dort genau **einmal** die Beer-Lambert-Extinktion an.
-4. `taa.slang` kodiert den Medium-Zustand (`wet`, `guard`, `eyeWet`) in die temporale Klasse und schaltet bei Schnitt der Nahebene den Subpixel-Jitter ab, sodass beim Ein- und Auftauchen **0 Geisterbilder** entstehen.
+4. `scene_pass.cpp` schaltet auf der CPU bei einem Schnitt der Nahebene (`split`) den Halton-Subpixel-Jitter vor dem Rendern ab, während `taa.slang` den Medium-Zustand (`wet`, `guard`, `eyeWet`) in die temporale Klasse schreibt und die Historie bei `guard` oder Medium-Wechsel sofort leert — so entstehen beim Ein- und Auftauchen **0 Geisterbilder**.
 
 ## Schlüsselparameter & Budgets
 
@@ -59,9 +67,9 @@ Besonders knifflig in 3D-Engines ist der Moment, in dem die Kamera **genau durch
 | --- | --- | --- |
 | Brechungsindex / Fresnel `F₀` | `IOR = 1,333`, `F₀ = 0,02037`, kritischer Winkel `48,6066°` | `water.slang`, `scripts/check_snell.py` |
 | Beer-Lambert-Extinktion `σ` | `(0,93 · 0,442 · 0,316) m⁻¹` (See), `(1,76 · 1,58 · 1,44)×` in Flussszenen + `ln(2)·sediment` | `view.slang`, `water.slang` |
-| SPH-Partikelstufen & Budgets (1080p TAA) | `64K` (`≤ 1,2 ms`, gemessen `0,93 ms`), `128K` (`≤ 2,0 ms`, `0,93 ms`), `250K` (`≤ 3,5 ms`, `1,93–2,04 ms` in Rapids) | `sph.cpp`, `scripts/check_sph.py`, Thread 0681 |
-| Statischer See / Unterwasser-Budget | `Water P95 ≤ 1,0 ms` (gemessen in WIND-21: `0,46 ms` Full, `0,91 ms` Unterwasser) | `scripts/bench_underwater.py`, Thread 0681 |
-| Massenerhaltung SPH (600 Ticks) | `37,79456 m³` konstant, `0` Drift, `0` verlorene Partikel, `0` NaN/Inf | Thread 0661 (`WIND-24`) |
+| SPH-Partikelstufen & Budgets (1080p TAA) | `64K` (`≤ 1,2 ms`, gemessen `0,92 ms` [`0,9246`]), `128K` (`≤ 2,0 ms`, `0,93 ms` [`0,9324`]), `250K` (`≤ 3,5 ms`, `1,27 ms` [`1,2724`] im Kanal) | `sph.cpp`, `scripts/check_sph.py`, `docs/agents/fidelity-and-benchmarks.md` |
+| Statischer See / Unterwasser-Budget | `Water P95 ≤ 1,0 ms` | `scripts/bench_underwater.py`, `scripts/check_water_evidence.py` |
+| Massenerhaltung SPH (600 Ticks) | Exakte Partikel-ID- und Massenerhaltung (`<= 1e-6` Abweichung im geschlossenen Becken), `0` NaN/Inf | `tools/rendercheck/overwash.cpp`, `scripts/check_overwash.py` |
 | Wind-Kopplung (WIND-21) | `ripple()` tastet 3D-Wind bei `z + 0,30 m`; Gischt-Drift mit `dragK = 0,85` (Tropfen) bis `12,0 s⁻¹` (Nebel) | `water.slang`, `scene.slang` |
 
 :::caution[Achtung bei SPH + 4× MSAA]
@@ -73,4 +81,4 @@ Der 250K-SPH-Partikelpfad ist auf **1× Single-Sample + TAA** ausgelegt (so lauf
 - **Fester lokaler Ausschnitt für SPH:** Die GPU-Partikelsimulation deckt ein festes lokales Fluss-/Becken-Raster (Eingabe `≤ 100×100` bei `≤ 0,13 m`, intern `3×` verfeinert, Volumen `< 200 m³`) ab — kein unbegrenzter Ozean.
 - **SPH-Shader nicht im Editor-Hot-Reload:** Die 15 Compute-Shader in `sph.slang` und `rapids.slang` werden in `Sph::init` direkt geladen und sind nicht Teil der 33 Hot-Reload-Einstiegspunkte (`engine/render_vk/src/pipelines.cpp`).
 - **Hot-Reload-Lücke bei `immersion.slang`:** `tools/capture/reload.cpp` überwacht im Verzeichnis-Modus 30 `.slang`-Dateien und lässt `immersion.slang` versehentlich aus (obwohl `scripts/editor_shaders.py` sie mitkompiliert) — siehe [Offene Punkte](/projekt/offene-punkte/).
-- **Bekannte Feinheiten aus WIND-19:** Leichte Treppung am Snell-Rand bei 400 % Vergrößerung, angenäherte Unterwasser-Parallaxe und ungeprüfte extreme Tauchwinkel (Thread 0675).
+- **Bekannte Feinheiten aus WIND-19:** Leichte Treppung am Snell-Rand bei starker Vergrößerung, angenäherte Unterwasser-Parallaxe im Fluss und noch nicht erschöpfend getestete extreme Tauchwinkel (siehe [Offene Punkte](/projekt/offene-punkte/)).

@@ -54,15 +54,15 @@ Die **Wind Engine** ist von Grund auf **agent-first** entworfen:
 <ul class="we-home-points not-content">
   <li>
     <strong>Lebendige Natur &amp; Wasser</strong>
-    <span>100.000+ Grashalme mit Wildblumen, ein 15-km²-Streaming-Ring, ein gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten, 250.000 SPH-Wasserpartikel, Wasserfälle und Unterwasser-Snell-Fenster.</span>
+    <span>100.000+ Grashalme mit Wildblumen, ein 15-km²-Streaming-Ring, ein gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten, 250.000 Partikel-Flachwasser-Elemente (SPH), Wasserfälle und Unterwasser-Snell-Fenster.</span>
   </li>
   <li>
     <strong>Moderne Vulkan-1.3-Grafik</strong>
-    <span>GPU-Meshlets mit Two-Pass-Hi-Z (5,82 Mio. Dreiecke bei &gt;260 FPS), Bindless-4K-Materialien, indirektes Licht (GI), 3-Kaskaden-Schatten (CSM + PCSS), Volumetrik, Bloom, Auto-Exposure, TAA und 4K-Pfad.</span>
+    <span>GPU-Meshlets (kleine Dreiecks-Pakete) mit Two-Pass-Hi-Z-Verdeckungsprüfung (5,82 Mio. Dreiecke bei &gt;260 FPS), Bindless-4K-Materialien, indirektes Licht (GI), 3-Kaskaden-Schatten (CSM + PCSS), Volumetrik, Bloom, Auto-Exposure, zeitliche Kantenglättung (TAA) und 4K-Pfad.</span>
   </li>
   <li>
     <strong>Nachprüfbare Qualität</strong>
-    <span>Kein grüner Unit-Test ersetzt ein echtes Bild: 15 feste 1.800-Frame-Benchmarks, Vulkan-Sync-Validierung, VRAM-Wächter, eingefrorene SHA-256-Abnahmepakete und blinde Doppel-Reviews.</span>
+    <span>Kein grüner Unit-Test ersetzt ein echtes Bild: 15 feste 1.800-Frame-Benchmarks, Vulkan-Sync-Validierung, Grafikspeicher-Wächter (VRAM), eingefrorene SHA-256-Abnahmepakete und blinde Doppel-Reviews. Alle Fachkürzel erklärt das <a href="/projekt/glossar/">Glossar</a>.</span>
   </li>
 </ul>
 
@@ -78,8 +78,8 @@ Die älteren Dateien `README.md`, `docs/human/status.md` und `docs/human/roadmap
 | **Natur & Wind** | 4 Botanik-Archetypen (Gras, Ähren, Klee, 3 Wildblumen), 15-km²-Streaming-Ring (`6,89 MiB` fix), 3D-GPU-Windfeld (`64×64×16`) mit Lee-Windschatten | [Natur, Wiese & Windfeld](/systeme/natur/) |
 | **Wasser & Unterwasser** | See-Optik (Brechung, Kaustik, Beer-Lambert), Watwellen, 250K-GPU-SPH-Stromschnellen, Wasserfall-Vorhänge, Snell-Fenster bei 48,6° | [Wasser, Wasserfall & Unterwasser](/systeme/wasser/) |
 | **Rendering** | 15-stufige Vulkan-1.3-Pipeline: Meshlets + Hi-Z, GI, CSM/PCSS + Kontaktschatten, Froxel-Nebel, Bloom, Auto-Exposure, TAA, AgX | [Vulkan-Render-Pipeline](/rendering/pipeline/) |
-| **Editor & Showcase** | `wind_editor` startet direkt in die 5-Szenen-Galerie (`Showcase`, `Stromschnellen`, `4K-Felsental`, `Unterwasser`, `Editor-Wiese`), inkl. `--headless` & Live-Hot-Reload | [Editor & Showcase-Szenen](/systeme/editor-und-showcase/) |
-| **Tests & Abnahme** | 4 CPU-Presets (ASan/UBSan/TSan), 96 Tool-Tests, `wind_doctor.py`, `wind_eyes.py`, 15 GPU-Benchmarks, `acceptance_bundle.py` | [Tests, Benchmarks & Abnahme](/qualitaet/tests-und-qualitaet/) |
+| **Editor & Showcase** | `wind_editor` startet direkt in die 5-Szenen-Galerie (`Showcase`, `Stromschnellen`, `4K-Felsental`, `Unterwasser`, `Editor-Wiese`), inkl. `--headless`; bei eigenen Szenen zudem Live-Hot-Reload (`--watch`) | [Editor & Showcase-Szenen](/systeme/editor-und-showcase/) |
+| **Tests & Abnahme** | 4 CMake-Presets (per `verify_cpu.py` alle rein auf CPU mit ASan/UBSan/TSan geprüft), 96 Tool-Tests, `wind_doctor.py`, `wind_eyes.py`, 15 GPU-Benchmarks, `acceptance_bundle.py` | [Tests, Benchmarks & Abnahme](/qualitaet/tests-und-qualitaet/) |
 
 ## Empfohlene Lesereihenfolge
 
@@ -130,7 +130,10 @@ flowchart LR
   <HomeCard title="Historie (WIND-1 bis WIND-31)" href="/projekt/historie/" icon="history">
     Chronik aller 38 Pull Requests mit Datum, Ziel und zentralen Meilensteinen aus Git und Thread-Berichten.
   </HomeCard>
-  <HomeCard title="Offene Punkte & Glossar" href="/projekt/offene-punkte/" icon="compass">
-    Bekannte Probleme, knappe Budgets, veraltete Repo-Dokumente und alle Fachbegriffe einfach erklärt.
+  <HomeCard title="Offene Punkte & Schulden" href="/projekt/offene-punkte/" icon="compass">
+    Bekannte Code- und Treiber-Befunde, knappe Budgets, veraltete Repo-Dokumente und offene Fragen.
+  </HomeCard>
+  <HomeCard title="Glossar (A–Z)" href="/projekt/glossar/" icon="layers">
+    Alle Fachbegriffe von AgX bis World-Hash kurz und verständlich in einfacher Sprache erklärt.
   </HomeCard>
 </div>

@@ -30,8 +30,8 @@ Die Wind Engine trennt Tests strikt in **reine CPU-Tests** (laufen ohne GPU und 
 ```mermaid
 flowchart TB
   L1["Schicht 1 · CPU-Verträge & Unit-Tests (CTest, 0 % GPU)\n4 Presets: cpu-only, debug-asan, debug-tsan, release\n+ 96 tests/tools + 23 scripts/test_*.py"]
-  L2["Schicht 2 · Offline-Bilddiagnose & 30-s-Preflight (0 % GPU)\npreflight_visual.py · inspect_diff.py · 18 check_*.py"]
-  L3["Schicht 3 · Live-GPU-Verifikation & Super-Eyes (Offscreen / gamescope)\nwind_doctor.py · wind_eyes.py · 15 verify_*.py · swapchain_smoke.py"]
+  L2["Schicht 2 · Offline-Bilddiagnose & 30-s-Preflight (0 % GPU)\npreflight_visual.py · inspect_diff.py · 19 Beweis-check_*.py"]
+  L3["Schicht 3 · Live-GPU-Verifikation & Super-Eyes (Offscreen / gamescope)\nwind_doctor.py · wind_eyes.py · 13 verify_*.py + 2 wind11_*.py · swapchain_smoke.py"]
   L4["Schicht 4 · 15+ GPU-Benchmarks & 7 CPU-Benchmarks\n1080p nativ (300 Warmup + 1.800 Frames), 0 Heap-Allokationen"]
   L5["Schicht 5 · Eingefrorenes Abnahmepaket & Blindes Dual-Review\nacceptance_bundle.py (SHA-256-Pin) → Reviewer A + Reviewer B"]
 
@@ -54,12 +54,12 @@ flowchart TB
    - `contracts.physics_option` (`test_physics_option.py`): Prüft die optionale statische Erweiterung `WIND_EXTERNAL_PHYSICS_DIR`.
    - `contracts.cpu_links` (`check_cpu.py`): Prüft alle CPU-Archive (`nm -uC`) und Binaries (`ldd`) auf null Grafik-Symbole.
 3. **Modul-Unit-Tests & Null-Allokations-Proben**:
-   - `tests/world` (`world.transactions`, `world.terrain_scene`, `world.cli`), `tests/sim` (9 Suiten inkl. 4 Chunk-Naht-Überquerungen & `sim.robot`), `tests/nature` (7 Basis + ASan `nature.allocations` + 3 Release-Benchmarks), `tests/placement` (16 Basis + ASan + 4 Release inkl. 15-km²-`meadow_ring`), `tests/replay` (6 Suiten inkl. v1→v2-Migration & 2-Prozess-Replay), `tests/editor` (`editor.play_mouse`), `tools/wind_import` (`assets.{meshlets,import,scan,nature,proxy}`), `tests/render` (CPU-Tests `editor.assets`, `editor.robot_import` sowie GPU-Heap-Proben `water_allocations`, `rendercheck_allocations`, `wind_editor_allocations` mit `--wrap=malloc/new`).
+   - `tests/world` (`world.transactions`, `world.terrain_scene`, `world.cli`), `tests/sim` (8 Suiten inkl. 4 Chunk-Naht-Überquerungen & `sim.robot`), `tests/nature` (7 Basis + ASan `nature.allocations` + 3 Release-Benchmarks), `tests/placement` (18 Basis inkl. 15-km²-`placement.meadow_ring` + 1 ASan + 4 Release), `tests/replay` (6 Suiten inkl. v1→v2-Migration & 2-Prozess-Replay), `tests/editor` (`editor.play_mouse`), `tools/wind_import` (`assets.{meshlets,import,scan,nature,proxy}`), `tests/render` (CPU-Tests `editor.assets`, `editor.robot_import` sowie GPU-Heap-Proben `water_allocations`, `rendercheck_allocations`, `wind_editor_allocations` mit `--wrap=malloc/new`).
 4. **Offline-Werkzeugtests (119 Python-Unittests, 0 % GPU)**:
    - **96 Tests** in 15 Dateien unter `tests/tools/` (`python3 -m unittest discover -s tests/tools -v`).
    - **23 Tests** in 4 eigenständigen Skripten (`scripts/test_wind_eyes.py`, `test_headless_window.py`, `test_rapids.py`, `test_immersion.py`).
 5. **GPU-Offscreen- & Swapchain-Tests (immer fensterlos)**:
-   - Standard sind native Offscreen-Läufe (`rendercheck`, `wind_editor --headless`, 15 `verify_*.py`-Suiten).
+   - Standard sind native Offscreen-Läufe (`rendercheck`, `wind_editor --headless`, 13 GPU-`verify_*.py`-Suiten plus `wind11_quality.py` & `wind11_resize.py`).
    - Echte SDL3-/X11-Swapchain-Tests (`swapchain_smoke.py`, `wind11_resize.py`, `verify_gpu.py`) laufen isoliert über `scripts/headless_window.py` in `bwrap` + `gamescope --backend headless`, überwacht durch einen Host-Desktop-Observer (X11 + KWin nach PID).
 
 ---
@@ -77,6 +77,13 @@ Das zentrale Abnahme-Set (`scripts/showcase_review.py`) kombiniert exakt **15 se
 | 13–15 | `underwater-1` .. `underwater-3` | `bench_underwater.py` (`examples/water/underwater.json`) | 1080p, `4× MSAA`, TAA | Tiefer See (537-kg-Kugel, Snell-Fenster/TIR, versenkter Fels); Wasser `<= 1,0 ms`, alle Einzelbudgets + `heap == 0` |
 
 ### Verbindliche Phase-0-Grenzen (alle 1080p-Läufe & Latenz-Benchmarks)
+
+<Screenshot
+  src="diagrams/gpu-pass-budgets.svg"
+  alt="Balkendiagramm aller Phase-0-GPU-Pass-Budgets bei 1080p im Vergleich zur 8,0-ms-Gesamtgrenze"
+  caption="Übersicht der harten 1080p-Pass-Budgets auf der Ziel-GPU (NVIDIA GeForce RTX 4070 Ti): Alle aktiven Teilpässe müssen zusammen innerhalb von 8,0 ms P95 bleiben; beim Post-Processing gelten P50 (0,70 ms) und P95 (1,10 ms) gleichzeitig."
+  source="docs-site/scripts/generate_diagrams.py (nach docs/agents/fidelity-and-benchmarks.md & scripts/post_budget.py)"
+/>
 
 | Kennzahl / Pass | Aktuelle Grenze | Quelle im Code |
 | --- | --- | --- |
@@ -125,7 +132,7 @@ Jede sichtbare Änderung muss vier Dinge beweisen (`docs/agents/anti-friction-ru
 - **`scripts/preflight_visual.py` (30-s-Gate)**: Offline-Check ohne GPU *vor* jedem langen Benchmark. Prüft Sichtbarkeit von Objekt-IDs (`--require-id`), tatsächliche Bewegung (`--motion`), gültige Tiefenwerte und ImGui-Text-Abschneiden (`--layout layout.json`).
 - **`scripts/wind_eyes.py` (Agent Super-Eyes)**: Erzeugt in einem Befehl vier Diagnose-Tafeln aus 8 Offscreen-Läufen: `adversarial_orbit.png` (8 Stress-Kameras inkl. 5 mm über Wasser und unter Wasser), `loupe_sheet.png` (4×-Pixel-Lupe auf Kontaktkanten), `xray_sheet.png` (6 Kanäle + optionale Referenz) und `shimmer_map.png` (16-Frame-1-mm-Flimmerkarte). Mit `--shimmer-gate` erzwingt es harte TAA-Flimmer- und Ghosting-Schwellen.
 - **`scripts/acceptance_bundle.py`**:
-  - `--label NAME [--resume]`: Führt die Phasen mit Journal (`.NAME.phases.json`) aus, archiviert Git-Stand, Binaries, Nachweise und Benchmarks, berechnet alle SHA-256-Hashes (`bundle.json` + `bundle.sha256`) und setzt alles auf schreibgeschützt (`0o555`).
+  - `--label NAME [--resume]`: Führt die Phasen mit Journal (`.NAME.phases.json`) aus, archiviert Git-Stand, Binaries, Nachweise und Benchmarks, berechnet alle SHA-256-Hashes (`bundle.json` + `bundle.sha256`) und entfernt alle Schreibrechte über `st_mode & 0o555` (Dateien `0o444`, Verzeichnisse/Binaries `0o555`).
   - `--verify BUNDLE.JSON --sha256 PIN`: Offline-Prüfung aller Dateihashes, Domain-Nachrechnungen und Invarianten (0 % GPU).
   - `--compare OLD NEW`: Vergleicht zwei Pakete bis auf einzelne geänderte PNG-Pixel.
   - `--handoff BUNDLE.JSON --sha256 PIN`: Erzeugt den verbindlichen Markdown-Übergabebericht (für reine `REVIEW_ONLY`-Pakete aus `--showcase-review` gesperrt).
@@ -151,7 +158,8 @@ ctest --preset cpu-only -j 4 --output-on-failure
 
 # 3. Alle 96 Offline-Tool-Tests + 23 Skript-Tests (0 % GPU)
 python3 -m unittest discover -s tests/tools -v
-python3 -B scripts/test_wind_eyes.py && python3 -B scripts/test_headless_window.py
+python3 -B scripts/test_wind_eyes.py && python3 -B scripts/test_headless_window.py \
+  && python3 -B scripts/test_rapids.py && python3 -B scripts/test_immersion.py
 
 # 4. Release-Build + Vulkan-Gesundheitsprüfung (exklusiver GPU-Lock)
 cmake --preset release && cmake --build --preset release -j 12

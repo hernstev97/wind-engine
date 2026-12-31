@@ -16,7 +16,7 @@ import Screenshot from '../../../components/Screenshot.astro';
 Terrain in der Wind Engine besteht aus zwei sauber getrennten Hälften:
 
 1. **Geometrie & Feuchtigkeit auf der CPU (`world_core`):** Aus Pinselstrichen (`terrain.stroke`), Seen (`lake`) und Wegen (`path`) entstehen vier nahtfreie Dreiecksnetze (`TerrainChunkMesh`). Über einen 1-Zellen-Überlappungsrand (**Halo**) stimmen Positionen und Normalen an den Chunk-Grenzen `X = 0` und `Y = 0` bitgenau überein.
-2. **Triplanares 4K-Boden-Blending auf der GPU (`render_vk`, WIND-3 & WIND-21):** Anstatt eine einzige Textur platt von oben auf den Boden zu spannen (was an steilen Klippen sofort häßlich streckt), projiziert der Shader vier hochauflösende 4K-CC0-Materialien aus allen drei Raumrichtungen (**Triplanar-Mapping**). Übergänge zwischen Waldboden, Moosfels, Flusskies und steinigen Pfaden werden nicht linear verwischt, sondern über echte 4K-Höhenkarten (**Displacement Maps**) ausgespielt: Steinkuppen ragen scharf heraus, während Moos und Erde zuerst die Fugen füllen.
+2. **Triplanares 4K-Boden-Blending auf der GPU (`render_vk`, WIND-3 & WIND-21):** Anstatt eine einzige Textur platt von oben auf den Boden zu spannen (was an steilen Klippen sofort hässlich streckt), projiziert der Shader vier hochauflösende 4K-CC0-Materialien aus allen drei Raumrichtungen (**Triplanar-Mapping**). Übergänge zwischen Waldboden, Moosfels, Flusskies und steinigen Pfaden werden nicht linear verwischt, sondern über echte 4K-Höhenkarten (**Displacement Maps**) ausgespielt: Steinkuppen ragen scharf heraus, während Moos und Erde zuerst die Fugen füllen.
 
 <div class="we-compare">
   <Screenshot
@@ -41,7 +41,7 @@ Terrain in der Wind Engine besteht aus zwei sauber getrennten Hälften:
   - `generator == 2`: `250 mm` (0,25 m) Zellabstand → `128×128` Zellen, `16.641` Vertices, `32.768` Dreiecke pro Chunk (`131.072` Dreiecke gesamt).
 - **Drei Pinsel-Profile für `terrain.stroke`:**
   - `plain`: weicher (`smoothstep`) oder linearer Hügel/Senke.
-  - `crater`: nur absenkend (`delta_mm < 0`), formt eine Senke mit leicht aufgeworfenem Kraterrand (`-0,18` Randwulst bei `t = 0,22`).
+  - `crater`: nur absenkend (`delta_mm < 0`), formt eine Senke mit leicht aufgeworfenem Kraterrand (`-0,18` Randwulst bei 78 % des Radius, also `t = 0,22` mit `t = 1 - r/R`).
   - `ridge`: addiert 3-Oktaven-Rauschen mit Welt-`seed` für zerklüftete Bergrücken.
 - **Gezogene Striche (`trail_mm`):** Vor dem Anwenden der Höhe wird pro Gitterpunkt der **kürzeste Abstand zu allen Strichsegmenten** berechnet — ein Hin- und Herfahren mit dem Pinsel schaukelt die Höhe daher nicht doppelt auf.
 - **Verbundene Uferfeuchte (`ShoreGraph`):** Eine Union-Find-Komponentenanalyse über Dreieckskanten und verschweißte Chunk-Nähte sorgt dafür, dass nur Bodenstellen feucht werden, die direkt mit einer echten gefluteten Wasserfläche verbunden sind. Eine tiefe trockene Mulde hinter einem Hügel bleibt trocken!
@@ -61,7 +61,7 @@ Terrain in der Wind Engine besteht aus zwei sauber getrennten Hälften:
 flowchart LR
   OP["terrain.stroke / lake / path"] --> PATCH["Patch (cells+3)²\nGanzzahl-mm + Halo"]
   PATCH --> MESH["TerrainChunkMesh\nDreiecke + material_id (1=Boden, 2=Weg)\n+ ShoreSample + WaterVertex"]
-  MESH --> GPU["render_vk::Geometry\nVertex-Upload (nur bei neuer Revision)"]
+  MESH --> GPU["engine/render_vk/src/geometry.cpp\nVertex-Upload (nur bei neuer Revision)"]
   PACK["4K Ground Pack (CC0)\n4× Albedo/Normal (13 Mips)\n+ 3× R8 Displacement (13 Mips)"] --> SHADER["ground_blend.slang\nTriplanar pow(|n|,5) + Anti-Tiling\n+ reliefMix + Ufernässe + Pinselring"]
   GPU --> SHADER
 ```
@@ -75,7 +75,7 @@ Wenn das 4K-Ground-Pack geladen ist (Standard nach `scripts/setup_pbr.py --group
 | `0` | `ganges_river_pebbles` (+ `disp.r8`) | `1,48 m` / `1,35 m` / `1,32 m` | Flussbett, untergetauchter Seeboden, fleckiger Wegkies |
 | `1` | `mossy_rock` (+ `disp.r8`) | `3,35 m` / `3,15 m` (Flussufer) | Steile Hänge, Felsbänke, bemooste Böschungen |
 | `2` | `forest_floor` (+ `disp.r8`) | `2,65 m` | Wiesenboden, Humus, Waldboden (geteilt mit Graswurzeln!) |
-| `3` | `stony_dirt_path` (geteilt mit WIND-2-Pack) | `2,05 m` | Wegkern, steinige Erde (`-172 MiB` VRAM durch Sharing) |
+| `3` | `stony_dirt_path` (geteilt mit WIND-2-Pack) | `2,05 m` | Wegkern, steinige Erde (`~171 MiB` rohe Texturdaten gespart durch Sharing) |
 
 - **Triplanar-Gewichte:** `pow(abs(normal), 5.0)`, schmale Anteile werden mit `smoothstep(0.025, 0.085, w)` sauber ausgeblendet (spart Texturabgriffe auf flachen Böden). Mit `--no-triplanar` schaltet der Shader zum Gegenbeweis auf reine Z-Projektion `(0, 0, 1)` um.
 - **Anti-Tiling:** Weicher 2-Frequenz-Domain-Warp (`groundMacroWarp`, Amplitude `0,16`) kombiniert mit einer gedrehten `0,29×`-Makro-Helligkeitsmodulation (`lerp(0.82, 1.20)` bei Mip `+3.0`).

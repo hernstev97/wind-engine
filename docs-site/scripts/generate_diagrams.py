@@ -157,7 +157,7 @@ def make_render_pipeline() -> str:
         ("5. Schatten-Atlas", ["3× 2048² D32_SFLOAT", "Terrain, Felsen LOD2,", "Gras (shadowMain)"], AMBER),
         ("6. Spiegel & Luft", ["Planare Spiegelung", "384² Luft-Hemisphäre", "(Snell-Fenster)"], AMBER),
         ("7. Opake Szene", ["6 MRTs (HDR+ID+G-Buf)", "Felsen Pass 1 +", "Hi-Z Reduce + Pass 2"], GREEN),
-        ("8. Compute-Gras", ["2 Indirect Draws:", "25 Vtx Primär +", "160 Vtx Detail (<20 m)"], GREEN),
+        ("8. Compute-Gras", ["1 Indirect Call (2 Draws):", "25 Vtx Primär +", "160 Vtx Detail (<20 m)"], GREEN),
         ("9. Wasser-Snapshot", ["MSAA-Resolve / Kopie", "direct, indirect, depth", "für Brechung"], BLUE),
         ("10. Wasser & Gischt", ["waterMain + Wasserfall", "Tropfen + mistMain", "Snell / TIR Unterwasser"], BLUE),
         ("11. GTAO", ["gtaoMain (16 / 80 Taps)", "Normalen-Packung", "gtao.slang"], PURPLE),
@@ -503,13 +503,13 @@ def make_meshlet_hiz_culling() -> str:
         box(28, 80, 178, 96, "1. Meshlet-Cluster", [
             "WM01 Binärformat:",
             "≤ 64 Vertices / ≤ 124 Tri",
-            "Bounding-Sphere +",
-            "Normalen-Kegel (48 B)"
+            "Sphere + Kegel (40 B;",
+            "GPU-Candidate: 48 B)"
         ], accent=CYAN),
         f'<line x1="206" y1="128" x2="230" y2="128" stroke="{MUTED}" stroke-width="1.8" marker-end="url(#arr)"/>',
         box(232, 80, 210, 96, "2. Pass 1: classifyClusters", [
             "① LOD nach Pixelgröße (0..2)",
-            "② Frustum (+ 2 Px Rand)",
+            "② Frustum (+ 1 Px Rand)",
             "③ Backface-Normalenkegel",
             "④ Vorframe-Hi-Z-Tiefentest"
         ], accent=BLUE),
@@ -618,7 +618,7 @@ def make_heightmap_ground_blending() -> str:
             "1: mossy_rock",
             "2: forest_floor",
             "3: stony_dirt_path",
-            "(geteilt: -172 MiB VRAM)"
+            "(geteilt: ~171 MiB VRAM)"
         ], accent=AMBER),
         box(672, 242, 200, 126, "4. Wurzel-Harmonisierung", [
             "ground_root.slang teilt",
@@ -753,10 +753,10 @@ def make_command_undo_history() -> str:
         f'<line x1="478" y1="149" x2="500" y2="149" stroke="{MUTED}" stroke-width="1.5" marker-end="url(#arr)"/>',
         box(502, 118, 128, 62, "Rev 4 · undo-1", ["undo", "cursor: 3 → 2"], fill=PANEL2, accent=AMBER, title_size=11, line_size=10),
         f'<line x1="630" y1="149" x2="652" y2="149" stroke="{MUTED}" stroke-width="1.5" marker-end="url(#arr)"/>',
-        box(654, 118, 198, 62, "Rev 5 · bridge-1 (neu)", ["place (timber-bridge)", "aktiv (Idx 2) · Redo-Zweig weg"], fill=PANEL2, accent=CYAN, title_size=11, line_size=10),
+        box(654, 118, 198, 62, "Rev 5 · rock-1 (neu)", ["place (rock)", "aktiv (Idx 2) · Redo-Zweig weg"], fill=PANEL2, accent=CYAN, title_size=11, line_size=10),
 
         # Cursor-Pfeil & Hash-Hinweis
-        f'<text x="46" y="212" font-size="11.5" fill="{GREEN}">Aktiver Weltzustand (effective): [stroke-1, lake-1, bridge-1]</text>',
+        f'<text x="46" y="212" font-size="11.5" fill="{GREEN}">Aktiver Weltzustand (effective): [stroke-1, lake-1, rock-1]</text>',
         f'<text x="46" y="232" font-size="11" fill="{MUTED}">ID „path-1“ bleibt im ID-Set dauerhaft gesperrt (DUPLICATE_ID). Undo nach Rev 5 liefert wieder exakt denselben world_hash wie nach Rev 2.</text>',
 
         # Unten 3 Garantien
@@ -878,7 +878,7 @@ def make_sph_water_pipeline() -> str:
         # Zeile 2: Oberflaeche, Schaum & Wasserfall-Vorhaenge
         f'<rect x="28" y="220" width="844" height="148" rx="10" fill="{PANEL}" stroke="{CYAN}" stroke-width="1.5"/>',
         f'<text x="46" y="244" font-size="12.5" font-weight="620" fill="{CYAN}">B. Oberflächen-Rekonstruktion, Schaum-Advektion &amp; Ballistische Vorhänge (einmal pro Frame)</text>',
-        box(46, 258, 186, 94, "6. Feld & Nässe", ["sphGather → sphBlur", "(25-Tap) → sphSurface", "9 Ebenen: 1-cm-Nässe-", "Historie & Abtrocknen"], fill=PANEL2, accent=CYAN, title_size=11, line_size=10),
+        box(46, 258, 186, 94, "6. Feld & Nässe", ["sphGather → sphBlur", "(25-Tap) → sphSurface", "1 Basis + 8 Nässe-Ebenen", "(32 cm Band & Trocknen)"], fill=PANEL2, accent=CYAN, title_size=11, line_size=10),
         f'<line x1="232" y1="305" x2="254" y2="305" stroke="{MUTED}" stroke-width="1.5" marker-end="url(#arr)"/>',
         box(256, 258, 194, 94, "7. Schaum & Sediment", ["sphTransport → sphDetail", "Semi-Lagrange-Advektion", "3 phasenversetzte UV-Charts", "(kein Kachel-Rutschen)"], fill=PANEL2, accent=GREEN, title_size=11, line_size=10),
         f'<line x1="450" y1="305" x2="472" y2="305" stroke="{MUTED}" stroke-width="1.5" marker-end="url(#arr)"/>',
@@ -930,6 +930,143 @@ def make_acceptance_workflow() -> str:
     return svg_wrap(900, 398, "Abnahme- und Cross-Review-Ablauf", "\n".join(body))
 
 
+def make_save_replay_camera() -> str:
+    body = [
+        header(
+            "SavePackage (v1 → v2), ReplayTape & CameraRigSync (replay_core)",
+            "Prüfsummengesichertes JSON (FNV-1a64 + SHA-256 · max. 8 MiB) · 0 Heap-Allokationen beim Abspielen"
+        ),
+        box(28, 78, 258, 140, "1. SavePackage (v1 → v2)", [
+            "• Migration v1 → v2 erhält Undo/Redo",
+            "• IEEE-754-32-Bit-Wörter (auch -0.0)",
+            "• max. 128 Körper · 100.000 Spuren",
+            "• max. 128 Bohlenbrüche (eindeutig)",
+            "• Prüft FNV-1a64 + SHA-256 über",
+            "  kanonisches JSON (mit \\n)"
+        ], accent=GREEN),
+        f'<line x1="286" y1="148" x2="318" y2="148" stroke="{MUTED}" stroke-width="1.8" marker-end="url(#arr)"/>',
+        box(320, 78, 260, 140, "2. ReplayTape & Playback", [
+            "• Verankert Startwelt über world_hash",
+            "  + start_scene_sha256 (inkl. Redo-Ast)",
+            "• Bis 65.536 TickEvents (monoton)",
+            "• prepare() validiert vorab auf Kopie",
+            "• Playback::next(): 0 Allokationen,",
+            "  hält input_bits & liefert Snapshots"
+        ], accent=CYAN),
+        f'<line x1="580" y1="148" x2="612" y2="148" stroke="{MUTED}" stroke-width="1.8" marker-end="url(#arr)"/>',
+        box(614, 78, 258, 140, "3. CameraRigSync (60 Hz)", [
+            "• Exakte Integer-Nanosekunden:",
+            "  tick × 10⁹ / 60 (0 Zeitdrift)",
+            "• 3 synchronisierte Posen (Z-up):",
+            "  player (55°), observer (48°),",
+            "  overview (106°, volle ±32 m Welt)",
+            "• Export: capture_views & manifest"
+        ], accent=BLUE),
+
+        # Untere Leiste: F9-Sofort-Repro im Editor
+        f'<rect x="28" y="240" width="844" height="106" rx="10" fill="{PANEL}" stroke="{AMBER}" stroke-width="1.4"/>',
+        f'<text x="46" y="266" font-size="13" font-weight="620" fill="{AMBER}">Host-Schicht im Editor: Sofort-Repro per F9 (tools/capture/repro.cpp)</text>',
+        box(46, 278, 250, 54, "Taste F9 im Play-Modus", [
+            "Sichert Welt, Kamera & Material-",
+            "Flags um den aktuellen motion_tick"
+        ], fill=PANEL2, accent=AMBER, title_size=11, line_size=10),
+        f'<line x1="296" y1="305" x2="324" y2="305" stroke="{AMBER}" stroke-width="1.6" marker-end="url(#arr-amber)"/>',
+        box(326, 278, 260, 54, "CPU-Nachsimulation (±30 Ticks)", [
+            "Roboter: bit-identisch (sonst REPRO_FAILED)",
+            "Kugel: diagnose_contacts() + Stichproben"
+        ], fill=PANEL2, accent=CYAN, title_size=11, line_size=10),
+        f'<line x1="586" y1="305" x2="614" y2="305" stroke="{AMBER}" stroke-width="1.6" marker-end="url(#arr-amber)"/>',
+        box(616, 278, 238, 54, "Atomare Datei runs/repro-*.json", [
+            "In < 5 s rein auf CPU nachspielbar",
+            "(ohne GPU, ideal für Fehleranalysen)"
+        ], fill=PANEL2, accent=GREEN, title_size=11, line_size=10),
+    ]
+    return svg_wrap(900, 366, "SavePackage, ReplayTape, CameraRigSync und F9-Repro", "\n".join(body))
+
+
+def make_platform_ipc_isolation() -> str:
+    body = [
+        header(
+            "Linux-Plattformschicht: GPU-Lock, Unix-IPC, Watcher & Headless-Isolation",
+            "platform_pc ohne Grafik-SDK · 1 GPU-Prozess pro Maschine · 0 Desktop-Fenster bei Agenten-Tests"
+        ),
+        # 4 Karten in 2x2
+        box(28, 76, 412, 134, "1. Exklusiver GPU-Lock (platform::GpuLock)", [
+            "• Datei: /tmp/wind-engine-gpu.lock (O_NOFOLLOW, st_nlink == 1)",
+            "• flock(LOCK_EX | LOCK_NB): 2. Prozess bricht sofort ab",
+            "  → Exit-Code 5 (GPU_BUSY) · Datei wird nie gelöscht (Inode fix)",
+            "• Editor GPU-Pause: erst renderer.shutdown(), dann Lock frei",
+            "• Während Pause läuft die UI rein auf CPU (software.cpp)"
+        ], accent=CORAL),
+        box(460, 76, 412, 134, "2. Lokales IPC (platform::Channel & SocketPath)", [
+            "• AF_UNIX + SOCK_SEQPACKET (max. 64 KiB Paket, chmod 0600)",
+            "• SO_PEERCRED & lstat: nur derselbe Linux-Benutzer darf senden",
+            "• Lange Pfade (≥ 108 B): /proc/self/fd/<fd>/<name> (ohne chdir)",
+            "• Bis zu 4 Pakete/Frame · 2 s Peer-Timeout · CAS (--if-revision)",
+            "• worldctl --ipc <sock> status | apply"
+        ], accent=CYAN),
+        box(28, 226, 412, 134, "3. Hot-Reload-Watcher (platform::Watcher)", [
+            "• Linux inotify auf Elternordner (IN_ONLYDIR)",
+            "  → überlebt atomares Umbenennen (temp + fsync + rename)",
+            "• Gedeckelt auf 4 × 16 KiB/Frame (schützt UI vor Event-Flut)",
+            "• Hintergrund-Job<Result> kompiliert Shader/Assets off-thread",
+            "• Aktiv bei eigenen Szenen (--watch); blockiert bei GPU-Pause"
+        ], accent=AMBER),
+        box(460, 226, 412, 134, "4. Fensterlose Isolation (scripts/headless_window.py)", [
+            "• Offscreen (--headless): kein SDL, kein Display, direkter Readback",
+            "• Swapchain-Tests: bubblewrap (--unshare-net, eigene /tmp/.X11-unix)",
+            "  + gamescope --backend headless (Lavapipe Compositor, echte GPU)",
+            "• Host-Desktop-Wächter (X11 + KWin nach PID):",
+            "  bricht sofort ab, sobald auch nur 1 Fenster am Desktop erscheint"
+        ], accent=GREEN),
+    ]
+    return svg_wrap(900, 380, "Linux-Plattformschicht, IPC, Watcher und Headless-Isolation", "\n".join(body))
+
+
+def make_gpu_pass_budgets() -> str:
+    # Horizontales Balkendiagramm der 1080p Phase-0 GPU-Pass-Budgets gegen die 8,0-ms-Gesamtgrenze
+    bars = [
+        ("Gesamt-GPU-Budget (P95, 1080p nativ)", 8.0, 8.0, CORAL, "≤ 8,00 ms (Ziel ≥ 100 FPS)"),
+        ("Wasser · 250K SPH Stromschnellen", 3.5, 8.0, BLUE, "≤ 3,50 ms (64K: 1,2 · 128K: 2,0)"),
+        ("Opake Szene (Terrain, Felsen, Roboter)", 1.8, 8.0, GREEN, "≤ 1,80 ms (Regressions-Limit)"),
+        ("Compute-Gras (grassCull + grassDraw)", 1.8, 8.0, GREEN, "≤ 1,80 ms (>100k Halme)"),
+        ("Schatten-Atlas (+ Kontaktschatten)", 1.2, 8.0, AMBER, "≤ 1,10 ms Atlas / ≤ 1,20 ms ges."),
+        ("Diffuse Global Illumination (GI)", 1.2, 8.0, PURPLE, "≤ 1,20 ms (128×128×64 Voxel)"),
+        ("Post-Processing (P95 / P50 Doppel-Gate)", 1.1, 8.0, CORAL, "P50 ≤ 0,70 ms UND P95 ≤ 1,10 ms"),
+        ("Wasser · Statischer See (WIND-9/19)", 1.0, 8.0, CYAN, "≤ 1,00 ms (Spiegel + Brechung)"),
+        ("Volumetrischer Nebel (160×90×48 Froxel)", 0.8, 8.0, PURPLE, "≤ 0,80 ms (Bilanz ≤ 10⁻⁸ ms)"),
+        ("Upload + Compute-Culling", 0.6, 8.0, CYAN, "≤ 0,60 ms (cull + grass_cull)"),
+    ]
+    body = [
+        header(
+            "Phase-0 GPU-Pass-Budgets bei 1080p (NVIDIA RTX 4070 Ti)",
+            "Alle 15 Showcase-Review-Läufe: 300 Warmup + 1.800 Frames · Frame P99 ≤ 16,67 ms · 0 Heap-Allokationen"
+        ),
+        f'<rect x="28" y="76" width="844" height="334" rx="10" fill="{PANEL}" stroke="{BORDER}"/>',
+    ]
+    x_bar = 328
+    max_w = 340
+    # 8.0 ms Referenzlinie + Skala
+    for ms in (0, 2, 4, 6, 8):
+        gx = x_bar + (ms / 8.0) * max_w
+        body.append(f'<line x1="{gx}" y1="92" x2="{gx}" y2="390" stroke="{BORDER}" stroke-width="1" stroke-dasharray="3 3"/>')
+        body.append(f'<text x="{gx}" y="404" text-anchor="middle" font-size="10" font-family="{MONO}" fill="{MUTED}">{ms} ms</text>')
+
+    y = 100
+    for label, val, cap, color, note in bars:
+        bw = (val / cap) * max_w
+        body.append(f'<text x="316" y="{y + 14}" text-anchor="end" font-size="11.2" fill="{TEXT}">{escape(label)}</text>')
+        body.append(f'<rect x="{x_bar}" y="{y + 2}" width="{bw:.1f}" height="16" rx="4" fill="{color}" fill-opacity="0.82"/>')
+        if "Post-Processing" in label:
+            # Markiere P50 = 0.70 ms innerhalb des 1.10-ms-Balkens
+            p50_x = x_bar + (0.7 / cap) * max_w
+            body.append(f'<line x1="{p50_x:.1f}" y1="{y}" x2="{p50_x:.1f}" y2="{y + 20}" stroke="{TEXT}" stroke-width="1.8"/>')
+        body.append(f'<text x="{x_bar + max_w + 14}" y="{y + 14}" font-size="10.5" fill="{MUTED}">{escape(note)}</text>')
+        y += 29
+
+    return svg_wrap(900, 428, "Phase-0 GPU-Pass-Budgets bei 1080p", "\n".join(body))
+
+
 DIAGRAMS = {
     "coordinate-system.svg": make_coordinate_system,
     "render-pipeline.svg": make_render_pipeline,
@@ -945,6 +1082,9 @@ DIAGRAMS = {
     "unit07-kinematics.svg": make_unit07_kinematics,
     "sph-water-pipeline.svg": make_sph_water_pipeline,
     "acceptance-workflow.svg": make_acceptance_workflow,
+    "save-replay-camera.svg": make_save_replay_camera,
+    "platform-ipc-isolation.svg": make_platform_ipc_isolation,
+    "gpu-pass-budgets.svg": make_gpu_pass_budgets,
 }
 
 

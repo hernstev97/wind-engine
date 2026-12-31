@@ -112,5 +112,5 @@ flowchart LR
 - **Triplanar-Mapping**: Textur-Projektion aus allen drei Raumrichtungen (X, Y, Z) gemischt nach Oberflächen-Normale. Verhindert verzerrte Texturen an steilen Felswänden und funktioniert später direkt auf 3D-Voxel-Höhlen (`ground_blend.slang`).
 - **VMA (*Vulkan Memory Allocator*)**: Bewährte C++-Bibliothek, die große GPU-Speicherblöcke effizient in kleine Puffer und Texturen aufteilt; in der Wind Engine vom 4-GiB-`Budget`-Wächter umschlossen (`budget.cpp`).
 - **VRAM (*Video RAM*)**: Der schnelle Arbeitsspeicher direkt auf der Grafikkarte (Phase-0-Limit: max. `4 GiB` genutzt, mindestens `1 GiB` freie Reserve).
-- **Voxel (*Volumetric Pixel*)**: Ein 3D-Gitterwürfel — in der Wind Engine aktiv im `128×128×64`-GI-Sondengitter (`probes.cpp`) und im `128×128×32`-Windhindernis-Gitter (`wind_field.cpp`).
+- **Voxel (*Volumetric Pixel*)**: Ein 3D-Gitterwürfel — in der Wind Engine aktiv im `128×128×64`-GI-Sondengitter (`probes.cpp`) und im `128×128×32`-Windhindernis-Gitter (`wind_field.hpp` / `wind_field.cpp`).
 - **World-Hash**: Der eindeutige `fnv1a64:...`-Fingerabdruck des aktuellen Weltzustands (Generator, Seed, Tick und aktive Befehle bis zum Undo-Cursor). Zwei Läufe mit identischem `world_hash` beschreiben dieselbe Welt (`world_core`).

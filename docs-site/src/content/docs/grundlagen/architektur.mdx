@@ -60,12 +60,15 @@ flowchart TB
     render_vk -.->|"privat"| wind_assets
     wind_live_assets --> world_core
     wind_live_assets --> sim_core
-    wind_live_assets --> wind_assets
+    wind_live_assets -.->|"privat"| wind_assets
     wind_capture --> render_vk
     wind_capture --> placement_core
-    wind_capture --> sim_core
-    wind_capture --> wind_live_assets
+    wind_capture -.->|"privat"| sim_core
+    wind_capture -.->|"privat"| wind_assets
+    wind_capture -.->|"privat"| wind_live_assets
     rendercheck --> wind_capture
+    rendercheck -.->|"privat"| sim_core
+    rendercheck -.->|"privat"| wind_live_assets
     wind_editor --> wind_capture
   end
 ```
@@ -82,7 +85,7 @@ flowchart TB
 | `engine/common` | `engine/common/` | Header | Interne Hilfen: `Failure`-Exception (nur privat innerhalb eines Moduls) und `Fingerprint` (FNV-1a 64-Bit) |
 | `wind_assets` | `engine/assets/` | CPU-Lib | Compile-Time-SHA-256-Pins für 4K-PBR-Scans, 98-Ebenen-`RockProxy` (konvexe Hülle), deterministisches `WM01`-Meshlet-Clustering (64 Vertices / 124 Dreiecke) |
 | `platform_pc` | `engine/platform_pc/` | Linux-Lib | Exklusiver `/tmp/wind-engine-gpu.lock`, `AF_UNIX` `SOCK_SEQPACKET` IPC-Server (`Channel` + `SocketPath` für lange Worktree-Pfade), `inotify`-`Watcher` |
-| `render_vk` | `engine/render_vk/` | Vulkan-Lib | Komplette Vulkan-1.3-Render-Pipeline (2 Frames-in-Flight, VMA + 4-GiB-VRAM-Wächter, 33 Slang-Shader + 15 SPH-Compute-Kernel, Live-Shader-Reload) |
+| `render_vk` | `engine/render_vk/` | Vulkan-Lib | Komplette Vulkan-1.3-Render-Pipeline (2 Frames-in-Flight, VMA + 4-GiB-VRAM-Wächter, 33 Slang-Dateien mit 48 kompilierten Einstiegspunkten: 33 reloadbar + 15 SPH-Kernel, Live-Shader-Reload) |
 | `wind_live_assets` | `tools/capture/` | CPU-Lib | Lädt und prüft `unit-07.glb` (210 Teile, 23 Pivots `<0,001 mm`) sowie Live-glTF-Marker strikt ohne Vulkan-Zugriff |
 | `wind_capture` | `tools/capture/` | App-Lib | Gemeinsame Laufzeit von Editor und `rendercheck`: `Session`, `Playback`, `Reach` (Flusscanyon), `Reloads`, `Script`, `Video` (FFmpeg), `Benchmark`, `Repro` (`F9`) |
 | `worldctl` | `tools/worldctl/` | CPU-CLI | Offline-Weltbearbeitung (`schema`, `validate`, `apply`, `inspect`, `replay`) und Live-IPC-Client (`--ipc <sock>`) |
@@ -133,16 +136,16 @@ Die Wind Engine setzt bewusst auf **einfaches, vorhersagbares Threading ohne ver
 
 ### 1. Null Heap-Allokationen im laufenden Frame („Zero Steady-State Allocs“)
 Dynamische Speicheranforderungen (`malloc`, `new`) während eines laufenden Simulations- oder Render-Frames erzeugen unberechenbare Ruckler. Die Wind Engine verhindert sie systematisch:
-- **`sim_core`:** Ein eigener `thread_local`-PMR-Pool (`32 KiB` `monotonic_buffer_resource` + `unsynchronized_pool_resource`) und ein fester Jolt-`TempAllocatorImpl` (`4 MiB + Constraints`) fangen interne Jolt-Anforderungen ab (`engine/sim_core/src/simulation.cpp`).
+- **`sim_core`:** Jede `Simulation::Impl`-Instanz hält einen eigenen **PMR-Pool** (*Polymorphic Memory Resource*, ein vorreservierter `32 KiB`-Speicherblock mit `monotonic_buffer_resource` + `unsynchronized_pool_resource`), der während eines Schritts über einen `thread_local`-Zeiger für Jolt aktiv geschaltet wird, plus einen festen Jolt-`TempAllocatorImpl` (`4 MiB + Constraints`, `engine/sim_core/src/simulation.cpp`).
 - **`nature_sim` & `placement_core`:** Alle Gitter (`Meadow`, `ShallowWater`, `LakeWaveField`, `MeadowStreamingRing`, `WindShelterGrid`) reservieren ihren Speicher einmalig in `reset()`/`init()`. Im laufenden Tick passieren **0 Allokationen**.
-- **Automatischer Nachweis:** Spezielle Test-Binaries (`robot_tests`, `water_allocations`, `rendercheck_allocations`, `wind_editor_allocations`) überschreiben per Linker-Flag `--wrap=malloc/calloc/realloc/.../_Znwm/...` die Standard-Allokatoren und verlangen `steady_calls == 0` nach dem Warmup (`tests/render/CMakeLists.txt`).
+- **Automatischer Nachweis:** Spezielle Test-Binaries (`robot_tests` in `engine/sim_core/CMakeLists.txt` sowie `water_allocations`, `rendercheck_allocations` und `wind_editor_allocations` in `tests/render/CMakeLists.txt`) überschreiben per Linker-Flag `--wrap=malloc/calloc/realloc/.../_Znwm/...` die Standard-Allokatoren und verlangen `steady_calls == 0` nach dem Warmup.
 
 ### 2. GPU-Speicher (VMA) und harter 4-GiB-VRAM-Wächter
 Sämtlicher GPU-Speicher läuft über die **Vulkan Memory Allocator**-Bibliothek (`VMA v3.5.0`) mit eigener Speicher-Buchhaltung (`engine/render_vk/src/budget.cpp`):
 - **Harte Obergrenze:** Maximal **4 GiB (`4096 MiB`)** lokaler Videospeicher (`max_local_bytes`).
 - **Pflicht-Reserve:** Mindestens **1 GiB (`1024 MiB`)** freier Puffer auf dem primären Grafikspeicher-Heap (`reserve_bytes`), gemessen über `VK_EXT_memory_budget`.
 - **Fail-Fast bei Speichermangel (Exit-Code `4`):** Überschreitet eine Zuteilung das Limit oder meldet Vulkan `VK_ERROR_OUT_OF_DEVICE_MEMORY`, bricht `Budget::check_result` sofort mit `VRAM_CAP` / `OUT_OF_MEMORY` (Exit `4`) ab — es wird niemals mit halbfertigen Ressourcen weitergezeichnet oder gebenchmarkt.
-- **Speicher-Sharing:** Große 4K-Textursätze (z. B. `stony_dirt_path`, `forest_floor`, `mossy_rock`, `ganges_river_pebbles`) werden zwischen Terrain, Klippen und Fluss geteilt (allein das Teilen von `stony_dirt_path` sparte in WIND-21 rund **172 MiB VRAM**).
+- **Speicher-Sharing:** Große 4K-Textursätze (z. B. `stony_dirt_path`, `forest_floor`, `mossy_rock`, `ganges_river_pebbles`) werden zwischen Terrain, Klippen und Fluss geteilt (allein das Teilen von `stony_dirt_path` spart `2 × 85,33 MiB ≈ 171 MiB` rohe Texturdaten im VRAM).
 - **Wiesen-Streaming-Ring:** Statt `~24,64 GiB` für 15 km² Einzelhalme belegt der toroidale Ring dauerhaft nur **6,89 MiB** (`112.896 × 64 Byte`) und lädt pro Frame nur geänderte 4-KiB-Seiten hoch (`engine/render_vk/src/grass.cpp`).
 
 ## Tech-Stack: Warum genau diese Werkzeuge?
@@ -151,10 +154,10 @@ Alle 16 externen Abhängigkeiten sind mit exaktem Commit, Archiv-SHA-256, entpac
 
 | Komponente | Wahl & Version (`deps.lock.json`) | Warum genau diese Wahl? |
 | --- | --- | --- |
-| **Sprache** | **C++20** (Clang auf Linux) | Volle Kontrolle über Speicherlayout (SoA, 64-Byte-`std430`-Structs), Null-Kosten-Abstraktionen und harte Compiler-Warnungen (`-Werror -Wconversion -Wshadow`). |
-| **Build & Linker** | **CMake ≥ 3.25 + Ninja + `mold` + `sccache`** | Extrem schnelle Iterationsschleifen: `mold` linkt in Millisekunden, `sccache` (8 GiB Cache) teilt Kompilate zwischen Worktrees → inkrementeller Rebuild-P95 unter **3 s** (gemessen oft `< 0,7 s`). Bewusst **ohne LTO und ohne Unity-Builds**, damit einzelne Änderungen lokal bleiben. |
+| **Sprache** | **C++20** (Clang auf Linux) | Volle Kontrolle über Speicherlayout (**SoA** = spaltenweise Arrays, 64-Byte-**`std430`**-GPU-Structs), Null-Kosten-Abstraktionen und harte Compiler-Warnungen (`-Werror -Wconversion -Wshadow`). |
+| **Build & Linker** | **CMake ≥ 3.25 + Ninja + `mold` + `sccache`** | Extrem schnelle Iterationsschleifen: `mold` linkt in Millisekunden, `sccache` (8 GiB Cache) teilt Kompilate zwischen Worktrees → inkrementeller Rebuild-P95 unter **3 s**. Bewusst **ohne LTO** (*Link-Time Optimization*) und **ohne Unity-Builds** (Zusammenfassen vieler `.cpp`-Dateien), damit einzelne Änderungen schnell und lokal bleiben. |
 | **Grafik-API** | **Vulkan 1.3** (`volk 1.4.350`, `VMA v3.5.0`, Khronos Validation Layers `1.4.363.0-1`) | Moderne Kernfunktionen ohne Altlasten: `dynamicRendering` (keine starren `VkRenderPass`-Objekte), `synchronization2`, GPU-Indirect-Draws, Bindless-Texturarrays und eingebaute **Sync-Validierung**, die fehlende Barrieren automatisch aufspürt. |
-| **Shader-Sprache** | **Slang `v2026.24.2`** → SPIR-V 1.6 (`spirv-val`, `spirv-cross`) | Modulare Shader (`import view;`), starke Typen, moderne HLSL-Syntax und zuverlässige SPIR-V-Reflektion. Bei jedem Hot-Reload prüft `render_vk` die reflektierte Schnittstellen-Signatur gegen den C++-Code. |
+| **Shader-Sprache** | **Slang `v2026.24.2`** → SPIR-V 1.6 (`spirv-val`, `spirv-cross`) | Modulare Shader (`#include "view.slang"`), starke Typen, moderne HLSL-Syntax und zuverlässige SPIR-V-Reflektion. Bei jedem Hot-Reload prüft `render_vk` die reflektierte Schnittstellen-Signatur gegen den C++-Code. |
 | **Physik** | **Jolt Physics `v5.7.0`** | Sehr schneller, deterministischer C++-Physikkern (`JPH_CROSS_PLATFORM_DETERMINISTIC`), der komplett auf der CPU ohne GPU-Abhängigkeit läuft und Dreiecksnetze (`TerrainChunkMesh`) direkt verarbeiten kann. |
 | **Fenster & UI** | **SDL3 `release-3.4.22` + Dear ImGui `v1.93.1`** | SDL3 kapselt Linux-Fenster (X11/Vulkan) und relative Maussteuerung sauber; Dear ImGui liefert eine sofort lesbare, leichte Werkzeug-Oberfläche, die sowohl über Vulkan als auch im GPU-Pause-Modus rein per CPU gerendert werden kann. |
 | **Daten & Assets** | **`nlohmann/json v3.12.0`**, **`fastgltf v1.0.3`** (+ `simdjson`, `simdutf`), **`MikkTSpace`**, **`LodePNG`**, **`sha256`** | Schlanke, überprüfbare C/C++-Bibliotheken mit klaren MIT-/Apache-2.0-/Zlib-Lizenzen für strikte JSON-Prüfung, glTF-2.0-Scans, exakte Tangentenräume und verlustfreies PNG-Readback. |

@@ -34,7 +34,7 @@ Physik in einer 3D-Engine sorgt dafür, dass Objekte fallen, Hügel hinunterroll
 | `wind::sim::Simulation` (`simulation.hpp`, `src/simulation.cpp`) | Hauptklasse: verwaltet Jolt `PhysicsSystem`, 2 Kollisions-Layer (`fixed = 0`, `moving = 1`), max. `128` Körper und max. `4` Terrain-Chunks bei `ticks_per_second = 60`. |
 | `wind::sim::BodyHandle` (`simulation.hpp`) | Sicherer Körper-Zeiger über `std::weak_ptr<const Generation>`. Verhindert jede Wiederverwendung gelöschter Jolt-Body-IDs (`Error::stale_handle`). |
 | `wind::sim::BallRun` (`ball.hpp`, `src/ball.cpp`) | Kompletter Simulationslauf für Kugel + Gelände + Felsen + Stege + Wasserwellen. |
-| `diagnose_contacts()` (`contact.hpp` / `src/contact.cpp`) | Unabhängiges 3D-Punkt-zu-Dreieck-Orakel (ohne Jolt), das den Kontaktfehler in Millimetern direkt gegen die rohen `TerrainChunkMesh`-Dreiecke nachmisst. |
+| `diagnose_contacts()` (`ball.hpp`, `src/contact.cpp`) | Unabhängiges 3D-Punkt-zu-Dreieck-Orakel (ohne Jolt), das den Kontaktfehler in Millimetern direkt gegen die rohen `TerrainChunkMesh`-Dreiecke nachmisst. |
 | `Decks` (`src/decks.hpp`) | Interne Kopplung zwischen Jolt, `placement::BridgeAssembly` (bis zu `12` Stege × `6` Bohlen) und `nature::LakeWaveField` (`144×144`). |
 | `wind::sim::RobotRun` (`robot.hpp`, `src/robot.cpp`, `src/robot_spec.cpp`) | Steuert `unit-07` (Gehen, Sprinten, Springen, 4 gedämpfte Federn, 2-Gelenk-IK, 18-Punkt-Sohle, `sight_fraction` für die Kamera). |
 
@@ -45,10 +45,16 @@ flowchart LR
   IN["Eingabe / Startzustand\nSnapshot + optional RobotInput"] --> BUOY["1. Auftrieb & Strömung\nApplyBuoyancyImpulse\n+ FlowProbe-Override"]
   BUOY --> JOLT["2. Jolt PhysicsSystem::Update\n60 Hz · 1 oder 4 Substeps\nSingle-Threaded + 32-KiB-PMR-Pool"]
   JOLT --> LIST["3. ContactListener (Supports)\nVertikalimpuls aus v_z-Delta\nnormal.z ≥ 0,75 (Terrain) / 0,90 (Steg)"]
-  LIST --> DECK["4. BridgeAssembly::step\nDurchbiegung & Spannung\nbei Bruch → release_box()"]
-  DECK --> WAVE["5. LakeWaveField::step\nBodyContact → Ringwellen\n& ballistische Spritzer"]
-  WAVE --> OUT["BodyState / BallPose / RobotPose\n+ PlankPose[] für Renderer"]
+  LIST --> DECK["4. BridgeAssembly & LakeWaveField\n(RobotRun: erst Steg, dann Wellen;\nBallRun: erst Wellen, dann Steg)"]
+  DECK --> OUT["BodyState / BallPose / RobotPose\n+ PlankPose[] für Renderer"]
 ```
+
+<Screenshot
+  src="diagrams/unit07-kinematics.svg"
+  alt="Kinematik und Jolt-Kapsel des Standard-Roboters unit-07 mit allen Gelenkhöhen in Millimetern"
+  caption="Physik und Kinematik von RobotRun: Die 275 kg schwere Jolt-Kapsel (r = 188 mm) trägt 23 starre Gelenke; 18 Sohlenpunkte je Fuß tasten Gelände und durchbiegende Holzbohlen ab."
+  source="docs-site/scripts/generate_diagrams.py (nach docs/agents/default-robot-spec.json & engine/sim_core/src/robot.cpp)"
+/>
 
 ## Wichtige Parameter und Betriebsmodi
 
@@ -59,8 +65,8 @@ flowchart LR
 
 ### Determinismus-Einstellungen (`engine/sim_core/Jolt.cmake`)
 Damit dieselbe Eingabe auf jeder x86-64-Linux-CPU bit-identische Positionen liefert, baut `sim_core` Jolt mit:
-- `CROSS_PLATFORM_DETERMINISTIC ON`, alle GPU-Backends von Jolt (`VK`, `DX12`, `MTL`) `OFF`
-- Baseline-SIMD (`SSE4`, `AVX`, `AVX2`, `AVX512`, `FMADD` alle `OFF`)
+- `CROSS_PLATFORM_DETERMINISTIC ON`, alle GPU- und CPU-Compute-Backends von Jolt (`VK`, `DX12`, `MTL`, `JPH_USE_CPU_COMPUTE`) `OFF`
+- Baseline-SIMD (`SSE4_1`, `SSE4_2`, `AVX`, `AVX2`, `AVX512`, `LZCNT`, `TZCNT`, `F16C`, `FMADD` alle `OFF`)
 - Strikte Gleitkomma-Flags: `-fno-fast-math -ffp-contract=off -fno-associative-math`
 - Einzelthread-Jobsystem (`JPH::JobSystemSingleThreaded`)
 
@@ -70,7 +76,7 @@ Damit dieselbe Eingabe auf jeder x86-64-Linux-CPU bit-identische Positionen lief
 - Strömungswiderstand: linearer Drag `0,47` für Kugeln, `1,1` für Quader/Bohlen, Winkel-Drag `1,0`.
 
 :::tip[Zero-Allocation-Pool für Jolt]
-Jolt legt beim Entfernen oder Aktualisieren von Körpern normalerweise kurzfristig kleine Heap-Listen an. `Simulation::Impl` fängt das mit einem eigenen `32 KiB`-PMR-Pool (`thread_local`) und einem `4 MiB`-`TempAllocatorImpl` ab. Dadurch laufen selbst 1.800-Frame-Benchmarks mit exakt **0 dynamischen Heap-Allokationen** (`steady_calls == 0`).
+Jolt legt beim Entfernen oder Aktualisieren von Körpern normalerweise kurzfristig kleine Heap-Listen an. Jede `Simulation::Impl`-Instanz fängt das mit einem eigenen `32 KiB`-PMR-Pool (über einen `thread_local`-Zeiger für die Dauer des Ticks aktiviert) und einem vorreservierten `TempAllocatorImpl` der Größe `constraint_bytes + 4 MiB` ab (`engine/sim_core/src/simulation.cpp`). Dadurch laufen selbst 1.800-Frame-Benchmarks mit exakt **0 dynamischen Heap-Allokationen** (`steady_calls == 0`).
 :::
 
 ## Grenzen
@@ -83,4 +89,4 @@ Jolt legt beim Entfernen oder Aktualisieren von Körpern normalerweise kurzfrist
 ## Offene Punkte & Unklarheiten
 
 - **Keine direkte Wiederherstellung interner Jolt-Kontaktzustände:** `Simulation` exportiert Position, Geschwindigkeit und Aktivität (`BodyState`), aber keine internen Jolt-Kontakt-Caches (`engine/replay_core/README.md`). Für eine bit-identische Fortsetzung muss eine Sitzung daher vom Startzustand neu durchgespielt werden.
-- **Horizontales Fußrutschen:** Vertikale Sohlenfehler (`±5 mm`) werden streng geprüft; horizontales Mikrorutschen eines aufgesetzten Roboterfußes ist bisher nur mittelbar über Spur- und Bildprüfungen abgedeckt (Thread-Retrospektive 0653).
+- **Horizontales Fußrutschen:** Vertikale Sohlenfehler (`±5 mm`) werden in `tests/sim/robot_test.cpp` streng geprüft; horizontales Mikrorutschen eines aufgesetzten Roboterfußes ist bisher nur mittelbar über Spur- und Bildprüfungen abgedeckt.

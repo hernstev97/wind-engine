@@ -52,10 +52,10 @@
 <line x1="630" y1="149" x2="652" y2="149" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
 <rect x="654" y="118" width="198" height="62" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
 <rect x="654" y="118" width="4" height="62" rx="2" fill="#5eb8d9"/>
-<text x="668" y="139" font-size="11" font-weight="620" fill="#eef3f7">Rev 5 · bridge-1 (neu)</text>
-<text x="668" y="156" font-size="10" fill="#9eb0be">place (timber-bridge)</text>
+<text x="668" y="139" font-size="11" font-weight="620" fill="#eef3f7">Rev 5 · rock-1 (neu)</text>
+<text x="668" y="156" font-size="10" fill="#9eb0be">place (rock)</text>
 <text x="668" y="171" font-size="10" fill="#9eb0be">aktiv (Idx 2) · Redo-Zweig weg</text>
-<text x="46" y="212" font-size="11.5" fill="#64c291">Aktiver Weltzustand (effective): [stroke-1, lake-1, bridge-1]</text>
+<text x="46" y="212" font-size="11.5" fill="#64c291">Aktiver Weltzustand (effective): [stroke-1, lake-1, rock-1]</text>
 <text x="46" y="232" font-size="11" fill="#9eb0be">ID „path-1“ bleibt im ID-Set dauerhaft gesperrt (DUPLICATE_ID). Undo nach Rev 5 liefert wieder exakt denselben world_hash wie nach Rev 2.</text>
 <rect x="28" y="266" width="270" height="102" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
 <rect x="28" y="266" width="4" height="102" rx="2" fill="#64c291"/>

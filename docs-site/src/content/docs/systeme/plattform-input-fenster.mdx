@@ -4,10 +4,11 @@ description: Maschinenweiter GPU-Lock, lokaler Unix-IPC-Kanal, Datei-Watcher fü
 ---
 
 import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
 
 <PageMeta
   summary="Die Plattform-Schicht verbindet die Wind Engine sauber mit dem Linux-Betriebssystem. engine/platform_pc kapselt den exklusiven GPU-Lock, den abgesicherten Unix-Domain-IPC-Socket und den inotify-Datei-Watcher ohne jede Grafikabhängigkeit. SDL3-Fenster, Mausfang, Tastatureingaben und der fensterlose gamescope-Container liegen sauber getrennt in wind_editor, render_vk::Presenter und scripts/headless_window.py."
-  paths={['engine/platform_pc/include/wind/platform/gpu_lock.hpp', 'engine/platform_pc/include/wind/platform/channel.hpp', 'engine/platform_pc/include/wind/platform/socket_path.hpp', 'engine/platform_pc/include/wind/platform/watcher.hpp', 'engine/platform_pc/src/gpu_lock.cpp', 'engine/platform_pc/src/channel.cpp', 'engine/platform_pc/src/watcher.cpp', 'engine/render_vk/src/presenter.cpp', 'apps/wind_editor/main.cpp', 'apps/wind_editor/input.cpp', 'scripts/headless_window.py']}
+  paths={['engine/platform_pc/include/wind/platform/gpu_lock.hpp', 'engine/platform_pc/include/wind/platform/channel.hpp', 'engine/platform_pc/include/wind/platform/socket_path.hpp', 'engine/platform_pc/include/wind/platform/watcher.hpp', 'engine/platform_pc/src/gpu_lock.cpp', 'engine/platform_pc/src/channel.cpp', 'engine/platform_pc/src/watcher.cpp', 'engine/render_vk/src/presenter.cpp', 'apps/wind_editor/main.cpp', 'apps/wind_editor/controls.hpp', 'apps/wind_editor/input.cpp', 'scripts/headless_window.py']}
 />
 
 ## Was das System tut
@@ -17,10 +18,17 @@ Auf einem Linux-Entwicklungsrechner laufen oft der Editor, mehrere Coding-Agente
 Die Plattform-Schicht löst all diese Probleme an genau fünf Stellen:
 
 1. **Exklusiver GPU-Lock (`platform::GpuLock`):** Garantiert, dass auf dem gesamten Rechner immer höchstens **ein** Wind-Grafikprozess die GPU nutzt.
-2. **Lokaler IPC-Kanal (`platform::Channel` + `SocketPath`):** Ermöglicht dem CLI-Tool `worldctl --ipc`, live und revisionsgesichert mit einem laufenden Editor zu sprechen — selbst bei sehr langen Worktree-Pfaden über 108 Zeichen.
+2. **Lokaler IPC-Kanal (`platform::Channel` + `SocketPath`):** Ermöglicht dem CLI-Tool `worldctl --ipc`, live und revisionsgesichert mit einem laufenden Editor zu sprechen — selbst bei sehr langen Worktree-Pfaden ab 108 Bytes.
 3. **Datei-Watcher (`platform::Watcher`):** Meldet atomare Änderungen an Szenen, Shadern und Assets per Linux-`inotify`, ohne den Hauptthread zu blockieren.
-4. **SDL3-Fenster & Mausfang (`apps/wind_editor/main.cpp`, `input.cpp`, `render_vk/src/presenter.cpp`):** Verwaltet resizable Vulkan-Fenster (ab `960×540` bis 4K), relative Maussteuerung im Play-Modus (`WIND-12`) und den nahtlosen Wechsel zwischen Swapchain-Fenster und Offscreen-Puffer.
+4. **SDL3-Fenster & Mausfang (`apps/wind_editor/main.cpp`, `controls.hpp`, `input.cpp`, `render_vk/src/presenter.cpp`):** Verwaltet resizable Vulkan-Fenster (ab `960×540` bis 4K), relative Maussteuerung im Play-Modus (`WIND-12`) und den nahtlosen Wechsel zwischen Swapchain-Fenster und Offscreen-Puffer.
 5. **Fensterlose Test-Isolation (`scripts/headless_window.py`):** Verhindert, dass automatische Tests ein sichtbares Fenster auf dem Desktop des Benutzers öffnen (`0` neue Fenster auf X11 und KWin).
+
+<Screenshot
+  src="diagrams/platform-ipc-isolation.svg"
+  alt="Vier-Karten-Übersicht der Linux-Plattformschicht: GPU-Lock, Unix-IPC, inotify-Watcher und fensterlose gamescope-Isolation"
+  caption="Die vier Betriebssystem-Bausteine auf einen Blick: exklusiver GPU-Lock, lokales AF_UNIX-IPC mit /proc/self/fd-Umgehung, atomar-fester inotify-Watcher und fensterlose Test-Isolation."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/platform_pc/ & scripts/headless_window.py)"
+/>
 
 ## Zusammenspiel der Plattform-Bausteine
 
@@ -55,14 +63,14 @@ flowchart TB
 
 ### 1. Exklusiver GPU-Lock (`engine/platform_pc/src/gpu_lock.cpp`)
 - **Fester Pfad:** `/tmp/wind-engine-gpu.lock` (bewusst in `/tmp` statt `XDG_RUNTIME_DIR`, damit auch Prozesse anderer Benutzer abgedeckt sind).
-- **Sicherheit gegen Symlinks & `protected_regular`:** Öffnet zuerst mit `O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK`; nur bei `ENOENT` wird die Datei mit `O_CREAT | O_EXCL` (`0644`) angelegt. Prüft per `fstat`, dass es eine reguläre Datei ohne Hardlinks (`st_nlink == 1`) ist.
-- **Nie löschen oder abschneiden:** Der Destruktor schließt nur den Dateideskriptor (gibt `flock` frei), löscht die Lock-Datei aber niemals, damit alle Prozesse dauerhaft dieselbe Inode teilen.
+- **Sicherheit gegen Symlinks & `protected_regular`:** Öffnet zuerst mit `O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK` (so umgeht die Engine den Linux-Schutz `protected_regular`, der `O_CREAT` auf fremden `/tmp`-Dateien verbietet); nur bei `ENOENT` wird die Datei mit `O_CREAT | O_EXCL` (`0644`) angelegt. Prüft per `fstat`, dass es eine reguläre Datei ohne Hardlinks (`st_nlink == 1`) ist.
+- **Nie löschen oder abschneiden:** Der Destruktor schließt nur den Dateideskriptor (gibt `flock` frei), löscht die Lock-Datei aber niemals, damit alle Prozesse dauerhaft dieselbe **Inode** (interne Linux-Dateikennung) teilen.
 - **Verhalten bei Konflikt:** `Session::execute()` bricht sofort mit Fehlercode `GPU_BUSY` (**Exit-Code `5`**) ab. Bei **GPU pausieren** im Editor wird die Sperre erst **nach** dem vollständigen `renderer.shutdown()` freigegeben.
 
 ### 2. Unix-IPC-Socket & lange Worktree-Pfade (`channel.cpp`, `socket_path.hpp`)
-- **Transport:** `AF_UNIX` mit `SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK`, maximale Paketgröße `64 KiB` (`packet_limit = 65536`). Ein Request-Response-Paket pro Verbindung.
-- **Zugriffsschutz:** `chmod(..., 0600)` beim Binden; `lstat` prüft Socket-Typ und eigene UID; jede eingehende Verbindung prüft `SO_PEERCRED` (`identity.uid == geteuid()`). Bestehende Dateien werden von `listen()` niemals unbedacht gelöscht.
-- **Der `/proc/self/fd`-Trick (`SocketPath`):** Linux begrenzt `sockaddr_un.sun_path` auf `108` Bytes — lange Git-Worktree-Pfade sprengen das schnell. Passt der Pfad nicht, öffnet `SocketPath` das Elternverzeichnis mit `O_PATH | O_DIRECTORY | O_CLOEXEC` und adressiert `"/proc/self/fd/<fd>/<dateiname>"` — ohne `chdir()` und ohne temporäre Symlinks!
+- **Transport:** `AF_UNIX` mit `SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK` (verbindungsbasierte, nachrichtengenaue lokale Pakete), maximale Paketgröße `64 KiB` (`packet_limit = 65536`). Ein Request-Response-Paket pro Verbindung.
+- **Zugriffsschutz:** `chmod(..., 0600)` beim Binden; `lstat` prüft Socket-Typ und eigene UID; jede eingehende Verbindung prüft per `SO_PEERCRED` (Kernel-Identitätsprüfung des Gegenübers), dass `identity.uid == geteuid()` gilt. Bestehende Dateien werden von `listen()` niemals unbedacht gelöscht.
+- **Der `/proc/self/fd`-Trick (`SocketPath`):** Linux begrenzt `sockaddr_un.sun_path` inklusive NUL-Byte auf `108` Bytes — lange Git-Worktree-Pfade sprengen das schnell. Ab `108` Bytes öffnet `SocketPath` das Elternverzeichnis mit `O_PATH | O_DIRECTORY | O_CLOEXEC` und adressiert `"/proc/self/fd/<fd>/<dateiname>"` — ohne `chdir()` und ohne temporäre Symlinks!
 
 ### 3. Datei-Watcher (`engine/platform_pc/src/watcher.cpp`)
 - Beobachtet immer das **Elternverzeichnis** (`IN_ONLYDIR`) auf `IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | ...`, damit atomare Speicher-Umbenennungen (`save_atomic`) zuverlässig ankommen.
@@ -70,16 +78,16 @@ flowchart TB
 
 ### 4. SDL3-Fenster, Input & Swapchain (`apps/wind_editor/`, `presenter.cpp`)
 - **Fenster-Start (`Desktop::open`):** Setzt `SDL_HINT_FRAMEBUFFER_ACCELERATION = "0"` und bei gesetztem `DISPLAY` standardmäßig `SDL_HINT_VIDEO_DRIVER = "x11"`. Mindestgröße `960 × 540`, `SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE`.
-- **Swapchain (`Presenter`):** Bevorzugt `VK_PRESENT_MODE_FIFO_KHR`, mindestens `3` Bilder, Format `B8G8R8A8_UNORM` oder `R8G8B8A8_UNORM` (`SRGB_NONLINEAR`), Acquire-Timeout `100 ms`. Bei Größenänderungen baut `Presenter` Swapchain und Render-Ziele sauber neu (getestet durch `wind11_resize.py` über 36 Resizes bis 4K mit 0 Speicherdrift).
-- **Play-Mausfang (`WIND-12`, `PlayMouse` in `input.cpp`):** Linksklick ins Viewport während Play aktiviert `SDL_SetWindowRelativeMouseMode(window, true)` und blendet den ImGui-Mauszeiger aus (`ImGuiConfigFlags_NoMouse`). `Esc`, Fokusverlust, GPU-Pause, Stopp oder Szenenwechsel geben den Mauszeiger sofort wieder frei. Die reine Logik ist sogar als CPU-Unit-Test (`editor.play_mouse`) ohne SDL/Vulkan abgesichert.
+- **Swapchain (`Presenter`):** Die **Swapchain** (Bildpuffer-Warteschlange zwischen Vulkan und Monitor) nutzt fest `VK_PRESENT_MODE_FIFO_KHR` (klassische VSync-Warteschlange ohne Bildzerreißen), `max(minImageCount, 3)` Bilder (begrenzt durch `maxImageCount`), Format `B8G8R8A8_UNORM` oder `R8G8B8A8_UNORM` (`SRGB_NONLINEAR`) und `100 ms` Acquire-Timeout. Bei Größenänderungen baut `Presenter` die Swapchain bzw. den Offscreen-Canvas und `Renderer`/`ScenePass` die Szenen-Renderziele sauber neu (getestet durch `scripts/wind11_resize.py` über 36 Resizes bis 4K mit `0` Drift in den getrackten `allocation_bytes` und `<= 64 MiB` Treiber-VRAM-Drift).
+- **Play-Mausfang (`WIND-12`, `PlayMouse` in `apps/wind_editor/controls.hpp`):** Linksklick ins Viewport während Play aktiviert `SDL_SetWindowRelativeMouseMode(window, true)` (gebunden in `input.cpp`) und blendet den ImGui-Mauszeiger aus (`ImGuiConfigFlags_NoMouse`). `Esc`, Fokusverlust, GPU-Pause, Stopp oder Szenenwechsel geben den Mauszeiger sofort wieder frei. Die reine Logik in `controls.hpp` ist als CPU-Unit-Test (`editor.play_mouse` mit `WIND_EDITOR_INPUT_ONLY`) ohne SDL/Vulkan abgesichert.
 
 :::caution[Keine SDL3-Fenster direkt für Agenten]
-Agenten testen UI und Interaktion immer mit `wind_editor --headless --script ...`. Nur wenn gezielt echte SDL3-Swapchains oder Resizes geprüft werden (wie in `swapchain_smoke.py` und `wind11_resize.py`), wickelt `scripts/headless_window.py` den Prozess in `bwrap --unshare-net` + `gamescope --backend headless` (lavapipe für den Compositor, echte Hardware-GPU für die Engine) ein und prüft per X11- und KWin-Beobachter, dass **0 Fenster** am Host-Desktop erscheinen.
+Agenten testen UI und Interaktion immer mit `wind_editor --headless --script ...`. Nur wenn gezielt echte SDL3-Swapchains oder Resizes geprüft werden (wie in `scripts/swapchain_smoke.py` und `scripts/wind11_resize.py`), wickelt `scripts/headless_window.py` den Prozess in `bwrap --unshare-net` + `gamescope --backend headless` (lavapipe für den Compositor, echte Hardware-GPU für die Engine) ein und prüft per X11- und KWin-Beobachter, dass **0 Fenster** am Host-Desktop erscheinen.
 :::
 
 ## Grenzen und offene Punkte
 
-- **Nur Linux (`x86-64`):** `CMakeLists.txt` erzwingt Linux + Clang; Windows- oder macOS-Plattformschichten gehören erst zu Phase 3 (`docs/human/roadmap.md`).
+- **Nur Linux (`x86-64`):** `CMakeLists.txt` erzwingt Linux + Clang (`scripts/setup_deps.py` prüft `x86_64-linux-gnu`); für Phase 3 ist zusätzlich **Windows x64** eingeplant (`docs/human/roadmap.md`, kein macOS).
 - **Kein Audio-Subsystem:** Obwohl `docs/agents/architecture-laws.md` noch „SDL3 audio“ als künftige Rolle von `platform_pc` nennt, enthält die Engine bisher keinen Audio-Code und keine Audio-Assets.
 - **Datei-I/O liegt in `world_core`:** Atomares Speichern (`save_atomic`) lebt in `engine/world_core/src/io.cpp`, nicht in `platform_pc`.
 - **Desktop-Kompositor-Jitters bei 120 Hz:** Auf einem aktiven 120-Hz-Desktop kann der System-Compositor einzelne GPU-Zeitstempel kurzzeitig um `+0,30..0,40 ms` anheben — daher das doppelte Post-Budget (`P50 ≤ 0,700 ms` und `P95 ≤ 1,100 ms`).

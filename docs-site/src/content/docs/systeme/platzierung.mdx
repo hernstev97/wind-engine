@@ -17,8 +17,8 @@ Wer in einer 3D-Welt einen Weg zieht oder einen Felsen ablegt, erwartet drei Din
 
 1. **Kurvige Wegstreifen (`PathSpline` & `PathStripMesh`):** Aus 2 bis 128 Stützpunkten (`points_mm`) rechnet eine zentripetale **Catmull-Rom-Spline** eine weiche Mittellinie, tastet über `Snapshot::surface_below()` die realen Geländedreiecke ab und schneidet exakt die trockenen Wegdreiecke zu.
 2. **Automatische Wasserquerungen (`BridgeSpan`):** Wo ein Weg in einen See taucht, findet eine 24-schrittige Bisektion (mit `4 µm` Rundungsschutz) exakt Ufer-Eintritt und -Austritt. Der nasse Abschnitt wird im Weg ausgespart und als `Crossing` für einen Holzsteg angeboten.
-3. **Vegetations-Ausschluss:** Eine schnelle binäre BVH (`excludes_vegetation`) meldet dem Gras-Packer, wo Wege und Holzstege liegen — dort wachsen garantiert keine Halme durch den Kies oder die Bohlen.
-4. **Objekt- und Steg-Regeln (`PropPlacer` & `Layout`):** Prüft Hangneigung, Wasserfreiheit, Mindestabstand, Ufer-Höhendifferenz und das 128-Körper-Budget der Physik. Im Editor liefert `Layout::preview()` sofort grünes Licht oder einen klaren deutschen Ablehnungsgrund.
+3. **Vegetations-Ausschluss:** Eine schnelle binäre **BVH** (*Bounding Volume Hierarchy*, Suchbaum aus Hüllboxen) in `PathSpline::excludes_vegetation()` meldet dem Gras-Packer, wo Wege und ihre Wasserquerungen liegen; eigenständige Holzstege (`timber-bridge`) spart `MeadowInstancePacker::build()` separat als orientierte Rechtecke aus — dort wachsen garantiert keine Halme durch Kies oder Bohlen.
+4. **Objekt- und Steg-Regeln (`PropPlacer` & `Layout`):** Prüft Hangneigung, Wasserfreiheit, Mindestabstand, Ufer-Höhendifferenz und das 128-Körper-Budget der Physik. `Layout::preview()` liefert dafür sprachneutrale `PlacementCode`-Werte (`OK`, `TOO_STEEP`, …), die die Editor-UI (`apps/wind_editor/controls.cpp`) in klare deutsche Hinweise übersetzt.
 5. **6-Bohlen-Steg-Baugruppe (`BridgeAssembly`):** Erzeugt zwei Widerlager (Abutments) und sechs einzelne Bohlen-Kollider, ordnet Jolt-Kontakte auf ±1 mm Höhe der getroffenen Bohle zu, treibt `nature::Bridge` an und meldet gebrochene Bohlen als `Fracture` zurück an `sim_core`.
 
 <Screenshot
@@ -50,16 +50,16 @@ flowchart LR
   LAY -->|"Ungültig"| ERR["PlacementCode\nTOO_STEEP · UNDERWATER · OVERLAP · INVALID_BANKS"]
 ```
 
-## Feste Regeln und Parameter (`layout.cpp`, `bridge_assembly.cpp`)
+## Feste Regeln und Parameter (`path_spline.cpp`, `layout.cpp`, `bridge_assembly.cpp`)
 
 | Regel / Objekt | Exakter Wert im Code | Bedeutung |
 | --- | --- | --- |
-| **Weg-Spline** | `2..128` Stützpunkte, Breite `1,50..32,00 m` (Editor-Regler `1,50..8,00 m`, Standard `2,48 m`), max. `65.536` Abtastpunkte | Überhänge und Schleifen werden sauber beschnitten; doppelte Lagen an Kreuzungen werden entfernt. |
+| **Weg-Spline** | `2..128` Stützpunkte, max. `65.536` Abtastpunkte (`path_spline.cpp`); Breite im JSON-Schema `1,50..32,00 m` (`world_core/src/codec.cpp`, C++-Spline `> 0..32,00 m`, Editor-Regler `1,50..8,00 m`, Standard `2,48 m`) | Überhänge und Schleifen werden sauber beschnitten; doppelte Lagen an Kreuzungen werden entfernt. |
 | **Max. Hangneigung** | Fels (`rock`): `≤ 38°` · Kugel (`ball`): `≤ 32°` · Steg-Ufer (`bridge`): `≤ 34°` | Zu steile Punkte lehnt `Layout` mit `TOO_STEEP` ab. |
 | **Kollisionsradien (2D-Überlappung)** | `timber-bridge`: `1,40 m` Halbe Breite · `rock`: `0,72 m` · `rotor`/`boulder_01`: `1,30 m` · `jolt-ball`: `0,50 m` | Verhindert sich überlappende Props (`OVERLAP`). |
 | **Holzsteg-Spannweite & Ufer** | Gesamtlänge `3,6..15,0 m` (`2 × 1,50 m` Zufahrt + `0,6..12,0 m` freie Spanne), Höhenunterschied der Ufer `≤ 0,40 m` | Zu kurze, zu lange oder zu schiefe Querungen geben `INVALID_BANKS` oder `NO_CROSSING`. |
 | **Holzsteg-Bohlen (`timber_spec`)** | `6` Bohlen, Breite `0,44 m`, Dicke `0,08 m`, Fuge `0,032 m`, Zufahrt `1,50 m`; Opferbohle `0` hat `E = 1,15 GPa` (intakte Bohlen `10 GPa`) | Kalibriert, sodass ein `5 N·s`-Impuls in Feldmitte die Bruchspannung `strength_pa` erreicht. |
-| **Welt-Kapazität** | Maximal `12` Holzstege (`max_bridges`), höchstens `1` `jolt-ball`, insgesamt maximal `128` Physik-Körper (`4` Chunks + `8` je Steg + `1` je Fels/Kugel) | Schützt `sim_core` vor Überlauf (`CAPACITY` / `MULTIPLE_BALLS`). |
+| **Welt-Kapazität** | Maximal `12` Holzstege (`max_bridges`), höchstens `1` `jolt-ball`, insgesamt maximal `128` Physik-Körper (`4` Chunks + `8` je Steg + `1` je Fels/Kugel) | Schützt `sim_core` vor Überlauf (`PlacementCode::CAPACITY` in `preview()`; `world::Status` `"PLACEMENT_CAPACITY"` / `"MULTIPLE_BALLS"` in `build()`). |
 
 :::tip[Auch für künftige Höhlen und Überhänge gedacht]
 `PathSpline::build` (`path_strip.cpp`) subtrahiert bereits verdeckende obere Dreiecksflächen (`remove_cover`), sodass selbst bei mehrschichtiger Geometrie oder Überhängen keine unsinnigen Rampen durch die Decke geschlagen werden.
@@ -69,4 +69,4 @@ flowchart LR
 
 - **Bruch auf Opferbohle konzentriert:** In `timber_spec()` ist standardmäßig nur Bohle `0` (`weak_plank = 0`) als brechbare Opferbohle markiert, während die übrigen 5 Bohlen mit höherem E-Modul (`10 GPa`) intakt bleiben (auch wenn `nature::Bridge` grundsätzlich alle 6 Bohlen brechen kann).
 - **Keine automatische Steg-Stütze im tiefen Wasser:** Ein Holzsteg spannt immer frei zwischen zwei trockenen Ufern (`0,6..12,0 m` lichter Abstand) ohne Zwischenpfeiler.
-- **CPU-Laufzeit-Budget:** `placement.budget` misst `BridgeAssembly::step` unter `< 0,5 ms` P95 (10.000 Samples) und `placement.meadow_budget` misst den kompletten Wiesen-Packer-Bau unter `≤ 100 ms` (mit Spline `≤ 250 ms`).
+- **CPU-Laufzeit-Budget:** `placement.budget` misst `BridgeAssembly::step` unter `< 0,5 ms` **P95** (95-%-Perzentil über 10.000 Messwerte, also 95 % der Schritte sind schneller) und `placement.meadow_budget` misst den kompletten Wiesen-Packer-Bau unter `≤ 100 ms` (mit Spline `≤ 250 ms`).

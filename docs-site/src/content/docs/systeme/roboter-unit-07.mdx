@@ -7,7 +7,7 @@ import PageMeta from '../../../components/PageMeta.astro';
 import Screenshot from '../../../components/Screenshot.astro';
 
 <PageMeta
-  summary="unit-07 ist die spielbare Standard-Spielfigur der Wind Engine: ein 1,00 m großer, vollständig aus 210 starren Einzelteilen konstruierter Roboter ohne Skinning-Verformung. Er wird reproduzierbar per CPU-Blender-Skripten gebaut, mit dem Khronos-glTF-Validator fehlerfrei geprüft und in der Engine über Jolt Physics, analytische 2-Gelenk-Bein-IK und eine 18-Punkt-Sohlenprüfung über Gras, Wasser und Holzstege gesteuert."
+  summary="unit-07 ist die spielbare Standard-Spielfigur der Wind Engine: ein 1,00 m großer, vollständig aus 210 starren Einzelteilen konstruierter Roboter ohne Skinning-Verformung. Er wird reproduzierbar per CPU-Blender-Skripten gebaut, mit dem Khronos-glTF-Validator fehlerfrei geprüft und in der Engine über Jolt Physics, analytische 2-Gelenk-Bein-IK (Inverse Kinematik: rückwärts berechnete Hüft-/Kniewinkel) und eine 18-Punkt-Sohlenprüfung über Gras, Wasser und Holzstege gesteuert."
   paths={['docs/agents/default-robot-spec.json', 'assets/characters/default-robot/', 'assets/concepts/default-robot/', 'tools/blender/', 'tools/capture/robot_asset.cpp', 'tools/capture/robot.cpp', 'engine/sim_core/src/robot.cpp', 'engine/sim_core/src/robot_spec.cpp', 'examples/robot/']}
 />
 
@@ -57,7 +57,7 @@ Die Datei `docs/agents/default-robot-spec.json` definiert 14 Basis-Pivots; die 9
 
 ```mermaid
 flowchart LR
-  GLB["unit-07.glb + manifest.json\n+ default-robot-spec.json"] --> IMP["wind_live_assets::load_robot()\nSHA-256-Pin · Pivot-Fehler < 0,001 mm\n3× 256² PNG → 9-Mip robotMaps"]
+  GLB["unit-07.glb + unit-07.manifest.json\n+ default-robot-spec.json"] --> IMP["wind::capture::load_robot()\nSHA-256-Pin · Pivot-Fehler < 0,001 mm\n3× 256² PNG → 9-Mipmap robotMaps"]
   IN["WASD / Shift / Space / Blick"] --> SIM["sim::RobotRun (60 Hz)\n275 kg Jolt CharacterVirtual\n+ 2-Gelenk-IK + 18-Punkt-Sohle"]
   SIM -->|"Fuß-Impulse"| DECK["Holzsteg (Decks) &\nGras-Spuren (GrassField) &\nWatwellen (LakeWaveField)"]
   SIM -->|"23 RigidTransforms"| VK["render_vk (ID = 7)\nSchatten · Spiegel · G-Buffer\nVisier- & Lampen-Emission"]
@@ -69,7 +69,7 @@ Alle Bewegungswerte sind per `sim::parse_movement()` streng validiert (`engine/s
 - Gehen: `1,04 m/s` (`3,1` Schritte/s, `6°` Vorlage) · Sprinten: `2,25 m/s` (`4,9` Schritte/s, `18°` Vorlage)
 - Beschleunigung: `4,8 m/s²` · Antennen-Feder: `3,7 Hz` · Maximale Schrittlänge: `≤ 0,54 m`
 - Kamera-Sichtlinie: `sight_fraction(eye)` prüft mit einem `201 mm`-Kugelsweep von `Chest` zur Kamera, dass keine Wand die Sicht versperrt (`clearance_m = 0,201`).
-- Unabhängiges CPU-Orakel (`tests/sim/robot_test.cpp`): Prüft aufgezeichnete Routen bis `36.000` Ticks gegen rohe Dreiecke auf `±5 mm` Sohlen-Abstand und `0` Heap-Allokationen.
+- Unabhängiges CPU-Orakel (`tests/sim/robot_test.cpp`): Prüft die vier eingebauten 720-Tick-Routen (`flat`, `sprint`, `hill`, `crossing`) gegen rohe Dreiecke auf `±5 mm` Sohlen-Abstand **und `0` Heap-Allokationen**; der Replay-Pfad (`replay()`) prüft zusätzlich aufgezeichnete Routen bis `36.000` Ticks auf `±5 mm`.
 
 ## Vier Modi & Studio-Vorschauen
 

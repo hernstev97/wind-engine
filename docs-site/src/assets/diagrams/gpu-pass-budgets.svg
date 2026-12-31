@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 428" width="900" height="428" role="img" aria-label="Phase-0 GPU-Pass-Budgets bei 1080p">
+  <title>Phase-0 GPU-Pass-Budgets bei 1080p</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    
+  </defs>
+  <rect width="900" height="428" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">Phase-0 GPU-Pass-Budgets bei 1080p (NVIDIA RTX 4070 Ti)</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">Alle 15 Showcase-Review-Läufe: 300 Warmup + 1.800 Frames · Frame P99 ≤ 16,67 ms · 0 Heap-Allokationen</text>
+<rect x="28" y="76" width="844" height="334" rx="10" fill="#1b232b" stroke="#33424f"/>
+<line x1="328.0" y1="92" x2="328.0" y2="390" stroke="#33424f" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="328.0" y="404" text-anchor="middle" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">0 ms</text>
+<line x1="413.0" y1="92" x2="413.0" y2="390" stroke="#33424f" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="413.0" y="404" text-anchor="middle" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">2 ms</text>
+<line x1="498.0" y1="92" x2="498.0" y2="390" stroke="#33424f" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="498.0" y="404" text-anchor="middle" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">4 ms</text>
+<line x1="583.0" y1="92" x2="583.0" y2="390" stroke="#33424f" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="583.0" y="404" text-anchor="middle" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">6 ms</text>
+<line x1="668.0" y1="92" x2="668.0" y2="390" stroke="#33424f" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="668.0" y="404" text-anchor="middle" font-size="10" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">8 ms</text>
+<text x="316" y="114" text-anchor="end" font-size="11.2" fill="#eef3f7">Gesamt-GPU-Budget (P95, 1080p nativ)</text>
+<rect x="328" y="102" width="340.0" height="16" rx="4" fill="#e07268" fill-opacity="0.82"/>
+<text x="682" y="114" font-size="10.5" fill="#9eb0be">≤ 8,00 ms (Ziel ≥ 100 FPS)</text>
+<text x="316" y="143" text-anchor="end" font-size="11.2" fill="#eef3f7">Wasser · 250K SPH Stromschnellen</text>
+<rect x="328" y="131" width="148.8" height="16" rx="4" fill="#6fa3f7" fill-opacity="0.82"/>
+<text x="682" y="143" font-size="10.5" fill="#9eb0be">≤ 3,50 ms (64K: 1,2 · 128K: 2,0)</text>
+<text x="316" y="172" text-anchor="end" font-size="11.2" fill="#eef3f7">Opake Szene (Terrain, Felsen, Roboter)</text>
+<rect x="328" y="160" width="76.5" height="16" rx="4" fill="#64c291" fill-opacity="0.82"/>
+<text x="682" y="172" font-size="10.5" fill="#9eb0be">≤ 1,80 ms (Regressions-Limit)</text>
+<text x="316" y="201" text-anchor="end" font-size="11.2" fill="#eef3f7">Compute-Gras (grassCull + grassDraw)</text>
+<rect x="328" y="189" width="76.5" height="16" rx="4" fill="#64c291" fill-opacity="0.82"/>
+<text x="682" y="201" font-size="10.5" fill="#9eb0be">≤ 1,80 ms (&gt;100k Halme)</text>
+<text x="316" y="230" text-anchor="end" font-size="11.2" fill="#eef3f7">Schatten-Atlas (+ Kontaktschatten)</text>
+<rect x="328" y="218" width="51.0" height="16" rx="4" fill="#e3a84f" fill-opacity="0.82"/>
+<text x="682" y="230" font-size="10.5" fill="#9eb0be">≤ 1,10 ms Atlas / ≤ 1,20 ms ges.</text>
+<text x="316" y="259" text-anchor="end" font-size="11.2" fill="#eef3f7">Diffuse Global Illumination (GI)</text>
+<rect x="328" y="247" width="51.0" height="16" rx="4" fill="#a68cf0" fill-opacity="0.82"/>
+<text x="682" y="259" font-size="10.5" fill="#9eb0be">≤ 1,20 ms (128×128×64 Voxel)</text>
+<text x="316" y="288" text-anchor="end" font-size="11.2" fill="#eef3f7">Post-Processing (P95 / P50 Doppel-Gate)</text>
+<rect x="328" y="276" width="46.8" height="16" rx="4" fill="#e07268" fill-opacity="0.82"/>
+<line x1="357.8" y1="274" x2="357.8" y2="294" stroke="#eef3f7" stroke-width="1.8"/>
+<text x="682" y="288" font-size="10.5" fill="#9eb0be">P50 ≤ 0,70 ms UND P95 ≤ 1,10 ms</text>
+<text x="316" y="317" text-anchor="end" font-size="11.2" fill="#eef3f7">Wasser · Statischer See (WIND-9/19)</text>
+<rect x="328" y="305" width="42.5" height="16" rx="4" fill="#5eb8d9" fill-opacity="0.82"/>
+<text x="682" y="317" font-size="10.5" fill="#9eb0be">≤ 1,00 ms (Spiegel + Brechung)</text>
+<text x="316" y="346" text-anchor="end" font-size="11.2" fill="#eef3f7">Volumetrischer Nebel (160×90×48 Froxel)</text>
+<rect x="328" y="334" width="34.0" height="16" rx="4" fill="#a68cf0" fill-opacity="0.82"/>
+<text x="682" y="346" font-size="10.5" fill="#9eb0be">≤ 0,80 ms (Bilanz ≤ 10⁻⁸ ms)</text>
+<text x="316" y="375" text-anchor="end" font-size="11.2" fill="#eef3f7">Upload + Compute-Culling</text>
+<rect x="328" y="363" width="25.5" height="16" rx="4" fill="#5eb8d9" fill-opacity="0.82"/>
+<text x="682" y="375" font-size="10.5" fill="#9eb0be">≤ 0,60 ms (cull + grass_cull)</text>
+  </g>
+</svg>

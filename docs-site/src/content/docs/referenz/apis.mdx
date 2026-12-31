@@ -29,10 +29,13 @@ flowchart LR
   NS["nature_sim\nWindField · Meadow · Bridge · SWE · LakeWaveField"] --> PC
   WC --> SC["sim_core\nSimulation · BallRun · RobotRun"]
   NS --> SC
+  PC -.->|"privat"| SC
   SC --> RC["replay_core\nSavePackage · ReplayTape · CameraRigSync"]
   WC --> WA["wind_assets\nScan · RockProxy · Cluster"]
   WC --> RVK["render_vk\nRenderer · Frame · Readback"]
   PP["platform_pc\nGpuLock · Channel · Watcher"] --> RVK
+  PC -.->|"privat"| RVK
+  WA -.->|"privat"| RVK
 ```
 
 ### `world_core` — Weltdaten, Transaktionen & `TerrainChunkMesh`
@@ -83,7 +86,7 @@ Header: `engine/sim_core/include/wind/sim/{simulation,ball,robot}.hpp` (`namespa
 | --- | --- |
 | `Simulation` | Deterministische Jolt-Welt (`ticks_per_second = 60`, `body_capacity = 128`, `terrain_capacity = 4`): `create(Contacts)`, `add_terrain`, `replace_terrain`, `add_sphere`, `add_box`, `add_hull`, `add_character`, `drive_character`, `release_box`, `support_below`, `sweep_sphere`, `step` |
 | `BodyHandle` | `weak_ptr`-gesichertes Handle (kein 8-Bit-Wraparound, erkennt veraltete oder fremde Körper mit `Error::stale_handle`) |
-| `BallRun` | Fertiger Kugel-Durchlauf (`radius_m = 0,5`, `mass_kg = 32 kg`) inkl. Steg-Bruch und `LakeWaveField`: `start`, `advance`, `advance_tracked`, `sample`, `waves`, `planks`, `diagnose_contacts` |
+| `BallRun` | Fertiger Kugel-Durchlauf (`radius_m = 0,5`, `mass_kg = 32 kg`) inkl. Steg-Bruch und `LakeWaveField`: `start`, `advance`, `advance_tracked`, `sample`, `waves`, `planks` (dazu freie Funktion `wind::sim::diagnose_contacts()` in `ball.hpp`) |
 | `RobotRig`, `Movement`, `RobotRun` | 23-Gelenk-Spezifikation (`parse_robot_rig`, `parse_movement`) und 275-kg-Laufregler (`start`, `step`, `pose`, `sight_fraction`, `sole_gap_mm`, `waves`, `planks`) |
 
 ### `replay_core`, `platform_pc`, `wind_assets` & `render_vk`
@@ -141,17 +144,17 @@ Jeder Befehl enthält `schema: 1`, `id` (eindeutiges Token) und `op`:
 ```json
 {
   "schema": 1,
-  "id": "raise-island",
+  "id": "island",
   "op": "terrain.stroke",
   "center_mm": [0, 0],
-  "radius_mm": 7950,
+  "radius_mm": 3650,
+  "delta_mm": 7950,
   "falloff": "smooth",
-  "profile": "ridge",
-  "delta_mm": 2250
+  "profile": "ridge"
 }
 ```
 
-**Versionierung & `world_hash`**: `world_hash` ist ein 64-Bit-FNV-1a-Hash über den Generator-Bezeichner (`wind/flat-64m/generator-N`), optional `/seed=N/`, den aktuellen `tick` sowie alle **aktiven** Befehle bis zum Undo-Cursor in kompakter, schlüsselsortierter JSON-Form (`engine/world_core/src/world.cpp`). Ein `undo` stellt exakt denselben `world_hash` wie zuvor wieder her; `mesh_hashes` in `worldctl` prüfen zusätzlich die abgeleitete Chunk-Geometrie.
+**Versionierung & `world_hash`**: `world_hash` ist ein 64-Bit-FNV-1a-Hash über den vorgehashten Basis-String `base_hash(generator.version)` (`fnv1a64:...` aus `wind/flat-64m/generator-N`), optional `/seed=N/`, den aktuellen `tick` sowie für jeden **aktiven** Befehl bis zum Undo-Cursor sowohl die kompakte, schlüsselsortierte JSON-Form (`encoded`) als auch dessen Befehls-Tick (`engine/world_core/src/world.cpp`). Ein `undo` stellt exakt denselben `world_hash` wie zuvor wieder her; `mesh_hashes` in `worldctl` prüfen zusätzlich die abgeleitete Chunk-Geometrie.
 
 ---
 
@@ -181,8 +184,8 @@ Beide Werkzeuge teilen denselben Parser; kein Flag darf doppelt vorkommen. Ohne 
 
 | Gruppe | Flags | Gilt für |
 | --- | --- | --- |
-| **Szenen & Modus** | `[scene.json]`, `--scene <showcase\|rapids\|valley\|underwater\|editor>`, `--showcase`, `--rapids`, `--valley`, `--horizon` | Beide (`rendercheck` erlaubt bei `--scene` nur `showcase`) |
-| **Editor & Headless** | `--headless`, `--script <FILE\|->`, `--video <FILE.mp4>`, `--ipc <SOCKET>`, `--height <540\|720\|1080>`, `--watch`, `--watch-shader <FILE\|DIR>`, `--frames <N>`, `--fixed-camera` | Nur `wind_editor` |
+| **Szenen & Modus** | `[scene.json]`, `--scene <showcase\|rapids\|valley\|underwater\|editor>`, `--showcase`, `--valley`, `--horizon` | Beide (`rendercheck` erlaubt bei `--scene` nur `showcase`) |
+| **Editor & Headless** | `--rapids`, `--headless` *(bei `rendercheck` als No-Op akzeptiert)*, `--script <FILE\|->`, `--video <FILE.mp4>`, `--ipc <SOCKET>`, `--height <540\|720\|1080>`, `--watch`, `--watch-shader <FILE\|DIR>`, `--frames <N>`, `--fixed-camera` | Nur `wind_editor` |
 | **Rendercheck-Steuerung** | Unterbefehle `capture` (Standard), `overwash`, `wading`, `rapids`, `gi-wall`; dazu `--sequence <2..600>`, `--benchmark`, `--return-trip`, `--film`, `--dive`, `--orbit-sun-to <1..89>`, `--single-sample`, `--robot-route <FILE>`, `--hide-robot`, `--test-sync-hazard`, `--verify-motion`, `--wind-probes <FILE>`, `--grass-ring-fade-end-cm <N>` | Nur `rendercheck` |
 | **Qualität, Kamera & Simulation** | `--out <DIR>`, `--quality <fast\|native\|4k>`, `--views <FILE>`, `--inputs <FILE>`, `--tick <N>`, `--character <robot\|ball>`, `--movement-spec <FILE>`, `--ball-mass-kg <N>`, `--timber-kg-m3 <N>`, `--sun-deg <1..89>`, `--validate`, `--max-vram-mb <1..4096>`, `--live-asset <DIR>`, `--asset-root <DIR>` | Beide |
 | **Effekt-Schalter (A/B-Beweise)** | `--grass` / `--direct-grass` / `--grass-ring`, `--meshlet-debug`, `--water-probe`, sowie `--no-{taa,pcss,csm,contact-shadows,hiz,meshlets,fog,clouds,bloom,auto-exposure,gi,gtao,sky,normal-maps,agx,specular,shadows,triplanar,wetness,reflections,refraction,absorption,caustics,meniscus,water,path,crossings,bridge,bending,contact-waves,wind,wind-shelter,tracks,transmission,motion,robot-lights,robot-maps}` | Beide |
@@ -206,7 +209,7 @@ Das Verzeichnis `scripts/` enthält **103 Python-Skripte** und **2 C++-Hilfssond
 | **CPU-Prüfung, Build-Verträge & Setup (13)** | `verify_cpu.py [--privacy-only\|--setup] [-j N]`, `nature_probe.cpp [--decay]`, `nature_charts.py`, `build_modules.py`, `check_build.py`, `check_cpu.py`, `check_headers.py`, `check_terrain_boundary.py`, `tidy.py [--cpu-only] [--changed BASE]`, `setup_deps.py [--cpu-only] [--with-importer] [--check-ready]`, `setup_pbr.py [--group core\|nature\|all] [--offline]`, `shader.py`, `editor_shaders.py` | 4-Preset-CPU-Vollprüfung, Datenschutz-Scan, Header-/Terrain-Grenze, Link-Audit, Dependency- & PBR-Setup, Slang-Kompilierung & Live-Reload |
 | **Benchmarks & Zeit-Verträge (12)** | `bench_rebuild.py --out`, `bench_capture.py --out`, `bench_atmosphere.py (--out\|--check)`, `bench_showcase.py (--out\|--check)`, `bench_underwater.py (--out\|--check)`, `bench_editor.py`, `bridge_bench.py`, `grass_bench.py`, `robot_bench.py`, `showcase_review.py`, `post_budget.py`, `gpu_timing.py` | 30-Edit-Rebuild, Warm-/Cold-Latenzen, alle 15 Showcase-Review-1080p-Läufe sowie exakte Zeitstempel-Bilanzierung (`1e-8 ms`) |
 | **Live-GPU-Verifikation (15)** | `verify_gpu.py`, `verify_pbr.py`, `verify_terrain.py`, `verify_editor.py`, `verify_bridge.py`, `verify_grass.py`, `verify_water.py [--all]`, `verify_robot.py`, `verify_headless.py`, `verify_shadows.py`, `verify_gallery_shimmer.py`, `verify_meadow_ring.py`, `verify_wind_field.py`, `wind11_quality.py`, `wind11_resize.py` | End-to-End-Funktions-, Negativ- und Bildbeweise pro Meilenstein (`WIND-1` bis `WIND-31`) |
-| **Offline-Beweis-Prüfer (18)** | `check_showcase.py`, `check_atmosphere.py`, `check_temporal_optics.py`, `check_gi.py`, `check_shadows.py`, `check_meshlets.py`, `check_overwash.py`, `check_sph.py`, `check_wading.py`, `check_rapids.py`, `check_snell.py`, `check_dive.py`, `check_river_dive.py`, `check_river_surface.py`, `check_bridge_evidence.py`, `check_editor_evidence.py`, `check_grass_evidence.py`, `check_robot_evidence.py`, `check_water_evidence.py` *(inkl. `check_showcase.py` als Hybrid)* | Unabhängige Nachrechnung von Physik, Optik, Snell-Winkel, TAA, GI, Meshlets und Budgets allein aus gespeicherten Captures |
+| **Offline-Beweis-Prüfer (19)** | `check_showcase.py`, `check_atmosphere.py`, `check_temporal_optics.py`, `check_gi.py`, `check_shadows.py`, `check_meshlets.py`, `check_overwash.py`, `check_sph.py`, `check_wading.py`, `check_rapids.py`, `check_snell.py`, `check_dive.py`, `check_river_dive.py`, `check_river_surface.py`, `check_bridge_evidence.py`, `check_editor_evidence.py`, `check_grass_evidence.py`, `check_robot_evidence.py`, `check_water_evidence.py` *(inkl. `check_showcase.py` als Hybrid)* | Unabhängige Nachrechnung von Physik, Optik, Snell-Winkel, TAA, GI, Meshlets und Budgets allein aus gespeicherten Captures |
 | **Referenz-Render & Asset-Tools (7)** | `render_reference.py [--gi\|--rapids]`, `reference_cycles.py`, `reference_rapids.py`, `editor_asset.py`, `nature_sheet.py`, `fit_ggx.py`, `test_acceptance.py` | Isolierte CPU-Cycles-Referenz in `bwrap`, Live-Marker-Generator, GGX-Energie-Fit, Abnahmepaket-Manipulations-Test |
 | **Standalone-Skript-Tests (9)** | `test_headless_window.py`, `test_immersion.py`, `test_import.py`, `test_nature_assets.py`, `test_physics_option.py`, `test_rapids.py`, `test_scan.py`, `test_setup_deps.py`, `test_wind_eyes.py` | Offline-Regressionstests für Skripte, Importer und Verträge |
 | **Interne Helfer-Module (20)** | `editor_{window,clip,design,ipc,reload,layout}.py`, `window_probe.py`, `bridge_{window,pixels}.py`, `grass_evidence.py`, `robot_{editor,evidence}.py`, `pbr_{bundle,checks,readback}.py`, `terrain_pixels.py`, `water_{checks,compare,editor,pixels}.py` | Gemeinsame Bibliotheksschicht (ohne eigene CLI) für `verify_*`, `check_*` und `acceptance_bundle.py` |

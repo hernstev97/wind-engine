@@ -4,7 +4,6 @@ description: Vollständiges, per Skript geprüftes Inventar aller Assets der Win
 ---
 
 import PageMeta from '../../../components/PageMeta.astro';
-import Screenshot from '../../../components/Screenshot.astro';
 import AssetThumb from '../../../components/AssetThumb.astro';
 
 <PageMeta
@@ -31,8 +30,8 @@ Alle Assets der Wind Engine trennen sauber zwischen **eingecheckten Originaldate
 | Referenz- & Report-Abbildungen (`docs/reference/`, `reports/`) | 11 Dateien | 3,70 MiB (3.875.364 B) | Git-Repository |
 | Shader-Quellcode (`engine/render_vk/shaders/*.slang`) | 33 Dateien | 276,54 KiB (283.175 B) | Git-Repository |
 | Audio-Assets | **0** | 0 B | Geplant ab Phase 3 |
-| **Gesamt (eingecheckt im Repo)** | **151 Dateien** | **18,12 MiB (18.989.294 B)** | — |
-| **Gesamt (inkl. externer 4K-Quellscans)** | **196 Dateien** | **400,74 MiB (420.195.757 B)** | — |
+| **Gesamt (eingecheckt im Repo)** | **151 Dateien** | **18,11 MiB (18.989.294 B)** | — |
+| **Gesamt (inkl. externer 4K-Quellscans)** | **196 Dateien** | **400,73 MiB (420.195.757 B)** | — |
 
 ```mermaid
 flowchart LR
@@ -41,7 +40,7 @@ flowchart LR
   SP --> CK[".cache/pbr/\n13-Mip 4K RGBA8 + disp.r8 +\nLOD0..2.mesh + proxy.bin"]
   ROB --> RT["C++-Laufzeit\nwind_live_assets / wind_assets\n(Compile-Time-SHA-256-Pin)"]
   CK --> RT
-  EX["examples/ (89 JSON-Dateien)"] --> RT
+  EX["examples/ (88 JSON + 1 Shell-Skript)"] --> RT
   SL["33× *.slang"] --> SPV["48× SPIR-V 1.6"] --> RT
 ```
 
@@ -162,7 +161,7 @@ Alle Dateien unter `examples/` sind Projekt-Originale im kompakten UTF-8-JSON-Fo
 | `examples/headless/events.json` | 859 B | 11-Ereignis-Headless-Skript (Pinselstrich, Ctrl+Z/Y, Kamera, GPU-Pause; `verify_headless.py`) |
 | `examples/terrain/hill_and_lake.json` | 1.208 B | WIND-3 4-Chunk-Szene (Gen-2, Seed 9173; `verify_terrain.py`, `tests/render/resize_probe.cpp`) |
 | `examples/terrain/joins.json` | 289 B | Kameras exakt auf die 4-Chunk-Nahtstelle (`terrain_pixels.py`, `verify_terrain.py`) |
-| `examples/terrain/raise_island.json` | 171 B | 7,95-m-`ridge`-Pinselstrich am Ursprung `[0,0]` (`tests/world/`, `reports/wind-3/`) |
+| `examples/terrain/raise_island.json` | 171 B | `ridge`-Pinselstrich (+7,95-m-Hub, Radius 3,65 m) am Ursprung `[0,0]` (`tests/world/`, `reports/wind-3/`) |
 | `examples/terrain/views.json` | 321 B | 3 WIND-3-Kameras (Überblick, Fels nah, Ufer nah) |
 
 ### `examples/grass/` & `examples/robot/` (18 Dateien)

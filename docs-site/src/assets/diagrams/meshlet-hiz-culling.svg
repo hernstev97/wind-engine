@@ -29,14 +29,14 @@
 <text x="42" y="101" font-size="12.5" font-weight="620" fill="#eef3f7">1. Meshlet-Cluster</text>
 <text x="42" y="118" font-size="11" fill="#9eb0be">WM01 Binärformat:</text>
 <text x="42" y="133" font-size="11" fill="#9eb0be">≤ 64 Vertices / ≤ 124 Tri</text>
-<text x="42" y="148" font-size="11" fill="#9eb0be">Bounding-Sphere +</text>
-<text x="42" y="163" font-size="11" fill="#9eb0be">Normalen-Kegel (48 B)</text>
+<text x="42" y="148" font-size="11" fill="#9eb0be">Sphere + Kegel (40 B;</text>
+<text x="42" y="163" font-size="11" fill="#9eb0be">GPU-Candidate: 48 B)</text>
 <line x1="206" y1="128" x2="230" y2="128" stroke="#9eb0be" stroke-width="1.8" marker-end="url(#arr)"/>
 <rect x="232" y="80" width="210" height="96" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
 <rect x="232" y="80" width="4" height="96" rx="2" fill="#6fa3f7"/>
 <text x="246" y="101" font-size="12.5" font-weight="620" fill="#eef3f7">2. Pass 1: classifyClusters</text>
 <text x="246" y="118" font-size="11" fill="#9eb0be">① LOD nach Pixelgröße (0..2)</text>
-<text x="246" y="133" font-size="11" fill="#9eb0be">② Frustum (+ 2 Px Rand)</text>
+<text x="246" y="133" font-size="11" fill="#9eb0be">② Frustum (+ 1 Px Rand)</text>
 <text x="246" y="148" font-size="11" fill="#9eb0be">③ Backface-Normalenkegel</text>
 <text x="246" y="163" font-size="11" fill="#9eb0be">④ Vorframe-Hi-Z-Tiefentest</text>
 <line x1="442" y1="108" x2="478" y2="108" stroke="#64c291" stroke-width="1.8" marker-end="url(#arr-green)"/>

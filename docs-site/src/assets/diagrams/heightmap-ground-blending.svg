@@ -65,7 +65,7 @@
 <text x="472" y="295" font-size="11" fill="#9eb0be">1: mossy_rock</text>
 <text x="472" y="310" font-size="11" fill="#9eb0be">2: forest_floor</text>
 <text x="472" y="325" font-size="11" fill="#9eb0be">3: stony_dirt_path</text>
-<text x="472" y="340" font-size="11" fill="#9eb0be">(geteilt: -172 MiB VRAM)</text>
+<text x="472" y="340" font-size="11" fill="#9eb0be">(geteilt: ~171 MiB VRAM)</text>
 <rect x="672" y="242" width="200" height="126" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
 <rect x="672" y="242" width="4" height="126" rx="2" fill="#64c291"/>
 <text x="686" y="263" font-size="12.5" font-weight="620" fill="#eef3f7">4. Wurzel-Harmonisierung</text>

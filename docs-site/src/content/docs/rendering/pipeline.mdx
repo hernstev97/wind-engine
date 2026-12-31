@@ -86,7 +86,7 @@ Dazu kommen feste Hilfstexturen mit exakt definierten Größen (`scene_pass.cpp`
 - **Unterwasser-Luftkuppel (`water_->air`)**: `384 × 384` (`RGBA16F` + `D32_SFLOAT`).
 - **3D-Windfeld (`wind_volume`)**: `64 × 64 × 16` (`RGBA16F`) aus `128 × 128 × 32` (`R8_UNORM`) Hindernis-Voxeln.
 - **GI-Voxel-Sonden (`probes`)**: `128 × 128 × 64` (`uint32`, 4 MiB) + grober Bounce-Puffer (`1/6` Auflösung ab 1080p, sonst `1/3`).
-- **Nebel-Froxel (`froxels`)**: `160 × 90 × 48` (`RGBA16F`).
+- **Nebel-Froxel (`froxels`)**: `160 × 90 × 48` (`RGBA16F`) — ein 3D-Kegelstumpf-Raster (*Frustum Voxel*) vor der Kamera.
 - **Bloom-Atlas (`bloom`)**: 4 Mip-Stufen ab `W/4 × H/4` in einem einzelnen gepackten `RGBA16F`-Bild.
 
 ---
@@ -102,35 +102,31 @@ Jeder Aufruf von `ScenePass::record()` (`engine/render_vk/src/scene_pass.cpp`) f
   source="engine/render_vk/src/scene_pass.cpp, water.cpp, optics.cpp"
 />
 
-1. **Frame-Start & Push-Konstanten (`Timestamp 0`)**: Startet den GPU-Timer und lädt die 128 Byte große `View`-Struktur (Kamera, Sonne, Flags, Pinsel-Ring) in alle Shader-Stufen.
-2. **Wellen-, Schwall- und 250K-SPH-Simulation (`water.cpp`, `sph.cpp`)**:
-   - Bei bewegten Seen lädt `Water::upload_waves` die aktuelle Höhen-Textur (`R32_SFLOAT`) und bis zu 256 fliegende Tropfen hoch.
-   - Bei aktiven Stromschnellen führt `Sph::record` bis zu **15 Compute-Kernel** (`sph.slang` + `rapids.slang`) mit Speicherbarrieren dazwischen aus: `sphHash` → `sphScan` → `sphBlocks` → `sphOffsets` → `sphSort` → `sphDensity` → (`sphForce` → `sphContact` → Rebuild × `2` oder `3` Substeps) → `sphGather` → `sphBlur` → `sphSurface` → `sphTransport` → `sphDetail` → `sphJets` → `sphSheet`. Danach kopiert der Pass den fertigen `film`-Puffer in die 12-Ebenen-Feldtextur (`RGBA32F`).
-3. **Einmalige Revisions-Uploads**: Nur wenn sich Welt-Revision, Materialpaket oder Hindernisgitter geändert haben, kopiert der Renderer Vertices, 4K-Bodenpaket, die 6×2 4K-Felsentexturen, Roboter-Maps oder die `128×128×32`-Windhindernisse in den GPU-Speicher. Der 1.120 Byte kleine `wind_schedule`-Puffer wird pro Frame gemappt aktualisiert.
-4. **Hillaire-Himmels-LUT & SH-Projektion (`sky_hillaire.slang`, bedingt)**: Läuft nur, wenn sich Sonnenwinkel oder Bodentyp ändern (oder nach Shader-Reload). `skyMain` berechnet die `384×128`-Atmosphären-LUT in 32 Raymarch-Schritten; `projectMain` projiziert die obere Hemisphäre in **9 L2-Spherical-Harmonics-Koeffizienten** (*SH*, kompakte Beschreibung des Umgebungslichts), den direkten Sonnenstrahl und einen gemittelten Boden-Bounce.
-5. **3D-GPU-Windfeld mit Lee-Windschatten (`wind_field.slang`)**: `windFieldMain` berechnet auf einem `64×64×16`-3D-Gitter die Windgeschwindigkeit inklusive logarithmischem Höhenprofil, wandernder Front, bis zu 16 Böen und einem **12-Schritt-Aufwind-Raymarch** (`0,55..15,35 m`, 3 Höhenlagen) gegen die Hindernis-Voxel. Der `A`-Kanal speichert den Schutzfaktor `shelter ∈ [0.40, 1.0]`. Optional werden bis zu 16 Welt-Messpunkte (`wind_probes`) für Tests zurückgeschrieben.
-6. **Gras-Dirty-Page-Upload (`grass.cpp`)**: Vergleicht den CPU-Spiegel der Gras-Instanzen in **64-Wurzel-Seiten (4 KiB)** und überträgt ausschließlich geänderte Seiten (z. B. nach Terrain-Edit, Streaming-Ring-Verschiebung oder Fußspuren) sowie die kompakten `float2`-Windbiegungen.
-7. **Fels-Meshlet-Klassifizierung Pass 1 (`cluster_cull.slang`)**: `classifyClusters` prüft alle Fels-Meshlets (max. 524.288 Kandidaten) gegen LOD-Pixelgröße, Sichtpyramide (*Frustum*), Rückseiten-Normalenkegel und die Hi-Z-Tiefenpyramide des **Vorframes**. Sofort sichtbare Cluster landen im Indirect-Draw-Puffer für Pass 1; vermutlich verdeckte Cluster werden nicht verworfen, sondern in die `deferred`-Liste für Pass 2 gerettet.
-8. **Szenen-Frustum-Culling & Augen-Wasser-Klassifizierung (`scene.slang`, `Timestamp 1`)**: `cullMain` prüft die Begrenzungskugeln aller regulären Draw-Aufrufe gegen das Frustum. Thread 0 führt zusätzlich `classifyEye()` aus: Es bestimmt exakt, ob die Kamera über, an oder unter der aktuellen Wasseroberfläche liegt, und schreibt die 52-Byte-`medium`-Struktur (inklusive GPU-gesteuertem Indirect-Draw-Kommando für den Flussspiegel).
-9. **Compute-Gras-Culling & Kompaktierung (`grass_cull.slang`, `Timestamp 11`)**: `grassCull` prüft alle Grashalm-Wurzeln mit strikter `precise`-FP32-Arithmetik (bitidentisch zum CPU-Referenz-Culler `GrassFrustumCuller`), `grassCompact` sammelt sichtbare Halme in zwei indirekte Zeichenaufrufe: **Primärliste** (3 Blätter = 25 Vertices) und **Detailliste `< 20 m`** (18 weitere Blätter = 160 Vertices für Ähren, Klee und 3D-Wildblumen).
-10. **3-Kaskaden-Schattenkarte (`scene.slang`, `cliff.slang`, `grass.slang`, `Timestamp 2`)**: Rendert bis zu 3 Kaskaden in den `6144×2048`-Atlas (`shadowMain` für Szene, `cliffShadow` mit `CULL_MODE_FRONT_BIT` auf LOD2 für Felsen, `grassShadow` für alle Gras-Instanzen ohne Frustum-Cull, damit Schatten von außerhalb des Bildes nicht abreißen).
-11. **Planare Spiegelung & Unterwasser-Luftkuppel (`scene.slang`, `cliff.slang`, `Timestamp 3`)**: Zeichnet bei Seen oder Flüssen die gespiegelte Welt in `W/2×H/2` (`reflectionMain`, `cliffMirror`). Liegt die Kamera nahe an oder unter Wasser, rendert der Pass zusätzlich die `384×384` stereografische **Luft-Hemisphäre** (`water_->air`) inklusive fliegender Wasserfall-Bänder für den Blick durch das Snell-Fenster.
-12. **Haupt-Geometrie, Two-Pass-Hi-Z-Recovery, Gras, Wasser & Gischt (`water.cpp`, `Timestamps 4, 8, 9, 5`)**:
-    - **12a. Opake Geometrie**: Optionaler Tiefen-Vorpass für Flussfelsen (`river_depth_`), alle opaken Objekte, **Fels-Pass 1** (`cliffVertex`/`cliffPixel`). Bei aktivem Two-Pass-Hi-Z (`single_sample && meshlets && hiz`): Renderpass kurz pausieren → **`reduceDepth`** (`hiz.slang`, erst 4×4-, dann 2×2-Max-Reduktion) → **`recoverClusters`** (`cluster_cull.slang`) prüft die `deferred`-Liste gegen die *aktuelle* Tiefe → Renderpass fortsetzen → **Fels-Pass 2** zeichnet neu aufgedeckte Cluster. Danach **Gras-Pass** (`grassVertex`/`grassPixel`, `Timestamps 12..13`).
-    - **12b. Opaker Snapshot für Wasser**: Löst (oder kopiert) den fertigen opaken Farb- und Tiefenpuffer nach `water_->direct`, `water_->indirect` und `water_->depth`, damit der Wasser-Shader darunterliegenden Grund für Brechung und Beer-Lambert-Absorption sicher lesen kann.
-    - **12c. Wasseroberfläche, Wasserfall & Tropfen**: `waterMain` zeichnet Seen und Stromschnellen (mit ±14-px-Brechungsschutz, Kaustik, Schaum, Snell-Fenster und Totalreflexion), gefolgt von ballistischen Wasserfall-Vorhängen (`id = 9`) und Seetropfen (`id = 8`).
-    - **12d. Gischt-/Nebel-Überlagerung**: Nach dem MSAA-Resolve zeichnet `mistMain` im Single-Sample-Pass weiche Spritzwasser- und Gischtpartikel (`id = 10`) mit Henyey-Greenstein-Vorwärtsstreuung (`g = 0.53`).
-13. **Cluster-Statistik-Readback**: Kopiert 44 Byte Meshlet-Zähler (Pass 1, Pass 2, Frustum, Cone, LOD) in den Host-Lesepuffer zur automatischen Verifikation.
-14. **Post-Processing-Kette (`scene_pass.cpp`, `optics.cpp`, `Timestamps 6, 37, 38, 39, 10, 7`)**:
-    - **14a. GTAO (`gtaoMain`)**: Umgebungsverdeckung im Bildschirmraum (`16` Taps ab 1080p, `80` Taps darunter); packt die geometrische Normale für den späteren 3×3-Bilateralfilter gleich mit in den Ausgangspuffer.
-    - **14b. Diffuse Global Illumination (`giMain` + `giResolve`)**: Verfolgt indirekte Lichtstrahlen über 3 Bildschirm-Schritte und 24 Voxel-DDA-Schritte im `128×128×64`-Sondengitter (`1/6` Auflösung × 8 Strahlen bei 1080p; `1/3` × 32 darunter) und glättet kantenbewahrend auf volle Auflösung.
-    - **14c. Screen-Space-Kontaktschatten (`contactMain`)**: 8 kurze Schritte zur Sonne (bis `12 m` Distanz, max. `8,5 cm` Strahllänge) für feine Fuß-, Gras- und Kiesel-Kontakte.
-    - **14d. Volumetrischer Froxel-Nebel (`fogMain`)**: Integriert das `160×90×48`-Froxel-Gitter logarithmisch mit Bodendunst, Luftperspektive, CSM-Lichtschäften und prozeduralen Wolkenschatten.
-    - **14e. Beleuchtungs-Komposition (`composeMain`)**: Führt direktes Licht × Kontaktschatten, indirektes Licht × bilaterales GTAO, GI-Bounce, Froxel-Nebel, Hillaire-Himmel, Unterwasser-Extinktion und Gischt zu linearem HDR (`radiance`) zusammen.
-    - **14f. TAA (`taaMain`)**: Temporale Glättung mit 16-Phasen-Halton-Jitter, 5-Tap-Catmull-Rom-Historie, YCoCg-Varianz-Clipping und 5 Materialklassen (`stable`, `grass`, `spray`, `liquid`, `moving`).
-    - **14g. Auto-Exposure & Bloom (`exposureMain`, `bloomDown`, `bloomUp`)**: 64-Bin-Histogramm aus 4.096 Stichproben (weiche `±1,35 EV`-Grenzen) plus 4-Stufen-Karis-Bloom gegen Glitzer-Ausreißer.
-    - **14h. Firefly-Limiter & AgX-Ausgabe (`displayMain`)**: Begrenzt isolierte 1-Pixel-Spitzen, mischt Bloom (`3,8 %`), wendet Belichtung und analytisches **AgX Base** + sRGB-Kurve an.
-15. **Präsentation & ImGui-Overlay (`Presenter::compose`)**: Blittet `final_color` in das Swapchain- oder Offscreen-Bild, prüft optional Pixel-Gleichheit (`PRESENTATION_MISMATCH`), rendert darüber die Dear-ImGui-Oberfläche und übergibt das Bild an X11/Offscreen.
+1. **Transfers, Revisions-Uploads & 250K-SPH (`Timestamp 0`, `water.cpp`, `sph.cpp`)**:
+   - Startet den GPU-Timer, pusht die 128-Byte-`View`-Struktur und überträgt bei bewegten Seen die Wellen-Textur (`R32_SFLOAT`) plus bis zu 256 Tropfen.
+   - Bei aktiven Stromschnellen läuft `Sph::record` (bis zu **15 Compute-Kernel** aus `sph.slang` + `rapids.slang`): Beim Reset/Tick 0 einmalig `rebuild()` (`sphHash` → `sphScan` → `sphBlocks` → `sphOffsets` → `sphSort` → `sphDensity`), im normalen Frame-Schritt direkt `2` (64K/128K) bzw. `3` (250K) Substeps aus `sphForce` → `sphContact` → `rebuild()`, gefolgt von `reconstruct` (`sphGather` → `sphBlur` → `sphSurface` → `sphTransport` → `sphDetail` → `sphJets` → `sphSheet`). Der `film`-Puffer wird in die Feldtextur (`RGBA32F`, **9 Ebenen** im Basis-SPH bzw. **12 Ebenen** mit Schaum/Sediment) kopiert.
+   - Nur bei geänderter Revision lädt der Pass Vertices, 4K-Bodenpaket, 6×2 4K-Felsentexturen, Roboter-Maps oder die `128×128×32`-Windhindernisse hoch; der 1.120-Byte-`wind_schedule`-Puffer wird gemappt aktualisiert.
+2. **Hillaire-Himmels-LUT & SH-Projektion (`sky_hillaire.slang`, bedingt)**: Läuft nur, wenn sich Sonnenwinkel oder Bodentyp ändern (oder nach Shader-Reload). `skyMain` berechnet die `384×128`-Atmosphären-LUT in 32 Raymarch-Schritten; `projectMain` projiziert die obere Hemisphäre in **9 L2-Spherical-Harmonics-Koeffizienten** (*SH*, kompakte Beschreibung des Umgebungslichts), den direkten Sonnenstrahl und einen gemittelten Boden-Bounce.
+3. **3D-GPU-Windfeld mit Lee-Windschatten (`wind_field.slang`)**: `windFieldMain` berechnet auf dem `64×64×16`-3D-Gitter die Windgeschwindigkeit inklusive logarithmischem Höhenprofil, wandernder Front, bis zu 16 Böen und einem **12-Schritt-Aufwind-Raymarch** (`0,55..15,35 m`, 3 Höhenlagen) gegen die Hindernis-Voxel. Der `A`-Kanal speichert den Schutzfaktor `shelter ∈ [0.40, 1.0]`. Optional werden bis zu 16 Welt-Messpunkte (`wind_probes`) für Tests zurückgeschrieben.
+4. **Culling Pass 1 — Gras-Upload, Meshlets, Szene & Gras-Cull (`grass.cpp`, `cluster_cull.slang`, `scene.slang`, `grass_cull.slang`, `Timestamps 1 & 11`)**:
+   - `GrassBuffers` überträgt geänderte 64-Wurzel-Seiten (4 KiB) und `float2`-Windbiegungen.
+   - `classifyClusters` prüft Fels-Meshlets (max. 524.288) gegen LOD, Frustum, Normalenkegel und Vorframe-Hi-Z und rettet vermutlich verdeckte Cluster in die `deferred`-Liste.
+   - `cullMain` filtert reguläre Draw-Aufrufe; Thread 0 prüft per `classifyEye()` die Kamerahöhe relativ zur Wasseroberfläche (`medium`-Puffer, 52 B).
+   - `grassCull` + `grassCompact` sortieren sichtbare Halme (bitidentisch zu CPU `GrassFrustumCuller`) in zwei indirekte Zeichenkommandos: Primärliste (25 Vtx) und Detailliste `< 20 m` (160 Vtx).
+5. **3-Kaskaden-Schattenkarte (`scene.slang`, `cliff.slang`, `grass.slang`, `Timestamp 2`)**: Rendert bis zu 3 Kaskaden in den `6144×2048`-Atlas (`shadowMain` für Szene, `cliffShadow` mit `CULL_MODE_FRONT_BIT` auf LOD2 für Felsen, `grassShadow` für alle Gras-Instanzen ohne Frustum-Cull).
+6. **Planare Spiegelung & Unterwasser-Luftkuppel (`scene.slang`, `cliff.slang`, `Timestamp 3`)**: Zeichnet bei Seen oder Flüssen die gespiegelte Welt in `W/2×H/2` (`reflectionMain`, `cliffMirror`). Liegt die Kamera nahe an oder unter Wasser, rendert der Pass zusätzlich die `384×384` stereografische **Luft-Hemisphäre** (`water_->air`) inklusive fliegender Wasserfall-Bänder für den Blick durch das Snell-Fenster.
+7. **Opake Szene & Two-Pass-Hi-Z-Recovery (`water.cpp`, `cliffs.cpp`, `hiz.slang`)**: Optionaler Tiefen-Vorpass für Flussfelsen (`river_depth_`), alle opaken Objekte in die 6 MRTs und **Fels-Pass 1** (`cliffVertex`/`cliffPixel`). Bei aktivem Two-Pass-Hi-Z (`single_sample && meshlets && hiz`): Renderpass kurz pausieren → **`reduceDepth`** (4×4-, dann 2×2-Max-Reduktion) → **`recoverClusters`** prüft die `deferred`-Liste gegen die *aktuelle* Tiefe → Renderpass fortsetzen → **Fels-Pass 2** zeichnet neu aufgedeckte Cluster.
+8. **Compute-Gras-Pass (`grass.slang`, `Timestamps 12, 13 & 4`)**: Ein einzelner `vkCmdDrawIndirect(..., drawCount = 2)`-Aufruf zeichnet erst die Primärhalme (3 Blätter = 25 Vertices) und danach alle Detail-Blätter unter 20 m (Ähren, Klee, 3D-Wildblumen = 160 Vertices) inklusive nahtlosem Boden-Wurzelblend.
+9. **Opaker Snapshot für Wasser (`water.cpp`, `Timestamp 8`)**: Löst (oder kopiert) den fertigen opaken Farb- und Tiefenpuffer nach `water_->direct`, `water_->indirect` und `water_->depth`, damit der Wasser-Shader darunterliegenden Grund für Brechung und Beer-Lambert-Absorption sicher lesen kann.
+10. **Wasseroberfläche, Wasserfall, Gischt & Stats (`water.slang`, `Timestamps 9 & 5`)**: `waterMain` zeichnet Seen und Stromschnellen (mit ±14-px-Brechungsschutz, Kaustik, Schaum, Snell-Fenster und Totalreflexion), gefolgt von ballistischen Wasserfall-Vorhängen (`id = 9`) und Seetropfen (`id = 8`). Nach dem MSAA-Resolve zeichnet `mistMain` im Single-Sample-Pass weiche Spritzwasser- und Gischtpartikel (`id = 10`) mit Henyey-Greenstein-Vorwärtsstreuung (`g = 0.53`). Anschließend landen 44 Byte Meshlet-Statistiken im Host-Lesepuffer.
+11. **GTAO (`gtaoMain`, `gtao.slang`, `Timestamp 6`)**: Umgebungsverdeckung im Bildschirmraum (`16` Taps ab 1080p, `80` Taps darunter); packt die geometrische Normale für den späteren 3×3-Bilateralfilter gleich mit in den Ausgangspuffer.
+12. **Diffuse Global Illumination (`giMain` + `giResolve`, `gi.slang`, `Timestamp 37`)**: Verfolgt indirekte Lichtstrahlen über 3 Bildschirm-Schritte und 24 Voxel-**DDA**-Schritte (*Digital Differential Analyzer*, schnelles Gitter-Durchschreiten) im `128×128×64`-Sondengitter (`1/6` Auflösung × 8 Strahlen bei 1080p; `1/3` × 32 darunter) und glättet kantenbewahrend auf volle Auflösung.
+13. **Screen-Space-Kontaktschatten (`contactMain`, `composite.slang`, `Timestamp 38`)**: 8 kurze Schritte zur Sonne (bis `12 m` Distanz, max. `8,5 cm` Strahllänge) für feine Fuß-, Gras- und Kiesel-Kontakte.
+14. **Volumetrischer Nebel & Beleuchtungs-Komposition (`fogMain`, `composeMain`, `Timestamps 39 & 10`)**: `fogMain` integriert das `160×90×48`-Froxel-Gitter logarithmisch mit Bodendunst, Luftperspektive, CSM-Lichtschäften und prozeduralen Wolkenschatten. `composeMain` führt direktes Licht × Kontaktschatten, indirektes Licht × bilaterales GTAO, GI-Bounce, Froxel-Nebel, Hillaire-Himmel, Unterwasser-Extinktion und Gischt zu linearem HDR (`radiance`) zusammen.
+15. **TAA, Auto-Exposure, Bloom, AgX & Präsentation (`taa.slang`, `optics.slang`, `presenter.cpp`, `Timestamp 7`)**:
+    - `taaMain`: Temporale Glättung mit 16-Phasen-Halton-Jitter, 5-Tap-Catmull-Rom-Historie, YCoCg-Varianz-Clipping und 5 Materialklassen (`stable`, `grass`, `spray`, `liquid`, `moving`).
+    - `exposureMain` + `bloomDown`/`bloomUp`: 64-Bin-Histogramm aus 4.096 Stichproben (weiche `±1,35 EV`-Grenzen; *EV = Exposure Value*, Belichtungsstufen) plus 4-Stufen-**Karis-Bloom** (helligkeitsgewichtetes Herunterrechnen gegen Glitzer-Ausreißer).
+    - `displayMain` → `Presenter::compose`: Begrenzt isolierte 1-Pixel-Spitzen, mischt Bloom (`3,8 %`), wendet Belichtung und analytisches **AgX Base** + sRGB an, blittet `final_color` in das Swapchain-/Offscreen-Bild, prüft optional Pixel-Gleichheit (`PRESENTATION_MISMATCH`) und zeichnet darüber das Dear-ImGui-Overlay.
 
 ---
 
@@ -144,7 +140,7 @@ Im `4K-Felsental` (`examples/valley/cliffs.json`) stehen 82 hochaufgelöste Fels
   src="diagrams/meshlet-hiz-culling.svg"
   alt="Ablauf des Two-Pass-Hi-Z-Meshlet-Cullings von Pass 1 über die Tiefenpyramide zur Nachholung in Pass 2"
   caption="Zweistufiges GPU-Culling in cluster_cull.slang und hiz.slang: Pass 1 nutzt die Tiefenpyramide des Vorframes; potenziell verdeckte Cluster werden in deferred zwischengespeichert und in Pass 2 gegen die frische Tiefenpyramide geprüft — so gehen bei schnellen Kameraschwenks keine Felsen verloren."
-  source="engine/render_vk/src/cliffs.cpp, shaders/cluster_cull.slang, hiz.slang"
+  source="engine/render_vk/src/cliffs.cpp, engine/render_vk/shaders/cluster_cull.slang, engine/render_vk/shaders/hiz.slang"
 />
 
 - **Stufenlose LOD-Wahl (`clusters.slang`)**: Die projizierte Bildschirmgröße bestimmt eine kontinuierliche Koordinate `coord ∈ [0, 2]`. Im Übergangsbereich zweier Detailstufen nutzt `cliffPixel` ein Bildschirm-Dithering (*Interleaved Gradient Noise*), damit Übergänge ohne sichtbares Aufploppen ineinander blenden.
@@ -159,7 +155,7 @@ Eine einzige Schattenkarte kann nicht gleichzeitig 2 Meter vor der Kamera gestoc
   src="diagrams/shadow-cascades.svg"
   alt="Drei gestaffelte Schatten-Kaskaden um die Kamera mit Radien 4,5 m, 15 m und 46 m sowie Überblendzonen"
   caption="Drei Kaskaden in shadow_pcf.slang: Nah an der Kamera sorgt eine kleine 4,5-m-Kachel für hohe Texeldichte, nach außen übernehmen 15 m und 46 m. Texel-Snapping verhindert Flimmern bei Kamerabewegung; PCSS weitet den Halbschatten physikalisch mit dem Abstand zum Schattenwerfer auf."
-  source="engine/render_vk/src/scene_pass.cpp, shaders/shadow_pcf.slang"
+  source="engine/render_vk/src/scene_pass.cpp, engine/render_vk/shaders/shadow_pcf.slang"
 />
 
 - **Texel-Snapping & Overhead-Crossfade**: Die Kaskaden-Mittelpunkte rasten auf ganzzahligen Schatten-Texeln ein, damit Schattenkanten beim Laufen nicht „kriechen“. Bei hohen Übersichts-Kameras (`eye.z > height + 4,5 m`) blendet `overhead_weight` Kaskade 0 (`3,5 m`) und 1 (`5,0 m`) weich auf den Boden direkt unter der Kamera um.
@@ -229,7 +225,7 @@ Die Shader liegen unter `engine/render_vk/shaders/` und werden zur Build-Zeit du
 | `cluster_cull.slang` | Compute: `classifyClusters`, `recoverClusters` | Pass-1- und Pass-2-GPU-Meshlet-Culling (LOD, Frustum, Cone, Hi-Z) |
 | `clusters.slang` | Modul-Bibliothek | Datenstrukturen & projizierte LOD-Formel (`lodCoordinate`) für Meshlets |
 | `composite.slang` | Compute: `contactMain`, `composeMain` | Screen-Space-Kontaktschatten + finale HDR-Beleuchtungs-Komposition |
-| `display.slang` | Modul-Bibliothek | `develop()`: Bloom-Mischung (`3,8 %`), Belichtung und AgX-Ausgabe |
+| `display.slang` | Modul-Bibliothek | `develop()`: mischt Bloom (`3,8 %`) und Belichtung ins lineare HDR (AgX/sRGB folgt in `optics.slang::displayMain`) |
 | `gi.slang` | Compute: `giMain`, `giResolve` | Screen+Voxel-DDA-Strahlverfolgung und kantenbewahrende GI-Glättung |
 | `grass.slang` | VS/PS: `grassVertex`, `grassPixel`, `grassShadow` | Rendern & Schattenwurf aller 4 botanischen Wiesen-Archetypen + Wurzel-Blend |
 | `grass_cull.slang` | Compute: `grassCull`, `grassCompact` | FP32-bitidentisches Frustum-/LOD-Culling und 2-Listen-Kompaktierung |
@@ -276,7 +272,7 @@ Die Shader liegen unter `engine/render_vk/shaders/` und werden zur Build-Zeit du
 | --- | --- | --- |
 | **Gesamt-GPU-Zeit (P95)** | **`<= 8,0 ms`** (Ziel `>= 100 FPS`) | `ms(0, 7)` (Frame P99 `<= 16,67 ms`) |
 | Upload + Compute-Culling | `<= 0,6 ms` | `cull` + `grass_cull` (`0→1`, `1→11`) |
-| Schatten-Atlas / + Kontaktschatten | `<= 1,1 ms` / `<= 1,2 ms` | `shadows` (`11→2`) + `contact_ms` (`→38`) |
+| Schatten-Atlas / + Kontaktschatten | `<= 1,1 ms` / `<= 1,2 ms` | `shadows` (`11→2` mit Gras, `1→2` ohne Gras) + `contact_ms` (`→38`) |
 | Opake Szene (+ Resolve) | `<= 1,8 ms` | `opaque` + `resolve` (`3→4`, `9→5`) |
 | Compute-Gras (`cull + draw`) | `<= 1,8 ms` | `grass_cull` + `grass_draw` (`12→13`) |
 | Wasser (See) / SPH 64k / 128k / 250k | `<= 1,0` / `1,2` / `2,0` / `3,5 ms` | `field_upload + reflection + snapshot + surface` |

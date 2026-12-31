@@ -49,7 +49,7 @@ Egal ob ein Mensch im Editor einen Berg mit dem Pinsel hochzieht, `worldctl` ein
 
 ### 3. Strikte CPU-/GPU-Trennung
 Nur die **CPU** besitzt den Spielzustand und die Simulationszeit (`60 Hz`). Alle Kernmodule (`world_core`, `sim_core`, `nature_sim`, `placement_core`, `replay_core`, `worldctl`) bauen mit `WIND_GRAPHICS=OFF` **komplett ohne Vulkan, SDL3 oder Grafikkarte**.
-Ein automatischer Vertragstest (`contracts.cpu_links` in `scripts/check_cpu.py`) prüft per `nm` und `ldd`, dass keine einzige Grafik-Bibliothek versehentlich in CPU-Module hineinrutscht. Die Grafik-Schicht (`render_vk`) bekommt pro Frame ausschließlich einen **schreibgeschützten Snapshot** (`std::shared_ptr<const world::Snapshot>`).
+Ein automatischer Vertragstest (`contracts.cpu_links` in `scripts/check_cpu.py`) prüft per `nm` und `ldd`, dass keine einzige Grafik-Bibliothek versehentlich in CPU-Module hineinrutscht. Die Grafik-Schicht (`render_vk`) bekommt pro Frame ausschließlich einen **schreibgeschützten Snapshot** (`const world::Snapshot&` in `render::Frame`, abgeleitet aus dem `std::shared_ptr<const world::Snapshot>` von `World::snapshot()`).
 
 ### 4. Maschinenweiter GPU-Lock (exit code `5`)
 Auf einer Entwicklungs-Maschine teilen sich oft mehrere Agenten oder Werkzeuge denselben Rechner. Damit sich zwei Grafikprozesse nicht gegenseitig die Leistungsmessung verfälschen oder den Grafikspeicher sprengen, gibt es genau **eine exklusive Sperre** unter `/tmp/wind-engine-gpu.lock` (`engine/platform_pc/src/gpu_lock.cpp`).
@@ -59,7 +59,7 @@ Auf einer Entwicklungs-Maschine teilen sich oft mehrere Agenten oder Werkzeuge d
 ### 5. Fensterlose Tests (kein Desktop-Flackern)
 Coding-Agenten dürfen niemals ein sichtbares Fenster auf dem Desktop öffnen (`docs/agents/rendercheck.md`). Deshalb besitzt die Wind Engine zwei fensterlose Wege:
 - **Offscreen-Modus (`--headless`):** `rendercheck` und `wind_editor --headless --script ...` rendern direkt in einen Grafikspeicher-Puffer, prüfen die ImGui-Oberfläche auf abgeschnittene Texte (`layout.json`) und schreiben Bilder oder H.264-Videos direkt über FFmpeg.
-- **Isolierter Swapchain-Test (`scripts/headless_window.py`):** Wenn die echte SDL3-Fensteranbindung geprüft werden muss, startet die Engine in einem privaten `gamescope --backend headless` + Linux-`bubblewrap`-Container, während ein Wächter prüft, dass auf dem echten Desktop (`X11` / `KWin`) exakt **0 Fenster** auftauchen.
+- **Isolierter Swapchain-Test (`scripts/headless_window.py`):** Wenn die echte SDL3-Fensteranbindung samt **Swapchain** (die Bildpuffer-Kette zwischen Vulkan und dem Monitor) geprüft werden muss, startet die Engine in einem privaten `gamescope --backend headless` + Linux-`bubblewrap`-Container, während ein Wächter prüft, dass auf dem echten Desktop (`X11` / `KWin`) exakt **0 Fenster** auftauchen.
 
 ### 6. Abnahmepakete und blinde Cross-Reviews
 Ein grüner Unit-Test beweist nicht, dass das Bild stimmt (`AGENTS.md`, Regel 5). Jede sichtbare Änderung durchläuft feste Wahrheits-Gatter:
@@ -92,7 +92,7 @@ Damit ein späterer Wechsel auf 3D-Voxel **nicht** Physik, Grafik, Weg-Platzieru
 />
 
 :::caution[Automatisch durchgesetzt per Compiler-AST]
-Die `TerrainChunkMesh`-Grenze ist kein bloßer Wunsch auf Papier: Der CTest `contracts.terrain_boundary` (`scripts/check_terrain_boundary.py`) analysiert die öffentlichen Header von `wind::world` über Clangs AST-Dump, prüft per `ninja -t deps` alle Header-Abhängigkeiten und durchsucht sämtliche Konsumenten-Quellen nach verbotenen Höhenfeld-Zugriffen.
+Die `TerrainChunkMesh`-Grenze ist kein bloßer Wunsch auf Papier: Der CTest `contracts.terrain_boundary` (`scripts/check_terrain_boundary.py`) analysiert die öffentlichen Header von `wind::world` über Clangs **AST-Dump** (*Abstract Syntax Tree*, also den vom Compiler zerlegten Strukturbaum des C++-Codes), prüft per `ninja -t deps` alle Header-Abhängigkeiten und durchsucht sämtliche Konsumenten-Quellen nach verbotenen Höhenfeld-Zugriffen.
 :::
 
 ## Phasenplan: Was gehört heute hinein — und was nicht?
