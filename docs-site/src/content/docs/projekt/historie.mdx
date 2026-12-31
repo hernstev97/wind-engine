@@ -1,0 +1,112 @@
+---
+title: Projekt-Historie (WIND-1 bis WIND-31)
+description: Vollständige Chronik der Wind Engine vom initialen Commit bis PR #38 (WIND-21) — belegt aus Git-Historie und Pull Requests.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Zwischen dem 27. und 30. Dezember 2026 wuchs die Wind Engine über 38 gemergte Pull Requests von einem reinen Spezifikations-Gerüst zu einer vollständigen C++20-/Vulkan-1.3-Engine mit 250K-SPH-Stromschnellen, GPU-Meshlets, Diffuse GI, 3D-Windfeld und 5-Szenen-Showcase. Diese Seite dokumentiert jeden Meilenstein chronologisch anhand der Git-Historie auf main."
+  paths={[
+    'reports/wind-1/',
+    'reports/wind-2/',
+    'reports/wind-3/',
+    'reports/wind-4/',
+    'reports/wind-5/',
+    'docs/human/status.md',
+  ]}
+/>
+
+## Entwicklungsphasen im Überblick
+
+Die 38 gemergten Pull Requests auf `main` (Commit `e918654` bis `85eb01a`) gliedern sich in vier deutlich erkennbare Wellen — begleitet von vier internen „Axt-Runden“ (PR #2, #6, #9, #13), die zwischendurch gezielt Werkzeugkette, Prüfskripte und Review-Geschwindigkeit schärften.
+
+```mermaid
+flowchart LR
+  W1["Welle 1 · 27.12.\nFundament, CPU-Kerne & Editor\nWIND-1 .. WIND-8 (PR #1–#15)"]
+  W2["Welle 2 · 28.12. früh\nGras, Wasser, Roboter & 4K\nWIND-6, 9, 8, 12, 14, 11, 15 (PR #16–#22)"]
+  W3["Welle 3 · 28.12. spät\nSuper-Eyes, TAA, SPH & GI\nWIND-22, 13, 16, 24, 17, 18, 26, 25, 27 (PR #23–#31)"]
+  W4["Welle 4 · 29.–30.12.\nCSM, Nebel, Meshlets, Snell,\nShowcase, Wiese & Wind\nWIND-28..31, 19, 20, 21 (PR #32–#38)"]
+
+  W1 --> W2 --> W3 --> W4
+```
+
+### Sichtbarer Fortschritt aus den eingecheckten Reports (`WIND-1` bis `WIND-4`)
+
+Für die ersten vier Grafik-Meilensteine liegen noch Original-Abnahmebilder direkt im Repository unter `reports/`:
+
+<Screenshot
+  src="repo/wind-1-after.png"
+  alt="WIND-1 Kalibrierszene nach JSON-Edit mit verschobenem Ost-Marker"
+  caption="WIND-1 (PR #1, 27.12.2026): Erster vollständiger End-to-End-Beweis — das Windrad und die Vermessungsmarker nach einer einzigen JSON-Änderung (323,97 px Schwerpunkt-Versatz)."
+  source="reports/wind-1/after.png"
+/>
+
+<Screenshot
+  src="repo/wind-3-after.png"
+  alt="WIND-3 4-Chunk-Terrain nach raise_island.json"
+  caption="WIND-3 (PR #4, 27.12.2026): Vier nahtlose 32-m-Terrain-Chunks mit triplanarer Schattierung und einem See direkt über der gemeinsamen Ecke — nach dem Heben der zentralen Insel per raise_island.json."
+  source="reports/wind-3/window-after.png"
+/>
+
+<Screenshot
+  src="repo/wind-4-after.png"
+  alt="WIND-4 Interaktiver Editor mit ImGui-Oberfläche nach Live-IPC-Insel-Edit"
+  caption="WIND-4 (PR #12, 27.12.2026): Erster interaktiver Gelände-Editor mit deutscher Dear-ImGui-Oberfläche nach einem live per worldctl --ipc eingespeisten Insel-Befehl (Revision 6 → 7)."
+  source="reports/wind-4/window-after.png"
+/>
+
+---
+
+## Vollständige Chronik (Initial-Commit + PR #1 bis PR #38)
+
+Alle Datumsangaben stammen aus den Merge-Zeitstempeln (`mergedAt`) auf `main`; alle Beschreibungen sind direkt aus PR-Titeln und Commit-Nachrichten belegt.
+
+| Datum | PR | Ticket / Thema | Kurzbeschreibung |
+| --- | ---: | --- | --- |
+| 2026-12-27 | — | Initial (`e918654`) | Grunddokumentation, Architekturgesetze, Coding-Standard und `unit-07`-Referenzspezifikation angelegt |
+| 2026-12-27 | #1 | **WIND-1** | C++20-Fundament (`world_core`, `sim_core`, `worldctl`, `platform_pc`) und gemeinsame Vulkan-1.3-Capture-Pipeline (`rendercheck`) |
+| 2026-12-27 | #2 | *Axt-Runde 1* | `scripts/wind_doctor.py` (Vulkan-/Sync-Prüfung) und signierte Abnahmepakete (`scripts/acceptance_bundle.py`) |
+| 2026-12-27 | #3 | `nature_sim` (Stufe 1) | Deterministische CPU-Simulation für Wind, Wiese und 6-Bohlen-Bruch als Basis für WIND-5 und WIND-6 |
+| 2026-12-27 | #4 | **WIND-3** | Vier 32-m-Terrain-Chunks (`TerrainChunkMesh`), editierbare Seen mit Ufernässe und triplanare Schattierung |
+| 2026-12-27 | #5 | **WIND-2** | Outdoor-PBR-Kalibrierung mit 4K-Poly-Haven-Scans (`boulder_01`, `stony_dirt_path`), Hillaire-Himmel, GTAO und CPU-Cycles-AgX-Referenz |
+| 2026-12-27 | #6 | *Axt-Runde 2* | Offline-Bildvergleich (`inspect_diff.py`), 4-Preset-CPU-Gate (`verify_cpu.py`) und Natur-Diagnosen (`wind_sim_probe.py`) |
+| 2026-12-27 | #7 | **WIND-7** (CPU-Kern) | `replay_core`: Versionierte Spielstände (v1→v2 Migration, FNV-1a64 + SHA-256), `ReplayTape` und `CameraRigSync` |
+| 2026-12-27 | #8 | **WIND-5** (CPU-Kern) | `placement_core`: Geländefolgende Weg-Splines, Prop-Platzierer und 6-Bohlen-Brückenkopplung (`BridgeAssembly`) |
+| 2026-12-27 | #9 | *Axt-Runde 3* | Automatische CPU-Modul-Erkennung (`wind_modules.json`), gezieltes `tidy.py --changed` und Phase-0-Doku-Abgleich |
+| 2026-12-27 | #10 | **WIND-6** (CPU-Kern) | `MeadowInstancePacker` (64-Byte-`std430`) und bitidentischer CPU-Referenz-Frustum-Culler (`GrassFrustumCuller`) |
+| 2026-12-27 | #11 | **WIND-8** (Asset) | Starrer Standard-Roboter `unit-07` (`unit-07.glb`), CPU-Blender-Generator (`tools/blender/`) und die 3 Mode-Vorschau-GLBs |
+| 2026-12-27 | #12 | **WIND-4** | Interaktiver Gelände-Editor (`wind_editor`) mit Jolt-Kugel, Live-IPC, Live-Shader-/Asset-Reload, `F9`-Repro und GPU-Pause |
+| 2026-12-27 | #13 | *Axt-Runde 4* | Wiederaufnehmbare Abnahmephasen (`--resume`) und 30-Sekunden-Offline-Preflight (`scripts/preflight_visual.py`) |
+| 2026-12-27 | #14 | **WIND-5** (Editor/GPU) | Interaktives Weg-Zeichnen, Prop-Platzieren und 6-Bohlen-Holzsteg mit sichtbarem Biegen und Bruch in Vulkan & Jolt |
+| 2026-12-28 | #15 | **WIND-10** | Fensterloser Headless-Editor (`--headless --script`, Layout-Clipping-Check, FFmpeg-MP4) und `gamescope`-Swapchain-Isolation |
+| 2026-12-28 | #16 | **WIND-6** (GPU) | Compute-Gras-Culling, Windbiegung und bleibende Trampelspuren für über 100.000 Graspflanzen in Vulkan |
+| 2026-12-28 | #17 | **WIND-9** | Tiefenbewusstes Seewasser mit 4-Tap-Brechung, Beer-Lambert-Absorption, Kaustik, Fresnel, Meniskus und Spiegelung |
+| 2026-12-28 | #18 | **WIND-8** (Laufzeit) | Spielbarer 275-kg-Roboter `unit-07` in Vulkan & Jolt (2-Link-IK, 18-Punkt-Sohle, Federn, Steg- und Wiesen-Kopplung) |
+| 2026-12-28 | #19 | **WIND-12** | Maus-Einfang per Klick im Spielmodus (`PlayMouse`), sauberes Lösen per `Esc`/Fokusverlust und CPU-Tests |
+| 2026-12-28 | #20 | **WIND-14** | CPU-Flachwasser-Löser (`ShallowWater` in `nature_sim`) mit Manning-Reibung, adaptivem Subcycling und Wasserfall-Kanten |
+| 2026-12-28 | #21 | **WIND-11** | Dynamische Fensterauflösung bis 4K (`fast`/`native`/`4k`), Swapchain-Resize-Härtung und 2-Flight-Vulkan-Pipelining |
+| 2026-12-28 | #22 | **WIND-15** | CPU-Seewellenfeld (`LakeWaveField`), Kontakt-Kielwasser, 256 ballistische Tropfen und sekundäre Landungsringe |
+| 2026-12-28 | #23 | **WIND-22** | „Agent Super-Eyes“ (`scripts/wind_eyes.py`: Orbit, 4×-Lupe, X-Ray, Shimmer-Map) und PID-basierte Fensterprüfung |
+| 2026-12-28 | #24 | **WIND-13** | TAA (`taa.slang`) mit 16-Phasen-Halton-Jitter, Texel-gesnappte Schatten und automatisches `--shimmer-gate` |
+| 2026-12-28 | #25 | **WIND-16** | Lokaler Wasserschwall über Felsen (`Overwash`) und zeitlich abklingende 32-cm-Ufernässe in Vulkan |
+| 2026-12-28 | #26 | **WIND-24** | GPU-SPH-Flachwasser mit bis zu 250.000 Partikeln (`sph.slang`, 11 Kernels) und glatterer Felskante |
+| 2026-12-28 | #27 | **WIND-17** | Live-Watwellen, Zwei-Wege-Strömungsdrift zwischen Jolt & SPH, gespiegelte Wellenfronten, Tropfen und TAA-Schutz |
+| 2026-12-28 | #28 | **WIND-18** | Stromschnellen, advektierter Weißwasserschaum, ballistische Wasserfall-Vorhänge und stabile Gischt (`rapids.slang`) |
+| 2026-12-28 | #29 | **WIND-26** | 4K-CC0-Naturbibliothek (6 Felsen + 3 Oberflächen), deterministische LOD0..2-Vereinfachung und 98-Ebenen-`RockProxy` |
+| 2026-12-28 | #30 | **WIND-25** | AAA-Look-Pass für die Stromschnellen: 6 gescannte 4K-Flussfelsen, 3-Chart-Schaum, lichtdurchlässiger Wasserfall |
+| 2026-12-28 | #31 | **WIND-27** | Diffuse Global Illumination (`probes.cpp`, `gi.slang`): `128×128×64`-Voxel-Sonden, Screen+Voxel-DDA-Rücklicht |
+| 2026-12-29 | #32 | **WIND-28** | 3-Kaskaden-Schatten (`6144×2048`), PCSS-Halbschatten, Overhead-Crossfade und 8-Schritt-Kontaktschatten |
+| 2026-12-29 | #33 | **WIND-29** | Volumetrischer Froxel-Nebel (`160×90×48`), Lichtschäfte, Wolkenschatten, Gischt-Streulicht, 4-Mip-Bloom, Auto-Exposure & 1.024-m-TAA |
+| 2026-12-29 | #34 | **WIND-30** | GPU-Meshlets (`64v/124t`), Two-Pass-Hi-Z-Occlusion-Culling und 32 Bindless-4K-Materialslots im `4K-Felsental` |
+| 2026-12-29 | #35 | **WIND-19** | Unterwasseransicht mit Snell-Fenster (`48,6°`), Totalreflexion (TIR), `384×384`-Luftkuppel und sauberem Split-Lens-Tauchübergang |
+| 2026-12-30 | #36 | **WIND-31** | Fünf Live-Szenen im Editor (`Showcase`, `Stromschnellen`, `4K-Felsental`, `Unterwasser`, `Editor-Wiese`), Freiflug und 15-Lauf-Review |
+| 2026-12-30 | #37 | **WIND-20** | Vier botanische Wiesen-Archetypen (Gras, Ähren, Klee, 3D-Wildblumen), nahtloser Wurzel-Übergang und 15-km²-`MeadowStreamingRing` |
+| 2026-12-30 | #38 | **WIND-21** | Gemeinsames 3D-GPU-Windfeld (`64×64×16`) mit 12-Schritt-Lee-Windschatten (Gras, Wasser, Gischt) und organisches 4K-Boden-/Weg-Blending (`85eb01a`) |
+
+:::note[Hinweis zur Ticket-Nummerierung]
+- **WIND-23** existiert in der Codebasis als verbindlicher Post-Processing-Budget-Vertrag (`P50 <= 0,700 ms` und `P95 <= 1,100 ms` in `scripts/post_budget.py` und `docs/agents/fidelity-and-benchmarks.md`), der im Rahmen von WIND-18, WIND-28 und WIND-29 durchgesetzt wurde, ohne einen isolierten Einzel-PR mit eigener Nummer zu tragen.
+- **WIND-7** wurde als deterministischer CPU-Speicher-/Replay-Kern in PR #7 umgesetzt; die ursprünglich für WIND-7 vorgesehene integrierte Spielszene entstand anschließend in `WIND-8` (`examples/robot/scene.json`) und `WIND-31` (`Showcase`).
+- **WIND-20 und WIND-21** wurden inhaltlich zuletzt auf dem fertigen Showcase-/Felsental-Stand gemergt (PR #37 und #38 am 30.12.2026), daher folgen sie zeitlich auf WIND-31.
+:::

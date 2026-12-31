@@ -1,0 +1,100 @@
+---
+title: Offene Punkte, Grenzen und veraltete Doku
+description: Bekannte Probleme, Treiber-Befunde, knappe Budgets, technische Schulden, Liste aller veralteten Repo-Dokumente und offene Fragen.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+
+<PageMeta
+  summary="Kein komplexes Engine-Projekt ist jemals frei von Grenzen, technischen Schulden oder liegen gebliebenen Dokumenten. Diese Seite sammelt ehrlich und belegbar alle bekannten Defekte, knappen Performance-Reserven, noch nicht umgesetzten Phasen-Bestandteile, eine vollständige Audit-Liste veralteter Dateien im Repository sowie alle Punkte, die sich aus Code und Historie derzeit nicht eindeutig klären lassen."
+  paths={[
+    'tools/capture/reload.cpp',
+    'engine/render_vk/src/pipelines.cpp',
+    'scripts/driver_probe.cpp',
+    'docs/agents/fidelity-and-benchmarks.md',
+    'docs/human/',
+    'README.md',
+  ]}
+/>
+
+## Überblick nach Risikokategorie
+
+```mermaid
+flowchart LR
+  P["Offene Punkte"] --> BUG["Echte Code- & Treiber-Befunde\n(immersion.slang-Watch, NVIDIA LSan/TSan)"]
+  P --> PERF["Knappe Budgets & Architektur-Schulden\n(SPH+MSAA, Felsental-Scene, kein PipelineCache)"]
+  P --> FEAT["Bewusst spätere Phasen / Lücken\n(unit-07-Modi, Audio, Jolt-Cache-Restore)"]
+  P --> DOCS["Veraltete Repo-Dokumentation\n(README, roadmap, status, module-map, …)"]
+  P --> UNK["Unklar / offen\n(Name unit-07, Voxel-Format, 5-Min-Test)"]
+```
+
+---
+
+## 1. Bekannte Code- und Treiber-Befunde
+
+| Befund | Beleg im Code / Report | Auswirkung & Einordnung |
+| --- | --- | --- |
+| **`immersion.slang` fehlt im Hot-Reload-Watcher** | `tools/capture/reload.cpp:113–143` überwacht **30** `.slang`-Dateien per `inotify`, während `scripts/editor_shaders.py` **31** Dateien liest | Wer im laufenden Editor (`--watch-shader`) ausschließlich `immersion.slang` ändert, löst keinen automatischen Shader-Reload aus. |
+| **NVIDIA-Treiber-Leaks bei LeakSanitizer (`LSan`)** | `reports/wind-4/README.md`, `reports/wind-1/sanitizers.md`, `scripts/driver_probe.cpp` | Unter NVIDIA-Treiber `620.73.04` + Clang `23.1.5` meldet LSan beim Beenden von Grafik-Binaries **3.284 Bytes (27 Allokationen)** — identisch in der 42-Zeilen-Sonde `driver_probe.cpp` (1.098 B NVIDIA + 2.186 B D-Bus/X11). Mit `VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1 __GL_APPLICATION_PROFILE=0` endet LSan grün; standardmäßig bleiben die Flags aus. |
+| **Kein GPU-TSan auf NVIDIA `620.73.04`** | `scripts/driver_probe.cpp` (`-DPROBE_DEVICE`), `wind_doctor.py --probe-driver-sanitizers` | `vkCreateDevice` stürzt unter ThreadSanitizer in `libnvidia-glcore.so.620.73.04` mit SIGSEGV ab (Exit `66`). Alle **CPU**-TSan-Tests bestehen hingegen mit 0 Unterdrückungen. |
+| **3 Upstream-SDL3-Compiler-Warnungen** | `reports/wind-1/README.md` | Nur im isolierten Vendor-Target `SDL3::SDL3-static` (nicht im Wind-Engine-Code). |
+
+---
+
+## 2. Knappe Budgets und technische Schulden
+
+1. **120-Hz-Desktop-Preemption beim Post-Processing (`scripts/post_budget.py`, `docs/agents/fidelity-and-benchmarks.md`)**: Auf einem gemeinsam genutzten 120-Hz-Desktop verursachte Compositor-Preemption gelegentliche Sprünge von `+0,30..0,40 ms` in einzelnen GPU-Intervallen. Deshalb gelten seither zwei harte Post-Grenzen parallel (`P50 <= 0,700 ms` **und** `P95 <= 1,100 ms`).
+2. **64k SPH + `4× MSAA` überschreitet das Wasser-Budget (`docs/agents/fidelity-and-benchmarks.md`)**: Während `1× TAA` alle drei SPH-Stufen sicher einhielt (`0,92 ms` / `0,93 ms` / `1,27 ms`), verfehlte der separate `64k + 4× MSAA`-Vergleich das `1,2 ms`-Ziel mit **`1,638 ms`**.
+3. **Felsental-Szenenpass oberhalb des Regressions-Limits (`docs/agents/fidelity-and-benchmarks.md`)**: Mit 5,82 Mio. Quelldreiecken blieb das `4K-Felsental` insgesamt sehr schnell (`4,24–4,27 ms` GPU P95, `262 FPS`), sein `scene`-Pass lag jedoch bei **`2,149 ms` P95** (gegenüber dem `1,8 ms`-Limit der älteren Regressions-Szenen `full`/`rapids`/`meadow`).
+4. **Kein persistenter `VkPipelineCache` (`engine/render_vk/src/pipelines.cpp:300, 663`)**: Sowohl Grafik- als auch Compute-Pipelines übergeben `VK_NULL_HANDLE`, sodass Pipelines bei jedem Prozessstart neu erstellt werden.
+5. **SPH-Shader nicht im Live-Reload (`engine/render_vk/src/pipelines.cpp`)**: `Renderer::reload_shaders` lädt die 33 Haupt-Einstiegspunkte neu, nicht aber die 15 SPH-Kernels aus `sph.slang` und `rapids.slang`.
+6. **Two-Pass Hi-Z unter `4× MSAA` deaktiviert (`engine/render_vk/src/cliffs.cpp:232`)**: Da ein `SAMPLE_ZERO`-Resolve nicht über alle 4 Samples konservativ ist, läuft Two-Pass-Hi-Z nur im Single-Sample-Modus (`single_sample = true`).
+7. **Showcase-Benchmark-Gate prüft Einzelpässe nicht im `passed`-Flag (`scripts/bench_showcase.py:120–121`)**: Alle Einzelpässe (`fog`, `gi`, `shadow_contact`, `post`, `water`, `grass`, `scene`, `opaque`) werden zwar exakt ausgerechnet und protokolliert, `passed` prüft dort aber nur die Summen (`fps`, `gpu_p95`, `frame_p99`, `sim/prep`, `spikes`, `heap`, VRAM).
+8. **1.024-Befehle-Log-Limit ohne Snapshot-Verdichtung (`engine/world_core/src/model.hpp`)**: `max_commands = 1024` zählt auch `undo`- und `redo`-Befehle mit; ein langer Editor-Abend kann das Limit erreichen, da es noch keine Log-Kompaktierung gibt.
+9. **Mehrere Seen teilen nur ein dynamisches `LakeWaveField` (`engine/sim_core/src/decks.hpp:138–184`)**: Nur `snapshot.lakes.front()` erhält ein `144×144`-Wellenfeld; weitere Seen in derselben Szene bleiben flache `WaterPlane`-Ebenen.
+10. **`SavePackage` stellt keine internen Jolt-Kontakt-Caches wieder her (`engine/replay_core/README.md`)**: `restore_world` lädt das Welt-Protokoll; für bitidentische Jolt-Innenzustände braucht es aktuell das Abspielen eines `ReplayTape` ab Startzustand.
+11. **Inkonsistente CMake-FP-Flag-Duplizierung**: `placement_core/CMakeLists.txt` und `replay_core/CMakeLists.txt` setzen `-fno-fast-math -ffp-contract=off -fno-associative-math` explizit zusätzlich zu `wind_target`, `nature_sim/CMakeLists.txt` verlässt sich allein auf `wind_target`.
+
+---
+
+## 3. Noch nicht umgesetzte Funktionsbereiche (Phase 1 / 2 / 3)
+
+- **Ausstattungs-Modi von `unit-07` (`combat`, `flight`, `terraforming`)**: Alle drei GLBs unter `assets/characters/default-robot/modes/` sind Khronos-validierte Blender-Vorschauen (0 Fehler), werden aber von der C++-Engine nicht geladen. Die zugehörigen Spielsysteme (Rüstungswechsel per `STEP`-Alpha, Energieschild, Schwebeflug-Schubdüsen, Terraforming-Applikator mit Erdschollen) sowie Laufzeit-Unterstützung für `KHR_animation_pointer` fehlen noch.
+- **Audio**: Es gibt noch keine Audio-Assets und keine SDL3-Audio-Anbindung (geplant für Phase 3).
+- **3D-Voxel-/SDF-Terrain-Backend**: Die `TerrainChunkMesh`-Grenze und triplanares Shading sind seit WIND-3 aktiv und per AST-Test gesichert; das eigentliche Voxel-Backend mit Überhängen und Höhlen folgt erst in Phase 2.
+- **15-Hz-Material-/Chemie-Felder**: In `AGENTS.md` als optionale 15-Hz-Schicht genannt; alle derzeit existierenden Natur-Felder laufen auf `60 Hz`.
+- **Eigenständige `game_app`**: In `architecture-laws.md` als Ziel genannt, existiert heute noch nicht (nur `wind_editor` und `rendercheck`).
+
+---
+
+## 4. Veraltete Dokumentationsstellen im Repository
+
+Bei der Bestandsaufnahme wurden zahlreiche veraltete oder widersprüchliche Stellen in den bestehenden Repo-Dokumenten gefunden (diese Dateien werden von der neuen `docs-site/` bewusst **nicht** verändert, aber hier transparent protokolliert):
+
+| Datei im Repository | Veraltete / widersprüchliche Aussage | Tatsächlicher Stand im Code (`85eb01a`) |
+| --- | --- | --- |
+| `docs/human/roadmap.md` | Verankert auf Commit `0ad1066`; führt WIND-5 (Weg/Steg), WIND-6 (GPU-Gras), Wasser-Pass und WIND-7 noch unter „Work left“ | Alles seit PR #14–#38 umgesetzt; WIND-9..31 fehlen komplett in der Datei |
+| `docs/human/status.md` | Endet bei WIND-10; beschreibt `render_vk` auf WIND-2-Stand (nur PCF + GTAO); nennt `wind_import` Teil des Full-Builds | Code steht auf WIND-31/21 (GI, CSM/PCSS, Nebel, TAA, SPH, Meshlets, Showcase); `wind_import` baut auch CPU-only (`-DWIND_IMPORTER=ON`) |
+| `docs/human/overview.md` | Startet mit „At `0ad1066`“; doppelte Überschrift `## Watch a wave cross a rock` (Z. 105 & 115); behauptet, Editor-Seen nutzten nur flachen Spiegel | `LakeWaveField` läuft im Play-Modus, Showcase/Stromschnellen nutzen 250k SPH |
+| `README.md` | Nennt Stand WIND-1..10; erwähnt nicht, dass `wind_editor` ohne Argumente die Showcase-Galerie startet; `setup_pbr.py` ohne `--group all`; 5 von 12 `docs/agents/`-Dateien und `volk`/`simdjson`/`simdutf`/`MikkTSpace`/`sha256` fehlen in Listen | Standardstart ist 5-Szenen-Showcase in 1080p; 16 gepinnte Deps in `deps.lock.json` |
+| `docs/agents/module-map.md` | Stand WIND-10; falsche CMake-Links für `sim_core` (fehlt Public `nature_sim`), `worldctl` (fehlt `placement_core`), `rendercheck`; behauptet **15** Reload-Shader statt **33**; ~48 neuere Skripte und 6 Targets fehlen | 33 Reload-Einträge (`48` insgesamt), aktuelle Links in `CMakeLists.txt` |
+| `docs/agents/rendercheck.md` | Nennt **25** statt **33** Reload-Einträge; unvollständige Objekt-ID-Tabelle (fehlt 3, 4, 6, 8, 9, 10, 11); fehlende Script-Keys (`h`, `q`, `e`, `flight`); fehlende Doku zu WIND-21, `MeadowStreamingRing` & `verify_gallery_shimmer.py`; nennt altes `pow(n, 4)` + Single-Map-PCF | 33 Reload-Einträge, 12 Objekt-IDs (`0..11`), `ground_blend.slang` nutzt `pow(n, 5)` + CSM+PCSS |
+| `docs/agents/world-data.md` | `path` unterschlägt `replace_id`; `place` unterschlägt `end_mm`, `anchor: "ground"` und `replace_id` | Alles aktiv in `engine/world_core/src/codec.cpp` |
+| `docs/agents/command-protocol.md` | Nennt `editor_app` statt `wind_editor`; kennt neuere `rendercheck`-Unterbefehle (`overwash`, `wading`, `rapids`, `gi-wall`) und `wind_import --lods/--meshlets` nicht | Aktuelle CLI in `tools/capture/application.cpp` & `tools/rendercheck/` |
+| `docs/agents/coding-standard-cpp20.md` | Führt `meshoptimizer` auf (nicht verwendet — Eigenbau in `meshlet.cpp`/`lod.cpp`), lässt `volk`/`simdutf`/`MikkTSpace`/`sha256` weg, ungenaue Lizenzangaben bei Slang/Validation/Loader/simdjson | Maßgeblich ist `deps.lock.json` & `THIRD_PARTY_NOTICES.md` |
+| `docs/agents/architecture-laws.md` | Nennt `editor_app`/`game_app`; schreibt `platform_pc` Datei-IO, Input und SDL3-Audio zu | `platform_pc` enthält nur `GpuLock`, `Channel`, `SocketPath`, `Watcher` |
+| `docs/agents/fidelity-and-benchmarks.md` | Query-Tabelle endet bei WIND-29 (fehlt WIND-21/30); verweist auf WIND-25-Benchmark ohne Link/Definition | Aktuelle Queries `0..39` in `scene_pass.cpp`; WIND-31/Streaming-Ring in `scripts/` |
+| `reports/wind-1..5/` | Eingecheckte Abnahmeberichte enden bei `WIND-5` | Beweise für WIND-6..31 liefen über lokale `runs/bundles/`-Pakete |
+
+---
+
+## 5. Unklar / offen
+
+Die folgenden Punkte lassen sich aus Code, Git-Historie und vorhandenen Spezifikationen bewusst **nicht** abschließend beantworten und bleiben als „Unklar / offen“ markiert:
+
+- **Endgültiger Name für `unit-07`**: In `docs/agents/default-robot-spec.json` steht explizit `"final_name": null`.
+- **Manueller 5-Minuten-Benutzbarkeitstest & subjektives Spielgefühl**: Sowohl der menschliche 5-Minuten-Test (`docs/human/status.md`, `roadmap.md`) als auch die subjektive Bewertung des Fahr-/Steuerungsgefühls (`reports/wind-4/README.md`) sind per Automatisierung nicht ersetzbar und stehen offen.
+- **Konkretes Phase-2-Voxel-/SDF-Speicherformat**: Die Schnittstelle (`TerrainChunkMesh`) steht, aber Datenstruktur, Komprimierung und Chunk-Streaming für Phase 2 sind noch nicht spezifiziert.
+- **Unterwasser-Grenzfälle (WIND-19)**: Sehr extreme Tauchwinkel und Nah-Kanten-Treppenstufen bei starker Vergrößerung sowie die approximierte Fluss-Parallaxen-Spiegelung wurden als bekannte Näherungen vermerkt; ob hier für Phase 1 weiterer Feinschliff nötig ist, ist offen.
+- **Seltene GPU-Treiber-Hänger unter extremer GI-Last**: In früheren GI-Entwicklungsläufen (WIND-27) traten vereinzelt treiberseitige GPU-Resets auf, ohne spätere reproduzierbare Wiederholung im gemergten Stand; eine endgültige Treiber-Ursache ist im Repo nicht dokumentiert.
+- **Geplante `WIND-23`-Einzelnummer**: Ob `WIND-23` dauerhaft als Querschnitts-Budget-Vertrag (`scripts/post_budget.py`) abgeschlossen gilt oder noch ein eigenes Ticket erhält, geht aus dem Repo nicht hervor.

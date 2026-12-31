@@ -1,0 +1,107 @@
+---
+title: Entwickeln mit Agenten
+description: Schritt-für-Schritt-Anleitung für Coding-Agenten, alle AGENTS.md-Regeln in einfacher Sprache und die wichtigsten Fallstricke aus der Praxis.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+
+<PageMeta
+  summary="Die Wind Engine wurde von Grund auf für eine reibungslose Zusammenarbeit mit Coding-Agenten entworfen. Diese Seite übersetzt AGENTS.md, die 8 Architekturgesetze und die 12 Anti-Friction-Regeln in einen klaren Arbeitsablauf für ein neues Ticket und warnt vor den häufigsten Fallstricken, die im Repo bereits echte Fehler ausgelöst haben."
+  paths={[
+    'AGENTS.md',
+    'CLAUDE.md',
+    'docs/agents/architecture-laws.md',
+    'docs/agents/coding-standard-cpp20.md',
+    'docs/agents/anti-friction-rules.md',
+    'docs/agents/command-protocol.md',
+    'docs/agents/fidelity-and-benchmarks.md',
+  ]}
+/>
+
+## Wie ein neuer Agent ein Ticket umsetzt
+
+Einstiegspunkt für jeden Agenten ist `AGENTS.md` (auch `CLAUDE.md` verweist vollständig darauf). Bevor die erste Zeile Code geändert wird, legt der Ablauf klare Leitplanken fest:
+
+```mermaid
+flowchart TD
+  A["1. Feature-Branch von origin/main anlegen\n(niemals direkt auf main)"] --> B["2. Relevante Specs unter docs/agents/ lesen\n+ Ziel, Referenz & Budget einfrieren"]
+  B --> C{"Berührt das Ticket\nGPU / Shader / UI?"}
+  C -->|"Nein (reines CPU-Ticket)"| D["3a. Implementieren + cpu-only/ASan/TSan\n+ tidy.py --changed + verify_cpu.py"]
+  C -->|"Ja (sichtbares Ticket)"| E["3b. Implementieren + verify_cpu.py\n+ Release-Build + wind_doctor.py"]
+  E --> F["4. 30-s-Preflight (preflight_visual.py)\n+ wind_eyes.py + On/Off-Diff + Negativtest"]
+  F --> G["5. 1080p-Benchmarks (ohne --validate)\n+ acceptance_bundle.py einfrieren"]
+  G --> H["6. Blinder Dual-Cross-Review\n(max. 2 Runden, gleicher SHA-256-Pin)"]
+  D --> I["7. Datenschutz-Check (--privacy-only)\n+ ehrlicher Übergabebericht"]
+  H --> I
+```
+
+### Schritt für Schritt im Alltag
+
+1. **Eigenen Feature-Branch anlegen**: Immer von `origin/main` abzweigen, niemals auf `main` committen und niemals Force-Push verwenden.
+2. **Spezifikation lesen & Ziel einfrieren**: Ein sichtbares Ziel pro Ticket — vor dem Coden festlegen, welche Kamera, welcher Sonnenstand, welche Referenz und welches Zeitbudget gelten. Keine Phase-2/3-Funktionen (Open-World-Streaming, RT-GI, aktive 3D-Voxel-Erzeugung, Audio) in Phase-0/1-Tickets ziehen.
+3. **Klein, deterministisch und formatiert bauen**: Während der Arbeit reichen gezielte Builds (`cmake --preset cpu-only`) und geänderte Dateien in `scripts/tidy.py ... --changed origin/main`. Vor Abschluss immer das volle `scripts/verify_cpu.py` laufen lassen.
+4. **Sichtbare Tickets erst nach 30-s-Preflight benchmarken**: Nie 15 Minuten lang 1080p-Läufe starten, bevor `preflight_visual.py` bestätigt hat, dass das Objekt im Bild ist, sich bewegt und kein UI-Text abgeschnitten wird.
+5. **Ehrlicher Abschlussbericht**: Jede Übergabe listet die exakt ausgeführten Befehle mit Exit-Codes, gemessene Build- und Frame-Zeiten gegen das Limit sowie offen gebliebene Punkte oder ungeprüfte Annahmen.
+
+---
+
+## Die 7 harten Regeln aus `AGENTS.md` — verständlich erklärt
+
+| # | Regel aus `AGENTS.md` | Was das konkret bedeutet |
+| --- | --- | --- |
+| 1 | **Erst Specs lesen** | Vor Code- oder Asset-Änderungen die passenden Dateien unter `docs/agents/` prüfen (`architecture-laws`, `coding-standard-cpp20`, `command-protocol`, `fidelity-and-benchmarks`, `anti-friction-rules`, `default-robot-spec.json`). |
+| 2 | **Kein Datenschutz-Leck, keine ungeprüften Assets** | Keine echten Namen, Benutzernamen, E-Mails, absolute Benutzerverzeichnis-Pfade, Tokens oder unlizenzierten Binaries im Repo. Jedes externe Asset braucht Lizenz + SHA-256-Pin. Prüfen mit `scripts/verify_cpu.py --privacy-only`. |
+| 3 | **Strikte CPU-/GPU-Trennung & GPU-Lock** | `world_core`, `sim_core`, `nature_sim`, `placement_core`, `replay_core` und `worldctl` bauen und testen mit 0 % GPU. Gleichzeitig darf nur ein Prozess `/tmp/wind-engine-gpu.lock` halten; ein zweiter bricht mit Exit `5` (`GPU_BUSY`) ab. |
+| 4 | **`TerrainChunkMesh`-Grenze schützen** | Außerhalb von `world_core` darf kein Modul ein rohes 2.5D-Höhenfeld `height(x, z)` lesen. Alles läuft über Dreiecks-Meshes und Raycasts (`surface_below`), Shading ist triplanar — so klappt der Wechsel auf 3D-Voxel in Phase 2 ohne Totalumbau. |
+| 5 | **Grüner Unit-Test ≠ Bildbeweis** | Jede visuelle Änderung braucht `rendercheck`-Beweise (RGB, Tiefe, IDs, aktive Effekt-Zähler, An/Aus-Paar, Negativtest), `wind_doctor.py`, getrennte `e2e_change_to_window_ms` & `e2e_change_to_png_ms`, ein eingefrorenes `acceptance_bundle` und Dual-Review. |
+| 6 | **Ein Ziel pro Ticket & 3-Versuche-Regel** | Scheitern **drei gezielte Fix-Versuche** am selben Defekt: sofort stoppen, minimales deterministisches Repro (`F9` oder kleine Fixture) sichern und die Grundursache berichten, statt blind weiterzupatchen. |
+| 7 | **Saubere Git- und C++-Hygiene** | Kleine, fokussierte Diffs; `clang-format`, `clang-tidy` (Warnings as Errors), ASan+UBSan und TSan müssen grün sein. |
+
+### Die 12 Anti-Friction-Regeln in Kurzform
+
+Ergänzend zu `AGENTS.md` verhindern die zwölf Regeln aus `docs/agents/anti-friction-rules.md` typische Zeitfresser in Agenten-Schleifen:
+1. Ein sichtbares Ziel pro Ticket — vorab eingefroren.
+2. Höchstens **2** unabhängige Review-Runden (Runde 2 prüft nur Blocker aus Runde 1).
+3. Exklusiver GPU-Lock — niemals löschen oder umgehen; reine CPU-Tickets fassen die GPU gar nicht an.
+4. Passende Build-Stufe wählen (private Edits dürfen kein Shader- oder Asset-Recook auslösen).
+5. **30-Sekunden-Preflight** (`preflight_visual.py`) vor langen Läufen oder Bundles.
+6. Bild-Feedback unter 2 s (Ziel `< 10 s`) — niemals veralteten PNGs vertrauen, sondern dekodierte Pixel-Diffs prüfen.
+7. Jedes importierte Asset durch Readback aus der Engine prüfen (Meter, Z-up `(x, -z, y)`, Pivots, Kollision).
+8. Sofortiges deterministisches Fehler-Repro per `F9` (`±30` Ticks, in `< 5 s` auf CPU nachspielbar).
+9. Fail-Fast beim ersten VRAM-Fehler (Exit `4`) — niemals nach einem OOM weiter benchmarken.
+10. Niemals inaktive Effekte benchmarken; A/B-Läufe als 3 getrennte Starts ohne Validierung/Capture.
+11. Sauberes-Verzeichnis-Reproduzierbarkeit aus frischem Checkout + Manifest.
+12. Automatisierte Kamerafahrten prüfen `20 cm` freie Sichtlinie (`sight_fraction`) gegen aktive Collider.
+
+---
+
+## Typische Fallstricke aus der Praxis
+
+:::danger[Fallstrick 1: Sichtbare Fenster auf dem Benutzer-Desktop öffnen]
+Agenten dürfen **niemals** ein sichtbares SDL-/X11-Fenster auf dem Host-Desktop öffnen (`--visible` ist ausschließlich für Menschen gedacht). Nutze immer `rendercheck`, `wind_editor --headless --script ...` oder für echte Swapchain-Tests den gekapselten Wrapper `scripts/headless_window.py` (`gamescope --backend headless` + `bwrap`). Der eingebaute Desktop-Beobachter bricht den Lauf sofort ab, falls ein Fenster nach außen dringt.
+:::
+
+:::caution[Fallstrick 2: Lokale Pfade oder Benutzernamen in Dateien oder Commits]
+`scripts/verify_cpu.py --privacy-only` scannt **alle** nicht-ignorierten Textdateien nach absoluten Home-Verzeichnis-Pfaden (Linux/macOS/Windows), E-Mail-Adressen, Tokens sowie dem lokalen System-Benutzernamen (`getpass.getuser()`) und `git config user.name`. Selbst ein harmlos kopierter Terminal-Log in einer Markdown-Datei oder einem Test-Kommentar lässt den Check scheitern. Verwende ausschließlich Repository-relative Pfade!
+:::
+
+:::caution[Fallstrick 3: Shader-Reload-Listen geraten auseinander]
+Wer einen neuen `.slang`-Shader anlegt oder einen Einstiegspunkt ändert, muss **vier** Stellen synchron halten:
+1. `engine/render_vk/CMakeLists.txt` (`wind_shader`),
+2. `scripts/editor_shaders.py` (`SOURCES` und `ENTRIES`),
+3. `engine/render_vk/include/wind/render/renderer.hpp` (`ShaderModule::generation_size = 33`),
+4. `tools/capture/reload.cpp` (die `inotify`-Dateiliste — genau hier wurde `immersion.slang` vergessen!).
+:::
+
+:::caution[Fallstrick 4: Header-Ebenen, Terrain-AST und FP-Determinismus]
+- Ein `#include <vulkan/vulkan.h>` oder `#include <nlohmann/json.hpp>` in einem öffentlichen Header unter `engine/*/include/` bricht sofort `contracts.headers`. Ebenso brechen mehr als 2 interne Include-Sprünge (`A → B → C → D`).
+- Schon ein Variablenname wie `heights` oder `height_map` in einer Datei außerhalb von `engine/world_core/src/` kann den Regex-Wächter von `contracts.terrain_boundary` auslösen — nutze stattdessen geometrische Begriffe (`surface_z`, `bed_z`, `elevation`).
+- Für CPU-Simulationen niemals `-ffast-math` zulassen und abklingende Felder sauber unterhalb kleiner Schwellen auf `0.0` kappen, damit **Subnormale** (*denormalisierte Gleitkommazahlen*) die CPU im Ruhezustand nicht ausbremsen (`nature_probe --decay`).
+:::
+
+:::tip[Fallstrick 5: Benchmarks, Ausgabeverzeichnisse und IPC-Revisionen]
+- **Nie mit `--validate` benchmarken**: Vulkan-Validierung und Sync-Prüfung verzerren alle Zeiten und müssen immer in einem getrennten Lauf erfolgen.
+- **Immer frische `--out`-Ordner wählen**: `rendercheck` und `wind_editor` verweigern vorhandene Verzeichnisse absichtlich mit Exit `2` (`OUTPUT_EXISTS`), um veraltete Beweise auszuschließen.
+- **Live-IPC braucht `--if-revision` am Befehlsende**: Ohne passende Revision (und `--if-generation` nach Historien-Tausch) lehnt `worldctl --ipc` Änderungen mit `REVISION_CONFLICT` ab.
+- **Feste Koordinaten-Disziplin**: Immer **Z-up**, Front **`-Y`**, Charakter-Links **`+X`**, Meter in C++ und strikte Ganzzahl-Millimeter in JSON (kein `1.0`!).
+:::

@@ -1,0 +1,116 @@
+---
+title: Glossar
+description: Alle wichtigen Fachbegriffe rund um die Wind Engine von A bis Z in einfacher Sprache erklärt.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+
+<PageMeta
+  summary="3D-Engines stecken voller Abkürzungen wie TAA, CSM, SPH, Hi-Z oder SoA. Dieses Glossar erklärt jeden Fachbegriff aus dieser Dokumentation kurz, alltagsnah und mit direktem Bezug darauf, wo er in der Wind Engine vorkommt."
+  paths={[
+    'engine/',
+    'tools/',
+    'scripts/',
+    'docs/agents/',
+  ]}
+/>
+
+## Begriffs-Landkarte: Wie die wichtigsten Fachwörter zusammenhängen
+
+```mermaid
+flowchart LR
+  subgraph DATEN["Welt & Speicher"]
+    JSON["JSON-Befehl\n+ Snapshot + World-Hash"]
+    SOA["SoA-Puffer\n(64-B std430)"]
+    CHUNK["Chunk + Halo +\nTerrainChunkMesh"]
+  end
+
+  subgraph SIM["Physik & Natur (60 Hz)"]
+    JOLT["Jolt + IK +\nEuler-Bernoulli"]
+    WATER["SWE + SPH +\nCFL + Subnormal"]
+  end
+
+  subgraph GPU["Vulkan-1.3-Rendering"]
+    CULL["Meshlet + LOD +\nFrustum + Hi-Z"]
+    LIGHT["PBR + CSM/PCSS +\nGTAO + GI + Froxel"]
+    POST["TAA + Bloom +\nAgX + sRGB"]
+  end
+
+  DATEN --> SIM --> GPU
+```
+
+---
+
+## A – D
+
+- **AgX (Analytic AgX Base)**: Eine moderne Farb- und Helligkeitskurve (*Tonemapping*), die sehr helles HDR-Licht filmisch und farbneutral auf normale Bildschirme abbildet, ohne dass gelbe oder weiße Lichter hässlich ausbrennen (`tonemap_agx.slang`).
+- **Anti-Tiling**: Technik, um sich wiederholende Kachelmuster auf großen Flächen (wie Wiesen oder Böden) aufzubrechen — in der Wind Engine durch weiche Koordinaten-Verzerrung und eine gedrehte Makro-Helligkeitsmodulation (`ground_blend.slang`).
+- **ASan / UBSan / TSan (Sanitizer)**: Prüfwerkzeuge des Clang-Compilers. **ASan** (*AddressSanitizer*) findet Speicherfehler und Leaks, **UBSan** (*UndefinedBehaviorSanitizer*) findet undefiniertes C++-Verhalten, **TSan** (*ThreadSanitizer*) entdeckt Wettläufe zwischen Threads (`CMakePresets.json`).
+- **Beer-Lambert-Gesetz**: Physikalisches Gesetz für die Lichtabschwächung in Wasser: Je länger der Weg des Lichts durch Wasser ist, desto stärker wird zuerst Rot, dann Grün und zuletzt Blau verschluckt (`water.slang`, `view.slang`).
+- **Bindless (Bindless Textures)**: Statt vor jedem Objekt neue Texturen einzuhängen, legt die Engine bis zu 32 4K-Texturpaare in ein großes Array (`riverColor[32]`), und der Shader greift direkt per Material-Index darauf zu (`pbr_metallic_roughness.slang`).
+- **Bloom**: Ein weicher Lichthof um sehr helle Bildstellen (z. B. Sonnenreflexe auf Wasser oder Leuchtflächen am Roboter), berechnet über eine 4-stufige Bildpyramide (`optics.slang`).
+- **BVH (*Bounding Volume Hierarchy*)**: Ein Suchbaum aus Hüllboxen, mit dem Strahlen oder Abstandsfragen (z. B. Weg-Abstand in `PathSpline` oder Kollisionen in Jolt) sehr schnell nur nahe Dreiecke prüfen.
+- **CAS (*Compare-and-Swap* / Optimistic Locking)**: Schreibschutz ohne dauerhafte Sperre: Ein Befehl wird nur angenommen, wenn die Welt noch exakt die erwartete `--if-revision` hat; sonst gibt es `REVISION_CONFLICT` (`worldctl`, `document.cpp`).
+- **CFL (*Courant-Friedrichs-Lewy*-Bedingung)**: Stabilitätsgrenze für Strömungs- und Wellensimulationen: Eine Welle oder ein Partikel darf pro Zeitschritt nur einen Bruchteil einer Gitterzelle weiterwandern, sonst „explodiert“ die Rechnung (`ShallowWater <= 0,24`, `LakeWaveField <= 0,65`, `SPH <= 0,82`).
+- **Chunk**: Ein festes, quadratisches Teilstück der Welt. In Phase 0/1 besteht die 64×64-m-Welt aus vier 32×32-m-Chunks (SW, SE, NW, NE), die einzeln neu gebaut werden können (`world_core`).
+- **Compute-Shader**: Ein GPU-Programm, das nicht direkt Dreiecke zeichnet, sondern beliebige Parallelrechnungen ausführt — z. B. Culling, 250.000 Wasserpartikel, 3D-Windfeld, GTAO, GI, Nebel oder TAA.
+- **CSM (*Cascaded Shadow Maps*)**: Gestaffelte Schattenkarten: Drei quadratische Schatten-Kacheln (`4,5 m`, `15 m`, `46 m` Radius) liefern gleichzeitig scharfe Schatten direkt vor den Füßen und große Reichweite im Tal (`shadow_pcf.slang`).
+- **Displacement- / Height-Map**: Eine Graustufen-Textur (`disp.r8`), die speichert, wie hoch Kiesel, Wurzeln oder Felskanten an jeder Stelle herausragen — genutzt, damit sich verschiedene Bodenschichten organisch statt flach ineinander verzahnen (`ground_blend.slang`).
+
+---
+
+## E – L
+
+- **Euler-Bernoulli-Balkentheorie**: Klassische Formel der Baustatik, mit der `nature_sim::SurfaceLoads` aus Gewicht, Stoßimpuls, Spannweite und Dicke exakt berechnet, wie weit sich eine Holzbohle durchbiegt und wann sie bricht (`bridge.cpp`).
+- **FNV-1a (64-Bit)**: Sehr schneller, einfacher Hash-Algorithmus für Daten-Fingerabdrücke wie `world_hash` und `mesh_hashes` (`engine/common/fingerprint.hpp`). Für Sicherheit und Asset-Integrität nutzt die Engine stattdessen SHA-256.
+- **Froxel (*Frustum Voxel*)**: Ein 3D-Raster, das sich wie ein Kegelstumpf mit der Kamera mitbewegt (`160 × 90 × 48` Zellen in `atmosphere.slang`), um volumetrischen Nebel und Lichtschäfte schnell zu berechnen.
+- **Frustum-Culling**: Alles, was außerhalb des sichtbaren Kamerakegels (*Frustum*) liegt, wird vor dem Zeichnen aussortiert — auf der GPU für Felsen (`cluster_cull.slang`), Szene (`scene.slang`) und Gras (`grass_cull.slang`).
+- **GI (*Global Illumination*)**: Indirektes Licht, das von beleuchteten Flächen (z. B. sonniger Kies oder grüne Wiese) in Schattenbereiche und Felsüberhänge zurückgeworfen wird (`probes.cpp`, `gi.slang`).
+- **glTF / GLB**: Offenes 3D-Austauschformat der Khronos Group. `.gltf` speichert Beschreibung (JSON) und Binärdaten getrennt, `.glb` packt alles inklusive Texturen in eine einzelne Datei (`unit-07.glb`).
+- **GPU-Lock**: Die systemweite Sperrdatei `/tmp/wind-engine-gpu.lock` (`platform_pc/src/gpu_lock.cpp`). Sie garantiert, dass immer nur ein Wind-Engine-Prozess gleichzeitig die Grafikkarte nutzt; jeder zweite beendet sich sofort mit Exit `5` (`GPU_BUSY`).
+- **GTAO (*Ground-Truth Ambient Occlusion*)**: Bildraum-Verfahren, das kleine Ritzen, Ecken und Kontaktstellen (etwa unter Felsen oder Schuhen) realistisch abdunkelt, weil dort weniger Himmelslicht hinkommt (`gtao.slang`).
+- **Halo (Randstreifen)**: Eine zusätzliche 1-Zellen-Schicht rund um jeden Terrain-Chunk (`terrain.cpp`), damit Normalen an den Grenzen zweier Chunks exakt gleich berechnet werden und keine sichtbaren Nähte entstehen.
+- **Headless**: Betrieb ohne sichtbares Fenster und ohne Desktop-Verbindung (`wind_editor --headless`, `rendercheck`). Die GPU rendert direkt in einen Speicherpuffer, der als PNG oder MP4 gespeichert wird.
+- **Hi-Z (*Hierarchical Z-Buffer*)**: Eine Pyramide aus immer gröberen Tiefenbildern (`hiz.slang`). Damit prüft die GPU mit wenigen Lesezugriffen, ob ein ganzes Fels-Meshlet vollständig hinter einem näheren Felsen verschwindet.
+- **IK (*Inverse Kinematik*)**: Rückwärts-Berechnung von Gelenkwinkeln aus einem gewünschten Zielpunkt — bei `unit-07` berechnet eine exakte 2-Link-Kosinussatz-IK Hüft- und Kniewinkel so, dass jede Schuhsohle fest auf dem Boden steht (`robot.cpp`).
+- **Indirect Draw (`vkCmdDrawIndirect`)**: Die Grafikkarte entscheidet im Compute-Shader selbst, wie viele Objekte oder Grashalme sichtbar sind, und schreibt den Zeichenbefehl direkt in einen GPU-Puffer — ohne Umweg über die CPU.
+- **IPC (*Inter-Process Communication*)**: Direkte Kommunikation zwischen zwei laufenden Programmen — hier spricht `worldctl --ipc` über einen lokalen Unix-Socket (`AF_UNIX SOCK_SEQPACKET`) live mit `wind_editor` (`platform_pc/src/channel.cpp`).
+- **Jolt Physics**: Deterministische Open-Source-C++-Physik-Engine (`v5.7.0`), die in `sim_core` bei exakt `60 Hz` Kollisionen, Kugelrollen, Auftrieb, Brückenbohlen und den virtuellen Roboter-Körper berechnet.
+- **Kaustik**: Tanzende, helle Lichtnetze auf dem Grund von Seen und Bächen, die entstehen, wenn gekrümmte Wasserwellen Sonnenlicht wie kleine Linsen bündeln (`water.slang`).
+- **Lee / Luv**: Begriffe aus der Windphysik: **Luv** ist die dem Wind zugewandte Seite eines Hügels oder Felsens (voller Wind); **Lee** ist die abgewandte, windgeschützte Seite im **Windschatten** (`wind_field.slang`, `wind_shelter.cpp`).
+- **LOD (*Level of Detail*)**: Verschiedene Detailstufen desselben 3D-Modells (`lod0` voll, `lod1` halbiert, `lod2` geviertelt). Entfernte Felsen brauchen weniger Dreiecke und sparen Rechenzeit (`tools/wind_import/lod.cpp`).
+
+---
+
+## M – S
+
+- **Meshlet**: Ein kleines, zusammenhängendes Dreiecks-Paket (in der Wind Engine max. **64 Vertices / 124 Dreiecke**), das die GPU unabhängig auf Sichtbarkeit, Rückseite und Verdeckung testen kann (`engine/assets/meshlet.cpp`).
+- **Mipmap**: Eine Kette aus immer weiter halbierten Versionen derselben Textur (z. B. 13 Stufen von `4096×4096` bis `1×1`). Verhindert Flimmern in der Ferne und schont den Textur-Cache.
+- **MSAA (*Multisample Anti-Aliasing*)**: Hardware-Kantenglättung, die an Dreieckskanten 4 Tiefen- und Deckungsproben pro Pixel misst (`4× MSAA`), den aufwendigen Farb-Shader aber nur einmal pro Pixel ausführt.
+- **PBR (*Physically Based Rendering*)**: Materialmodell, das Oberflächen über echte physikalische Größen beschreibt: Grundfarbe (*Albedo*), *Rauheit* (matt bis spiegelglatt) und *Metallanteil* (`pbr_metallic_roughness.slang`).
+- **PCSS (*Percentage-Closer Soft Shadows*)**: Erweiterung weicher Schatten: Nah am Boden bleibt ein Schatten hart, weiter entfernt vom Schattenwerfer wird sein Halbschatten automatisch weicher (`shadow_pcf.slang`).
+- **Preflight**: Der verpflichtende 30-Sekunden-Schnellcheck (`scripts/preflight_visual.py`), der offline prüft, ob ein Zielobjekt überhaupt sichtbar ist, sich bewegt und kein UI-Text abgeschnitten wird, bevor lange GPU-Läufe starten.
+- **Raymarch**: Schrittweises Abtasten entlang eines Strahls durch ein 3D-Gitter oder Tiefenbild — genutzt für Nebel-Froxel, Lee-Windschatten, Himmelsstreuung, GI und Screen-Space-Kontaktschatten.
+- **Replay**: Exaktes, deterministisches Wiederabspielen einer aufgezeichneten Folge von Eingaben und Weltbefehlen (`replay_core`), sodass jeder Lauf bitidentische Ergebnisse liefert.
+- **SDF (*Signed Distance Field*)**: Ein Feld, das für jeden Punkt den kleinsten Abstand zur nächsten Oberfläche speichert (negativ im Inneren, positiv außen) — genutzt bei SPH-Felskollisionen und geplant für 3D-Voxel-Terrain in Phase 2.
+- **SHA-256**: Kryptografischer 256-Bit-Prüfwert, mit dem die Wind Engine jede Abhängigkeit (`deps.lock.json`), jedes 4K-Asset (`assets/pbr/*.json`), jeden Roboter und jedes Abnahmepaket (`bundle.sha256`) fälschungssicher verankert.
+- **Slang / SPIR-V**: **Slang** ist die modulare Shader-Sprache der Wind Engine (`engine/render_vk/shaders/*.slang`). Der Compiler `slangc` übersetzt sie in **SPIR-V 1.6**, den standardisierten Binärcode für Vulkan 1.3.
+- **Snapshot**: Eine unveränderliche Momentaufnahme der gesamten Welt (`std::shared_ptr<const world::Snapshot>`). Der Renderer liest immer nur einen Snapshot und verändert niemals die Spielwelt.
+- **Snell-Fenster**: Der helle runde „Ausblick“ in den Himmel, wenn man von unter Wasser nach oben schaut. Wegen des Brechungsindex von Wasser (`1,333`) umfasst der Kegel genau **`48,6°`** um die Senkrechte; flachere Winkel spiegeln komplett (*TIR*, `water.slang`).
+- **SoA (*Struct of Arrays*)**: Speicherlayout, bei dem zusammengehörige Daten spaltenweise in getrennten Arrays liegen (alle `x`-Werte hintereinander, alle `y`-Werte hintereinander). Dadurch arbeiten CPU-Caches und SIMD-Befehle deutlich schneller (`Meadow`, `GrassFrustumCuller`).
+- **SPH (*Smoothed Particle Hydrodynamics*)**: Partikelbasierte Flüssigkeitssimulation: Bis zu **250.000** virtuelle Wasserteilchen stoßen sich ab, umfließen Felsen und fliegen ballistisch über Wasserfallkanten (`sph.slang`, `rapids.slang`).
+- **Subnormal (denormalisierte Zahl)**: Winzige Gleitkommazahlen nahe Null (z. B. `1e-40`), die auf manchen CPUs extrem langsam gerechnet werden. Die Wind Engine setzt abklingende Felder unterhalb kleiner Grenzwerte gezielt auf exakt `0.0` (`nature_probe --decay`).
+- **SWE (*Shallow Water Equations*)**: 2D-Flachwassergleichungen für Höhen- und Strömungsfelder auf einem Gitter — in `nature_sim::ShallowWater` auf der CPU und kombiniert mit Partikeln im GPU-SPH-Löser.
+- **Sync-Validierung**: Strenge Vulkan-Prüfung (`validate_sync = VK_TRUE`), die erkennt, wenn zwei GPU-Schritte ohne saubere Speicherbarriere gleichzeitig auf denselben Puffer zugreifen (`wind_doctor.py`).
+
+---
+
+## T – Z
+
+- **TAA (*Temporal Anti-Aliasing*)**: Zeitliche Kantenglättung: Die Kamera verschiebt das Bild jedes Frame um Bruchteile eines Pixels (Halton-Jitter) und verrechnet mehrere Frames zu einem ruhigen, flimmerfreien Bild (`taa.slang`).
+- **TIR (*Total Internal Reflection*, Totalreflexion)**: Optischer Effekt unter Wasser außerhalb des `48,6°`-Snell-Fensters: Licht verlässt das Wasser nicht mehr, sondern die Wasseroberfläche wirkt von unten wie ein perfekter Spiegel auf den Gewässergrund (`water.slang`).
+- **Triplanar-Mapping**: Textur-Projektion aus allen drei Raumrichtungen (X, Y, Z) gemischt nach Oberflächen-Normale. Verhindert verzerrte Texturen an steilen Felswänden und funktioniert später direkt auf 3D-Voxel-Höhlen (`ground_blend.slang`).
+- **VMA (*Vulkan Memory Allocator*)**: Bewährte C++-Bibliothek, die große GPU-Speicherblöcke effizient in kleine Puffer und Texturen aufteilt; in der Wind Engine vom 4-GiB-`Budget`-Wächter umschlossen (`budget.cpp`).
+- **VRAM (*Video RAM*)**: Der schnelle Arbeitsspeicher direkt auf der Grafikkarte (Phase-0-Limit: max. `4 GiB` genutzt, mindestens `1 GiB` freie Reserve).
+- **Voxel (*Volumetric Pixel*)**: Ein 3D-Gitterwürfel — in der Wind Engine aktiv im `128×128×64`-GI-Sondengitter (`probes.cpp`) und im `128×128×32`-Windhindernis-Gitter (`wind_field.cpp`).
+- **World-Hash**: Der eindeutige `fnv1a64:...`-Fingerabdruck des aktuellen Weltzustands (Generator, Seed, Tick und aktive Befehle bis zum Undo-Cursor). Zwei Läufe mit identischem `world_hash` beschreiben dieselbe Welt (`world_core`).

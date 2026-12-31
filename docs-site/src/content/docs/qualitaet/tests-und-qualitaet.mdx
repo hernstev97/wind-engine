@@ -1,0 +1,166 @@
+---
+title: Tests, Benchmarks und Qualitätssicherung
+description: Alle Testarten, die 15 Showcase-Review-Benchmarks mit aktuellen Grenzen, E2E-Nachweis, Abnahmepakete und Cross-Review-Ablauf.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Ein grüner Unit-Test beweist in einer 3D-Engine niemals, dass das Bild stimmt. Diese Seite erklärt alle Testschichten der Wind Engine — von reinen CPU-Vertragstests und Sanitizer-Läufen über alle 15 Showcase-Review-GPU-Benchmarks bis zur E2E-Latenzmessung, den signierten Abnahmepaketen (acceptance_bundle.py) und dem blinden Dual-Cross-Review."
+  paths={[
+    'CMakePresets.json',
+    'cmake/Checks.cmake',
+    'tests/',
+    'scripts/verify_cpu.py',
+    'scripts/wind_doctor.py',
+    'scripts/wind_eyes.py',
+    'scripts/preflight_visual.py',
+    'scripts/inspect_diff.py',
+    'scripts/showcase_review.py',
+    'scripts/acceptance_bundle.py',
+    'docs/agents/fidelity-and-benchmarks.md',
+  ]}
+/>
+
+## Überblick: Testpyramide ohne Blindflug
+
+Die Wind Engine trennt Tests strikt in **reine CPU-Tests** (laufen ohne GPU und ohne Grafik-SDK in jedem CTest-Preset) und **GPU-/Bildtests** (laufen exklusiv unter `/tmp/wind-engine-gpu.lock` und immer fensterlos).
+
+```mermaid
+flowchart TB
+  L1["Schicht 1 · CPU-Verträge & Unit-Tests (CTest, 0 % GPU)\n4 Presets: cpu-only, debug-asan, debug-tsan, release\n+ 96 tests/tools + 23 scripts/test_*.py"]
+  L2["Schicht 2 · Offline-Bilddiagnose & 30-s-Preflight (0 % GPU)\npreflight_visual.py · inspect_diff.py · 18 check_*.py"]
+  L3["Schicht 3 · Live-GPU-Verifikation & Super-Eyes (Offscreen / gamescope)\nwind_doctor.py · wind_eyes.py · 15 verify_*.py · swapchain_smoke.py"]
+  L4["Schicht 4 · 15+ GPU-Benchmarks & 7 CPU-Benchmarks\n1080p nativ (300 Warmup + 1.800 Frames), 0 Heap-Allokationen"]
+  L5["Schicht 5 · Eingefrorenes Abnahmepaket & Blindes Dual-Review\nacceptance_bundle.py (SHA-256-Pin) → Reviewer A + Reviewer B"]
+
+  L1 --> L2 --> L3 --> L4 --> L5
+```
+
+### Alle Testarten im Detail
+
+1. **Vier CMake-Presets (`CMakePresets.json`)**:
+   - `cpu-only` (`WIND_GRAPHICS=OFF`, Debug): Beweist, dass Kernmodule ohne Vulkan/SDL bauen und testen.
+   - `debug-asan` (AddressSanitizer + UndefinedBehaviorSanitizer + LeakSanitizer mit `halt_on_error=1`).
+   - `debug-tsan` (ThreadSanitizer für deterministische Nebenläufigkeit, inkl. Stress-Wiederholungen).
+   - `release` (`-O3`, Basis für alle Benchmarks und GPU-Läufe).
+2. **Sieben Architektur-Vertragstests (`cmake/Checks.cmake`)**:
+   - `contracts.dependencies` (`test_setup_deps.py`): Prüft Offline-SHA-256-Hashes aller 16 Abhängigkeiten und lehnt manipulierte Archive/Symlinks ab.
+   - `contracts.toolchain` (`check_build.py`): Prüft Pflicht-Warnungen, fehlendes `-Wno-*`/`-flto`, Jolt-Determinismus, deterministische FP-Flags, `sccache` und `mold`.
+   - `contracts.build_tools` (`tests/tools/test_build_tools.py`): Prüft automatische CPU-Modul-Erkennung (`wind_modules.json`) und `tidy.py`.
+   - `contracts.headers` (`check_headers.py`): Kompiliert jeden öffentlichen Header einzeln (`-pedantic-errors`), verbietet fremde SDK-Includes und `> 2` interne Ebenen.
+   - `contracts.terrain_boundary` (`check_terrain_boundary.py`): Prüft per Clang-AST und `ninja -t deps`, dass außerhalb von `world_core` niemand rohe 2.5D-Höhenarrays liest.
+   - `contracts.physics_option` (`test_physics_option.py`): Prüft die optionale statische Erweiterung `WIND_EXTERNAL_PHYSICS_DIR`.
+   - `contracts.cpu_links` (`check_cpu.py`): Prüft alle CPU-Archive (`nm -uC`) und Binaries (`ldd`) auf null Grafik-Symbole.
+3. **Modul-Unit-Tests & Null-Allokations-Proben**:
+   - `tests/world` (`world.transactions`, `world.terrain_scene`, `world.cli`), `tests/sim` (9 Suiten inkl. 4 Chunk-Naht-Überquerungen & `sim.robot`), `tests/nature` (7 Basis + ASan `nature.allocations` + 3 Release-Benchmarks), `tests/placement` (16 Basis + ASan + 4 Release inkl. 15-km²-`meadow_ring`), `tests/replay` (6 Suiten inkl. v1→v2-Migration & 2-Prozess-Replay), `tests/editor` (`editor.play_mouse`), `tools/wind_import` (`assets.{meshlets,import,scan,nature,proxy}`), `tests/render` (CPU-Tests `editor.assets`, `editor.robot_import` sowie GPU-Heap-Proben `water_allocations`, `rendercheck_allocations`, `wind_editor_allocations` mit `--wrap=malloc/new`).
+4. **Offline-Werkzeugtests (119 Python-Unittests, 0 % GPU)**:
+   - **96 Tests** in 15 Dateien unter `tests/tools/` (`python3 -m unittest discover -s tests/tools -v`).
+   - **23 Tests** in 4 eigenständigen Skripten (`scripts/test_wind_eyes.py`, `test_headless_window.py`, `test_rapids.py`, `test_immersion.py`).
+5. **GPU-Offscreen- & Swapchain-Tests (immer fensterlos)**:
+   - Standard sind native Offscreen-Läufe (`rendercheck`, `wind_editor --headless`, 15 `verify_*.py`-Suiten).
+   - Echte SDL3-/X11-Swapchain-Tests (`swapchain_smoke.py`, `wind11_resize.py`, `verify_gpu.py`) laufen isoliert über `scripts/headless_window.py` in `bwrap` + `gamescope --backend headless`, überwacht durch einen Host-Desktop-Observer (X11 + KWin nach PID).
+
+---
+
+## Alle 15 Showcase-Review-Benchmarks und harte Budgets
+
+Das zentrale Abnahme-Set (`scripts/showcase_review.py`) kombiniert exakt **15 serielle 1080p-GPU-Läufe** (`300` Warmup-Frames + `1.800` gemessene Frames je Lauf, ohne VSync, ohne Upscaling, ohne Validierungslayer, Zielhardware **NVIDIA GeForce RTX 4070 Ti** unter Linux / Vulkan 1.3):
+
+| # | Läufe | Skript & Szene | Modus | Aktive Schwerpunkte & harte Grenzen |
+| --- | --- | --- | --- | --- |
+| 1–3 | `full-1` .. `full-3` | `bench_atmosphere.py` (`grass/scene.json` + `gi/boulder.json`) | 1080p, `4× MSAA`, TAA | Wiese + GI-Fels + See + CSM/PCSS/Kontakte + Froxel-Nebel + Bloom + Exposure; alle Einzelbudgets + `heap == 0` |
+| 4–6 | `rapids-1` .. `rapids-3` | `bench_atmosphere.py` (`rendercheck_allocations rapids benchmark`) | 1080p, `1×`, TAA | 250k SPH + Wasserfall + Gischt + GI + Nebel + Bloom; Wasser/Compute `<= 3,5 ms`, alle Einzelbudgets + `heap == 0` |
+| 7–9 | `meadow-1` .. `meadow-3` | `bench_atmosphere.py` (`examples/grass/scene.json`) | 1080p, `4× MSAA`, TAA | 102k+ Wiese + Wind + Spuren + See + Brücke + Atmosphäre; Gras `<= 1,8 ms`, alle Einzelbudgets + `heap == 0` |
+| 10–12 | `showcase-1` .. `showcase-3` | `bench_showcase.py` (`--showcase --benchmark`) | 1080p, `1×`, TAA | Integrierte Hero-Szene (250k Fluss + Roboter + 100k+ Gras + Steg + Meshlets/Hi-Z + GI/Nebel); `FPS >= 100`, `GPU P95 <= 8,0 ms`, `Frame P99 <= 16,67 ms`, `Sim/Prep <= 3,0 ms`, `heap == 0` |
+| 13–15 | `underwater-1` .. `underwater-3` | `bench_underwater.py` (`examples/water/underwater.json`) | 1080p, `4× MSAA`, TAA | Tiefer See (537-kg-Kugel, Snell-Fenster/TIR, versenkter Fels); Wasser `<= 1,0 ms`, alle Einzelbudgets + `heap == 0` |
+
+### Verbindliche Phase-0-Grenzen (alle 1080p-Läufe & Latenz-Benchmarks)
+
+| Kennzahl / Pass | Aktuelle Grenze | Quelle im Code |
+| --- | --- | --- |
+| Inkrementeller C++20-Rebuild (30 private Terrain-Edits) | P95 **`< 3.000 ms`** | `scripts/bench_rebuild.py` |
+| Warme Szenen-Änderung im Editor (30 Edits) | P95 **`<= 250 ms`** | `bench_capture.py`, `bench_editor.py`, `grass_bench.py`, `robot_bench.py` |
+| Kaltstart 3-Ansichten-`rendercheck` (30 Starts) | P95 **`< 2.000 ms`** | `bench_capture.py`, `bench_editor.py`, `bridge_bench.py`, `robot_bench.py` |
+| Bildrate / GPU P95 / Frame P99 / Spikes `> 33,33 ms` | **`>= 100 FPS`** (`>= 250` See ohne Gras), **`<= 8,0 ms`**, **`<= 16,67 ms`**, **`<= 1`** (`0` bei Gras/Roboter) | `bench_editor.py`, `grass_bench.py`, `check_rapids.py` |
+| CPU-Simulation & Render-Vorbereitung | je P95 **`<= 3,0 ms`** | `bench_editor.py`, `bench_showcase.py` |
+| Upload + Compute-Culling (`cull` + `grass_cull`) | P95 **`<= 0,6 ms`** | `bench_editor.py`, `grass_bench.py`, `robot_bench.py` |
+| Schatten-Atlas / Schatten + Kontaktschatten | P95 **`<= 1,1 ms`** / **`<= 1,2 ms`** | `bench_editor.py`, `check_rapids.py` |
+| Opake Szene (`opaque` / `scene`) | P95 **`<= 1,8 ms`** | `bench_editor.py`, `check_rapids.py`, `bench_underwater.py` |
+| Compute-Gras (`grass_cull + grass_draw`) | P95 **`<= 1,8 ms`** | `grass_bench.py`, `robot_bench.py`, `verify_meadow_ring.py` |
+| Wasser — See / SPH 64k / SPH 128k / SPH 250k | P95 **`<= 1,0`** / **`1,2`** / **`2,0`** / **`3,5 ms`** | `check_water_evidence.py`, `check_sph.py`, `check_rapids.py` |
+| Diffuse GI (`gi_ms`) | P95 **`<= 1,2 ms`** | `bench_editor.py`, `check_rapids.py` |
+| Volumetrischer Nebel (`fog_ms`, Bilanzfehler `<= 1e-8 ms`) | P95 **`<= 0,8 ms`** | `scripts/gpu_timing.py` |
+| Post-Processing (`gtao + composite`, WIND-23 Doppel-Gate) | **P50 `<= 0,700 ms` UND P95 `<= 1,100 ms`** | `scripts/post_budget.py` |
+| VRAM-Limit, freie Reserve & 30-Reload-Drift | **`<= 4 GiB`**, Reserve **`>= 1 GiB`**, Drift **`<= 64 MiB`** (nicht monoton) | `verify_gpu.py`, `bench_capture.py`, `budget.cpp` |
+| Heap-Allokationen im Dauerbetrieb | **`0`** (`steady_calls == 0`) | `*_allocations`, `bench_*.py` |
+
+Darüber hinaus existieren **7 dedizierte CPU-Benchmarks** (`nature.budget <= 3 ms`, `nature.water_budget <= 3 ms`, `nature.lake_budget <= 2 ms`, `placement.budget < 0,5 ms`, `placement.meadow_budget` Build `<= 100/250 ms` & Update+Cull `<= 3 ms`, `placement.bridge_run <= 2 ms`, `wind_sim_probe.py < 2000 ms`) sowie weitere Spezial-GPU-Benchmarks wie das **5,82M-Dreiecke-Felsental** (`check_meshlets.py --benchmark`: GPU P95 `4,24–4,27 ms`, `262 FPS`) und der **Meadow-Streaming-Ring** (`verify_meadow_ring.py`: `0 B` Allokationsdrift, `<= 16 MiB` VRAM-Drift).
+
+---
+
+## E2E-Nachweis, `wind_doctor`, Super-Eyes und Abnahmepakete
+
+### End-to-End-Beweispflicht für sichtbare Tickets
+
+Jede sichtbare Änderung muss vier Dinge beweisen (`docs/agents/anti-friction-rules.md`):
+1. **Erkennbare Änderung + gemeinsame Revision**: Ein gezielter Edit bei fester Kamera und festem Tick; `worldctl`, `wind_editor` und `rendercheck` melden dieselbe neue Revision und messbar veränderte dekodierte Pixel oder Geometrie.
+2. **Isoliertes An/Aus-Paar + Negativtest**: Jeder neue Effekt wird im direkten Vergleich (an/aus) mit `scripts/inspect_diff.py` geprüft und von einem gezielten Gegenbeispiel begleitet, das scheitern *muss* (z. B. veraltetes Bild oder abgeschalteter Effekt).
+3. **Zwei getrennte E2E-Zeiten auf einer monotonen Uhr**:
+   - `e2e_change_to_window_ms` (**`<= 250 ms`**): Vom Start des Edits bis zum ersten veränderten Bildpuffer.
+   - `e2e_change_to_png_ms` (**`< 2.000 ms`**): Vom selben Startpunkt über Speichern, Editor-Ende, GPU-Lock-Freigabe, frischen `rendercheck`-Start bis zur verifizierten PNG-Datei.
+4. **Eingefrorenes Paket vor dem Review**: Alle Beweise landen schreibgeschützt in einem `acceptance_bundle.py`-Schnappschuss.
+
+<Screenshot
+  src="diagrams/acceptance-workflow.svg"
+  alt="Ablauf vom Release-Build über wind_doctor, Preflight, wind_eyes und acceptance_bundle bis zum blinden Dual-Cross-Review"
+  caption="Abnahme- und Review-Kette eines sichtbaren Tickets: Erst nach grünem CPU-Gate, wind_doctor, 30-Sekunden-Preflight, wind_eyes und Benchmarks friert acceptance_bundle.py einen schreibgeschützten SHA-256-Schnappschuss für beide unabhängigen Neon-Reviewer ein."
+  source="scripts/wind_doctor.py, preflight_visual.py, wind_eyes.py, acceptance_bundle.py"
+/>
+
+### Werkzeuge der Abnahmekette
+
+- **`scripts/wind_doctor.py`**: Prüft GPU-Lock, Toolchain, `setup_deps.py --check-ready`, Vulkan 1.3 + `VK_EXT_memory_budget` + Sync-Validierung (`0` Fehler/Warnungen) und erzwingt den Negativtest `--test-sync-hazard` (`SYNC-HAZARD-WRITE-AFTER-WRITE`, Exit `3`). Optional prüft `--probe-driver-sanitizers` die minimalen Treiber-Sonden (`driver_probe.cpp`).
+- **`scripts/preflight_visual.py` (30-s-Gate)**: Offline-Check ohne GPU *vor* jedem langen Benchmark. Prüft Sichtbarkeit von Objekt-IDs (`--require-id`), tatsächliche Bewegung (`--motion`), gültige Tiefenwerte und ImGui-Text-Abschneiden (`--layout layout.json`).
+- **`scripts/wind_eyes.py` (Agent Super-Eyes)**: Erzeugt in einem Befehl vier Diagnose-Tafeln aus 8 Offscreen-Läufen: `adversarial_orbit.png` (8 Stress-Kameras inkl. 5 mm über Wasser und unter Wasser), `loupe_sheet.png` (4×-Pixel-Lupe auf Kontaktkanten), `xray_sheet.png` (6 Kanäle + optionale Referenz) und `shimmer_map.png` (16-Frame-1-mm-Flimmerkarte). Mit `--shimmer-gate` erzwingt es harte TAA-Flimmer- und Ghosting-Schwellen.
+- **`scripts/acceptance_bundle.py`**:
+  - `--label NAME [--resume]`: Führt die Phasen mit Journal (`.NAME.phases.json`) aus, archiviert Git-Stand, Binaries, Nachweise und Benchmarks, berechnet alle SHA-256-Hashes (`bundle.json` + `bundle.sha256`) und setzt alles auf schreibgeschützt (`0o555`).
+  - `--verify BUNDLE.JSON --sha256 PIN`: Offline-Prüfung aller Dateihashes, Domain-Nachrechnungen und Invarianten (0 % GPU).
+  - `--compare OLD NEW`: Vergleicht zwei Pakete bis auf einzelne geänderte PNG-Pixel.
+  - `--handoff BUNDLE.JSON --sha256 PIN`: Erzeugt den verbindlichen Markdown-Übergabebericht (für reine `REVIEW_ONLY`-Pakete aus `--showcase-review` gesperrt).
+
+### Blinder Dual-Cross-Review
+
+Vor jedem Merge erhält das Paket zwei voneinander unabhängige Reviews — beide **rein lesend, 0 % GPU, ohne eigene Builds**:
+- **Reviewer A (Architektur & Verträge)**: Prüft Diff, Modulgrenzen, Tests, Speicher-/Budget-Verträge und `bundle.json` gegen den extern übergebenen `REVIEW_SHA256`-Pin.
+- **Reviewer B (Visuell & Beweislage)**: Prüft Rohbilder, Debug-Ebenen, Heatmaps, Metriken und Negativtests anhand desselben `bundle.json` und desselben SHA-256-Pins.
+- **Maximal zwei Review-Runden**: Runde 2 prüft ausschließlich Blocker aus Runde 1 anhand eines neuen eingefrorenen Pakets (`--label review-2`) plus `--compare`-Diff.
+
+---
+
+## So führst du die Tests aus (Kurzreferenz)
+
+```bash
+# 1. Gesamte CPU-Verifikation (Datenschutz + alle 4 Presets + CTest + Format + Tidy + tools)
+python3 scripts/verify_cpu.py --out runs/verify_cpu.json
+
+# 2. Einzelnes CMake-Preset bauen & testen (100 % CPU-only)
+cmake --preset cpu-only && cmake --build --preset cpu-only -j 12
+ctest --preset cpu-only -j 4 --output-on-failure
+
+# 3. Alle 96 Offline-Tool-Tests + 23 Skript-Tests (0 % GPU)
+python3 -m unittest discover -s tests/tools -v
+python3 -B scripts/test_wind_eyes.py && python3 -B scripts/test_headless_window.py
+
+# 4. Release-Build + Vulkan-Gesundheitsprüfung (exklusiver GPU-Lock)
+cmake --preset release && cmake --build --preset release -j 12
+python3 scripts/wind_doctor.py
+
+# 5. Fensterloser SDL3-Swapchain-Test in gamescope + bubblewrap
+python3 -B scripts/headless_window.py --report runs/swapchain/desktop.json -- \
+  python3 -B scripts/swapchain_smoke.py --out runs/swapchain
+
+# 6. Alle 15 Showcase-Review-Benchmarks + Paket einfrieren
+python3 scripts/acceptance_bundle.py --label showcase-check --showcase-review
+```
