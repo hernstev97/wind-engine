@@ -1,0 +1,164 @@
+---
+title: Architektur
+description: Modul-Übersicht mit Abhängigkeitsdiagramm, Datenfluss pro Frame, Threading, Speicherverwaltung und Tech-Stack der Wind Engine.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Die Wind Engine besteht aus klar getrennten statischen C++-Bibliotheken und fokussierten Werkzeugen. Diese Seite zeigt alle Module und ihre Abhängigkeiten, den Datenfluss innerhalb eines Frames, das Threading- und Speicher-Modell (inklusive 4-GiB-VRAM-Wächter) sowie die Gründe für den gewählten Tech-Stack."
+  paths={['CMakeLists.txt', 'CMakePresets.json', 'cmake/', 'deps.lock.json', 'engine/', 'tools/', 'apps/wind_editor/']}
+/>
+
+## Modul-Landkarte und Abhängigkeiten
+
+Das Build-System (`CMakeLists.txt`) teilt das Repository in drei saubere Schichten:
+
+1. **Reine CPU-Schicht** (`WIND_GRAPHICS=OFF`): Baut ohne Vulkan, SDL3 oder Grafikkarte. Neue Verzeichnisse unter `engine/*/CMakeLists.txt` treten dieser Schicht automatisch bei.
+2. **Offline-Asset-Pipeline** (`WIND_GRAPHICS=ON` oder `-DWIND_IMPORTER=ON`): Verifiziert externe glTF-Scans, baut 3 Detailstufen (LODs), konvexe Kollisionshüllen und Meshlets — ebenfalls ohne GPU.
+3. **Vollständige Grafik-Schicht** (`WIND_GRAPHICS=ON`): Enthält den Vulkan-1.3-Renderer, die Plattform-Dienste (GPU-Lock, IPC, File-Watcher), die gemeinsame Session-Bibliothek `wind_capture`, `rendercheck` und den Editor `wind_editor`.
+
+```mermaid
+flowchart TB
+  subgraph CPU["Reine CPU-Schicht (WIND_GRAPHICS=OFF · 0 % GPU)"]
+    world_core["world_core\n(Welten, Befehle, TerrainChunkMesh)"]
+    nature_sim["nature_sim\n(Wind, Wiese, Steg, SWE, See-Wellen)"]
+    placement_core["placement_core\n(Wege, Props, Steg-Kopplung, Ring, Lee)"]
+    sim_core["sim_core\n(Jolt 60 Hz, Kugel, Roboter unit-07)"]
+    replay_core["replay_core\n(Save v1/v2, ReplayTape, CameraSync)"]
+    worldctl["worldctl (CLI)\n(Schema, Apply, Inspect, IPC-Client)"]
+
+    placement_core --> world_core
+    placement_core --> nature_sim
+    sim_core --> world_core
+    sim_core --> nature_sim
+    sim_core -.->|"privat"| placement_core
+    replay_core --> sim_core
+    worldctl --> world_core
+    worldctl --> placement_core
+  end
+
+  subgraph ASSETS["Offline-Asset-Schicht (CPU-only)"]
+    wind_assets["wind_assets\n(SHA-256-Scans, RockProxy, WM01-Meshlets)"]
+    wind_import["wind_import (CLI)\n(glTF 2.0 → LOD0..2, Proxys, Meshlets)"]
+    wind_assets --> world_core
+    wind_import --> wind_assets
+  end
+
+  subgraph GPU["Grafik- & App-Schicht (WIND_GRAPHICS=ON)"]
+    platform_pc["platform_pc\n(GpuLock, IPC-Channel, inotify-Watcher)"]
+    render_vk["render_vk\n(Vulkan 1.3, VMA, 33 Slang-Shader)"]
+    wind_live_assets["wind_live_assets (CPU)\n(Live-glTF & unit-07.glb Loader)"]
+    wind_capture["wind_capture\n(Session, Playback, River, Script, Video)"]
+    rendercheck["rendercheck (CLI)\n(Offscreen-Captures & Benchmarks)"]
+    wind_editor["wind_editor (App)\n(SDL3 + ImGui · Live & --headless)"]
+
+    render_vk --> world_core
+    render_vk --> platform_pc
+    render_vk -.->|"privat"| placement_core
+    render_vk -.->|"privat"| wind_assets
+    wind_live_assets --> world_core
+    wind_live_assets --> sim_core
+    wind_live_assets --> wind_assets
+    wind_capture --> render_vk
+    wind_capture --> placement_core
+    wind_capture --> sim_core
+    wind_capture --> wind_live_assets
+    rendercheck --> wind_capture
+    wind_editor --> wind_capture
+  end
+```
+
+### Verantwortung jedes Moduls im Überblick
+
+| Modul / Target | Pfad | Typ | Kernaufgabe |
+| --- | --- | --- | --- |
+| `world_core` | `engine/world_core/` | CPU-Lib | JSON-Schema v1, 9 Weltbefehle, Undo/Redo, 4-Chunk-`TerrainChunkMesh`, Ufer-Feuchte (`ShoreGraph`), 3D-Raycasts, atomares Speichern |
+| `nature_sim` | `engine/nature_sim/` | CPU-Lib | Deterministische 60-Hz-Naturmodelle ohne Fremdbibliotheken: `WindField`, `Meadow`, `GrassTrackHistory`, `Bridge` (6 Bohlen), `ShallowWater`, `Overwash`, `LakeWaveField` |
+| `placement_core` | `engine/placement_core/` | CPU-Lib | `PathSpline`/`PathStripMesh` mit Wasserquerungen, `PropPlacer` & `Layout`-Regeln, `BridgeAssembly`, 64-Byte-`MeadowInstancePacker`, `MeadowStreamingRing` (15 km²), CPU-`WindShelterGrid` |
+| `sim_core` | `engine/sim_core/` | CPU-Lib | Jolt Physics (`v5.7.0`, 60 Hz, Z-up, Baseline-x86-64 deterministisch), `BodyHandle` ohne Wiederverwendung, `BallRun`, `RobotRun` (275 kg, 2-Gelenk-IK), Auftrieb & Bohlenfreigabe |
+| `replay_core` | `engine/replay_core/` | CPU-Lib | Versionierte Spielstände (`SavePackage` v1→v2, FNV-1a + SHA-256), `ReplayTape` + vorvalidiertes `Playback`, synchronisierte 3-Kamera-Posen (`CameraRigSync`) |
+| `engine/common` | `engine/common/` | Header | Interne Hilfen: `Failure`-Exception (nur privat innerhalb eines Moduls) und `Fingerprint` (FNV-1a 64-Bit) |
+| `wind_assets` | `engine/assets/` | CPU-Lib | Compile-Time-SHA-256-Pins für 4K-PBR-Scans, 98-Ebenen-`RockProxy` (konvexe Hülle), deterministisches `WM01`-Meshlet-Clustering (64 Vertices / 124 Dreiecke) |
+| `platform_pc` | `engine/platform_pc/` | Linux-Lib | Exklusiver `/tmp/wind-engine-gpu.lock`, `AF_UNIX` `SOCK_SEQPACKET` IPC-Server (`Channel` + `SocketPath` für lange Worktree-Pfade), `inotify`-`Watcher` |
+| `render_vk` | `engine/render_vk/` | Vulkan-Lib | Komplette Vulkan-1.3-Render-Pipeline (2 Frames-in-Flight, VMA + 4-GiB-VRAM-Wächter, 33 Slang-Shader + 15 SPH-Compute-Kernel, Live-Shader-Reload) |
+| `wind_live_assets` | `tools/capture/` | CPU-Lib | Lädt und prüft `unit-07.glb` (210 Teile, 23 Pivots `<0,001 mm`) sowie Live-glTF-Marker strikt ohne Vulkan-Zugriff |
+| `wind_capture` | `tools/capture/` | App-Lib | Gemeinsame Laufzeit von Editor und `rendercheck`: `Session`, `Playback`, `Reach` (Flusscanyon), `Reloads`, `Script`, `Video` (FFmpeg), `Benchmark`, `Repro` (`F9`) |
+| `worldctl` | `tools/worldctl/` | CPU-CLI | Offline-Weltbearbeitung (`schema`, `validate`, `apply`, `inspect`, `replay`) und Live-IPC-Client (`--ipc <sock>`) |
+| `wind_import` | `tools/wind_import/` | CPU-CLI | Offline-glTF-2.0-Importer mit MikkTSpace, 3-stufigem Kanten-Vereinfacher (`--lods`), Proxy-Bau und `WM01`-Export (`--meshlets`) |
+| `rendercheck` | `tools/rendercheck/` | GPU-CLI | Fensterlose Mehransichts-Aufnahmen, Filmsequenzen, Benchmarks und Spezial-Subkommandos (`overwash`, `wading`, `rapids`, `gi-wall`) |
+| `wind_editor` | `apps/wind_editor/` | GPU-App | Interaktiver deutscher Editor + 5-Szenen-Showcase mit SDL3, Dear ImGui, GPU-Pause-Software-Renderer und `--headless --script`-Modus |
+
+## Koordinatensystem und Maßeinheiten
+
+Alle Module halten denselben geometrischen Vertrag ein (`AGENTS.md`, `engine/world_core/include/wind/world/terrain.hpp`):
+
+<Screenshot
+  src="diagrams/coordinate-system.svg"
+  alt="Rechtshändiges Z-up-Koordinatensystem mit +Z oben, -Y vorne, +X links und das 4-Chunk-Weltgitter"
+  caption="Links: Das rechtshändige Z-up-Koordinatensystem der Engine und die Konvertierung beim glTF-Import. Rechts: Die 64 × 64 m große Welt aus vier 32 × 32 m Chunks mit gemeinsamen Normalen über die Nähte."
+  source="docs-site/scripts/generate_diagrams.py (nach AGENTS.md & engine/world_core/src/terrain.cpp)"
+/>
+
+## Datenfluss pro Frame
+
+In jedem Frame fließen Daten **streng in eine Richtung** — vom Textbefehl über die CPU-Simulation bis zum schreibgeschützten Frame-Paket für Vulkan (`tools/capture/window.cpp`, `engine/render_vk/src/renderer.cpp`):
+
+```mermaid
+flowchart LR
+  IN["Eingaben\nSDL3 / Script / IPC / Watcher"] --> DOC["world_core\nAtomare Transaktion → Snapshot"]
+  DOC --> SIM["CPU-Tick (60 Hz)\nJolt (sim_core) + nature_sim + placement_core"]
+  SIM --> FRAME["render::Frame (schreibgeschützt)\nSnapshot, Posen, GrassField, Waves, Kamera"]
+  FRAME --> VK["render_vk (2 Frames-in-Flight)\n15 Compute- & Grafik-Pässe"]
+  VK --> OUT["Ausgabe\nSwapchain + ImGui ODER Offscreen-PNG/MP4"]
+```
+
+Wichtige Eigenschaft: **Wird ein Frame zweimal gerendert (z. B. beim Pausieren oder Prüfen), schreitet die Simulation nicht weiter.** Die Render-Schicht liest nur den eingefrorenen Zustand.
+
+## Threading-Modell
+
+Die Wind Engine setzt bewusst auf **einfaches, vorhersagbares Threading ohne versteckte Lock-Ketten**:
+
+| Bereich | Threading-Strategie | Beleg im Code |
+| --- | --- | --- |
+| **Welt-Zustand (`World`)** | Ein `std::mutex` schützt nur das atomare Umschalten des `std::shared_ptr<const Snapshot>` (`World::publish`). Leser behalten ihren unveränderlichen Snapshot ohne Sperre. | `engine/world_core/src/world.cpp` |
+| **Jolt Physics (`sim_core`)** | Läuft absichtlich auf `JPH::JobSystemSingleThreaded` mit festem `60 Hz`-Schritt und eigenem `32 KiB`-Pool — für bit-identischen Determinismus und 0 Heap-Allokationen. | `engine/sim_core/src/simulation.cpp` |
+| **Hot-Reload (`Reloads`)** | Dateisystem-Ereignisse (`Watcher`) stoßen pro Kategorie höchstens **einen** `std::async`-Hintergrundjob an (`Job<Result>`): Slang-Shader-Kompilierung via `posix_spawnp`, 4K-Scan-Prüfung und glTF-Import. Veraltete Ergebnisse werden verworfen; das Einspielen in Vulkan passiert atomar auf dem Hauptthread. | `tools/capture/reload.hpp`, `reload.cpp` |
+| **Vulkan-Pipelining** | **2 Frames-in-Flight** (`Device::flight_count = 2`): Während die GPU Frame *N* zeichnet, bereitet die CPU bereits Frame *N+1* vor. Bei Captures oder Offscreen-Readbacks wartet `drain()` auf vollständige Fertigstellung. | `engine/render_vk/src/device.hpp`, `renderer.cpp` |
+| **PNG-Export (`output.cpp`)** | Das verlustfreie LodePNG-Kodieren mehrerer Debug-Kanäle nutzt parallele Arbeiter-Threads und prüft jede geschriebene PNG per Readback. | `tools/capture/output.cpp` |
+| **FFmpeg-Video (`video.cpp`)** | Separater Kindprozess (`posix_spawnp`, ohne Shell) erhält rohe RGBA-Bilder über ein `AF_UNIX`-`socketpair`. | `tools/capture/video.cpp` |
+
+## Speicher- und Ressourcenverwaltung
+
+### 1. Null Heap-Allokationen im laufenden Frame („Zero Steady-State Allocs“)
+Dynamische Speicheranforderungen (`malloc`, `new`) während eines laufenden Simulations- oder Render-Frames erzeugen unberechenbare Ruckler. Die Wind Engine verhindert sie systematisch:
+- **`sim_core`:** Ein eigener `thread_local`-PMR-Pool (`32 KiB` `monotonic_buffer_resource` + `unsynchronized_pool_resource`) und ein fester Jolt-`TempAllocatorImpl` (`4 MiB + Constraints`) fangen interne Jolt-Anforderungen ab (`engine/sim_core/src/simulation.cpp`).
+- **`nature_sim` & `placement_core`:** Alle Gitter (`Meadow`, `ShallowWater`, `LakeWaveField`, `MeadowStreamingRing`, `WindShelterGrid`) reservieren ihren Speicher einmalig in `reset()`/`init()`. Im laufenden Tick passieren **0 Allokationen**.
+- **Automatischer Nachweis:** Spezielle Test-Binaries (`robot_tests`, `water_allocations`, `rendercheck_allocations`, `wind_editor_allocations`) überschreiben per Linker-Flag `--wrap=malloc/calloc/realloc/.../_Znwm/...` die Standard-Allokatoren und verlangen `steady_calls == 0` nach dem Warmup (`tests/render/CMakeLists.txt`).
+
+### 2. GPU-Speicher (VMA) und harter 4-GiB-VRAM-Wächter
+Sämtlicher GPU-Speicher läuft über die **Vulkan Memory Allocator**-Bibliothek (`VMA v3.5.0`) mit eigener Speicher-Buchhaltung (`engine/render_vk/src/budget.cpp`):
+- **Harte Obergrenze:** Maximal **4 GiB (`4096 MiB`)** lokaler Videospeicher (`max_local_bytes`).
+- **Pflicht-Reserve:** Mindestens **1 GiB (`1024 MiB`)** freier Puffer auf dem primären Grafikspeicher-Heap (`reserve_bytes`), gemessen über `VK_EXT_memory_budget`.
+- **Fail-Fast bei Speichermangel (Exit-Code `4`):** Überschreitet eine Zuteilung das Limit oder meldet Vulkan `VK_ERROR_OUT_OF_DEVICE_MEMORY`, bricht `Budget::check_result` sofort mit `VRAM_CAP` / `OUT_OF_MEMORY` (Exit `4`) ab — es wird niemals mit halbfertigen Ressourcen weitergezeichnet oder gebenchmarkt.
+- **Speicher-Sharing:** Große 4K-Textursätze (z. B. `stony_dirt_path`, `forest_floor`, `mossy_rock`, `ganges_river_pebbles`) werden zwischen Terrain, Klippen und Fluss geteilt (allein das Teilen von `stony_dirt_path` sparte in WIND-21 rund **172 MiB VRAM**).
+- **Wiesen-Streaming-Ring:** Statt `~24,64 GiB` für 15 km² Einzelhalme belegt der toroidale Ring dauerhaft nur **6,89 MiB** (`112.896 × 64 Byte`) und lädt pro Frame nur geänderte 4-KiB-Seiten hoch (`engine/render_vk/src/grass.cpp`).
+
+## Tech-Stack: Warum genau diese Werkzeuge?
+
+Alle 16 externen Abhängigkeiten sind mit exaktem Commit, Archiv-SHA-256, entpacktem Verzeichnis-SHA-256 und Lizenz in `deps.lock.json` eingefroren. Builds laufen komplett **offline** (`scripts/setup_deps.py`).
+
+| Komponente | Wahl & Version (`deps.lock.json`) | Warum genau diese Wahl? |
+| --- | --- | --- |
+| **Sprache** | **C++20** (Clang auf Linux) | Volle Kontrolle über Speicherlayout (SoA, 64-Byte-`std430`-Structs), Null-Kosten-Abstraktionen und harte Compiler-Warnungen (`-Werror -Wconversion -Wshadow`). |
+| **Build & Linker** | **CMake ≥ 3.25 + Ninja + `mold` + `sccache`** | Extrem schnelle Iterationsschleifen: `mold` linkt in Millisekunden, `sccache` (8 GiB Cache) teilt Kompilate zwischen Worktrees → inkrementeller Rebuild-P95 unter **3 s** (gemessen oft `< 0,7 s`). Bewusst **ohne LTO und ohne Unity-Builds**, damit einzelne Änderungen lokal bleiben. |
+| **Grafik-API** | **Vulkan 1.3** (`volk 1.4.350`, `VMA v3.5.0`, Khronos Validation Layers `1.4.363.0-1`) | Moderne Kernfunktionen ohne Altlasten: `dynamicRendering` (keine starren `VkRenderPass`-Objekte), `synchronization2`, GPU-Indirect-Draws, Bindless-Texturarrays und eingebaute **Sync-Validierung**, die fehlende Barrieren automatisch aufspürt. |
+| **Shader-Sprache** | **Slang `v2026.24.2`** → SPIR-V 1.6 (`spirv-val`, `spirv-cross`) | Modulare Shader (`import view;`), starke Typen, moderne HLSL-Syntax und zuverlässige SPIR-V-Reflektion. Bei jedem Hot-Reload prüft `render_vk` die reflektierte Schnittstellen-Signatur gegen den C++-Code. |
+| **Physik** | **Jolt Physics `v5.7.0`** | Sehr schneller, deterministischer C++-Physikkern (`JPH_CROSS_PLATFORM_DETERMINISTIC`), der komplett auf der CPU ohne GPU-Abhängigkeit läuft und Dreiecksnetze (`TerrainChunkMesh`) direkt verarbeiten kann. |
+| **Fenster & UI** | **SDL3 `release-3.4.22` + Dear ImGui `v1.93.1`** | SDL3 kapselt Linux-Fenster (X11/Vulkan) und relative Maussteuerung sauber; Dear ImGui liefert eine sofort lesbare, leichte Werkzeug-Oberfläche, die sowohl über Vulkan als auch im GPU-Pause-Modus rein per CPU gerendert werden kann. |
+| **Daten & Assets** | **`nlohmann/json v3.12.0`**, **`fastgltf v1.0.3`** (+ `simdjson`, `simdutf`), **`MikkTSpace`**, **`LodePNG`**, **`sha256`** | Schlanke, überprüfbare C/C++-Bibliotheken mit klaren MIT-/Apache-2.0-/Zlib-Lizenzen für strikte JSON-Prüfung, glTF-2.0-Scans, exakte Tangentenräume und verlustfreies PNG-Readback. |
+
+:::tip[Keine versteckten Downloads im Build]
+`CMakeLists.txt` führt beim Konfigurieren `scripts/setup_deps.py --check-ready` aus und lädt niemals heimlich Dateien aus dem Internet herunter. Alle externen Bibliotheken und CC0-Scans werden ausschließlich explizit über `scripts/setup_deps.py` und `scripts/setup_pbr.py` geladen und kryptografisch geprüft.
+:::

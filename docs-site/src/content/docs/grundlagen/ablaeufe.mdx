@@ -1,0 +1,142 @@
+---
+title: Abläufe Schritt für Schritt
+description: Was in der Wind Engine nacheinander passiert — vom Programmstart über einen 60-Hz-Frame, Befehle & Undo, Replay, Streaming-Ring bis zum Abnahmepaket.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Diese Seite begleitet die wichtigsten Abläufe der Wind Engine Schritt für Schritt: wie das Programm startet, wie eine Welt geladen wird, was in einem einzelnen Frame von der 60-Hz-Simulation bis zum fertigen Pixel passiert, wie Befehle und Replay funktionieren, wie der Streaming-Ring Kacheln tauscht und wie ein fensterloser Test- und Abnahmelauf abläuft."
+  paths={['apps/wind_editor/main.cpp', 'tools/capture/application.cpp', 'tools/capture/window.cpp', 'tools/capture/document.cpp', 'engine/world_core/src/world.cpp', 'engine/placement_core/src/meadow_ring.cpp', 'scripts/acceptance_bundle.py']}
+/>
+
+## 1. Programmstart (`wind_editor` und `rendercheck`)
+
+Beide Grafik-Programme teilen sich denselben Startpfad über `wind::capture::run()` (`tools/capture/application.cpp`). Der einzige Unterschied: `wind_editor` übergibt ein `Desktop`-Objekt (Fenster/ImGui oder Offscreen-ImGui), während `rendercheck` rein offscreen arbeitet.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant CLI as Aufruf (main)
+  participant Sess as Session::execute
+  participant Lock as platform::GpuLock
+  participant World as world_core & Layout
+  participant Desk as Desktop (SDL3 / Headless)
+  participant VK as render_vk::Renderer
+
+  CLI->>Sess: parse(args) prüft Flags (keine Duplikate)
+  Sess->>Lock: flock(/tmp/wind-engine-gpu.lock)
+  alt GPU bereits belegt
+    Lock-->>CLI: Fehler GPU_BUSY (Exit-Code 5)
+  end
+  Sess->>World: Szene laden / Preset wählen (Standard: Showcase 1080p)
+  World->>World: 4 Chunks + ShoreGraph + placement::Layout prüfen
+  opt --ipc SOCKET angegeben
+    Sess->>Sess: Unix-SEQPACKET-Socket binden (chmod 0600)
+  end
+  Sess->>Desk: Fenster öffnen (SDL3) ODER Headless-Pixelpuffer anlegen
+  Sess->>VK: renderer.start(lock, options, metrics, target)
+  VK->>VK: Vulkan 1.3 + VMA + 4-GiB-Guard + 33 Slang-Pipelines
+  Sess->>Sess: window_loop() oder offscreen() ausführen
+```
+
+**Besonderheit ohne Argumente:** Startest du `build/release/bin/wind_editor` ohne Parameter, öffnet sich automatisch der **Showcase-Modus** (`Scene::showcase`) in 1080p mit allen fünf umschaltbaren Live-Szenen (`tools/capture/application.cpp`). Übergibst du dagegen eine eigene Szenen-Datei, aktiviert der Editor automatisch `--watch` (Live-Hot-Reload für Szene, Shader und Assets).
+
+## 2. Welt laden und wiederverwenden
+
+Wenn `world_core` eine JSON-Szenendatei lädt (`World::load` in `engine/world_core/src/world.cpp`), passiert Folgendes:
+
+1. **Größen- und Syntax-Grenze:** Datei maximal `4 MiB`, keine NUL-Bytes, maximale JSON-Tiefe `16`, keine doppelten Schlüssel, keine unbekannten Felder (`engine/world_core/src/codec.cpp`).
+2. **Basis-Prüfung:** `schema` muss `1` sein. `generator` (`1` = 1 m Raster, `2` = 0,25 m Raster) legt `base_world_hash` fest. Passt ein angegebener `base_world_hash` nicht zum Generator, lehnt die Engine die Datei mit `BASE_MISMATCH` ab.
+3. **Befehlslog abspielen:** Alle Befehle im Feld `commands` (maximal `1.024`) werden nacheinander auf eine frische Kopie der Basiswelt angewendet. Nur veränderte Chunks (inklusive 1-Zellen-Normalen-Halo) werden neu vernetzt.
+4. **Chunk-Wiederverwendung beim Reload:** Beim Neuladen in ein bestehendes `World`-Objekt vergleicht `world_core` pro Chunk den Terrain-Schlüssel (`terrain_keys()`). Unveränderte Chunks behalten direkt ihren alten `std::shared_ptr<const TerrainChunkMesh>` — ohne Neuberechnung.
+5. **Ufer und Layout:** `ShoreGraph` (`engine/world_core/src/shore.cpp`) flutet die Seen und markiert nur zusammenhängend mit Wasser verbundene Uferstellen als feucht (trockene Mulden hinter einem Hügel bleiben trocken). Anschließend prüft `placement::Layout::build()` alle Wege, Wasserquerungen, Props und Stege.
+
+## 3. Ein einzelner Frame (von 60-Hz-Simulation bis zum Bild)
+
+In der Hauptschleife (`Session::window_loop` in `tools/capture/window.cpp`) läuft jeder Frame nach genau demselben Takt:
+
+```mermaid
+flowchart TD
+  S1["1. Hot-Reload prüfen\nWatcher::changes() → Szene / Shader / Scan / glTF"] --> S2["2. Eingaben abholen\nSDL3-Events ODER Headless-Script-Schritt"]
+  S2 --> S3["3. Aktionen ausführen\nPinsel, Play/Stopp, Szenenwechsel, GPU-Pause, Schließen"]
+  S3 --> S4["4. IPC-Kanal bedienen\nbis zu 4 Pakete pro Frame (worldctl --ipc)"]
+  S4 --> S5["5. 60-Hz-Simulation (Akkumulator)\nJolt (Kugel / Roboter) + Steg + LakeWaveField + GrassField"]
+  S5 --> S6["6. UI-Zustand synchronisieren\nImGui-Status, Hinweise, Layout-Aufzeichnung"]
+  S6 --> S7{"GPU pausiert?"}
+  S7 -->|"Ja"| S8A["CPU-Software-Frame\nImGui über eingefrorenem RGBA-Bild"]
+  S7 -->|"Nein"| S8B["Vulkan-Renderer (render_vk)\n15 Pässe → Blit + ImGui → Present / Readback"]
+  S8A --> S9["7. Aufzeichnung & Prüfung\nHeap-Zähler, layout.json, events.jsonl, FFmpeg-Pipe"]
+  S8B --> S9
+```
+
+**Wie bleibt die Physik unabhängig von der Bildrate?**
+Die Grafik kann mit 100, 200 oder 450 FPS laufen — die Physik (`sim_core`, `nature_sim`) rechnet trotzdem immer exakt in festen **1/60-Sekunden-Schritten (`60 Hz`)**. Ein Zeit-Akkumulator (`fraction`) zählt die vergangene Zeit auf und ruft `preview.advance(elapsed)` nur in ganzen Ticks auf. Bei laufendem 250K-SPH-Fluss wird der Schritt auf höchstens einen SPH-Tick pro Draw begrenzt, damit sich keine Simulations-Lawine aufstaut.
+
+## 4. Befehl ausführen bis Undo und Redo
+
+Wie genau wird ein Pinselstrich oder ein `worldctl`-Befehl zu einem dauerhaften, rückgängig machbaren Zustand?
+
+<Screenshot
+  src="diagrams/command-undo-history.svg"
+  alt="Zeitstrahl des Befehlslogs mit Revisionen, aktivem Cursor, gesperrten IDs und deterministischem world_hash"
+  caption="Der Befehlsprozessor führt ein reines Anhänge-Log (revision) und einen separaten History-Cursor. Ein Undo schiebt nur den Cursor zurück — und stellt exakt denselben world_hash wieder her."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/world_core/src/world.cpp)"
+/>
+
+1. **Vorschau beim Ziehen:** Während du im Editor die Maus für einen Pinselstrich ziehst, entsteht nur ein vorläufiger `brush`-Snapshot. Der eigentliche Weltzustand und die Undo-Historie bleiben noch unberührt.
+2. **Commit beim Loslassen:** Erst beim Loslassen der Maustaste entsteht **ein** vollständiger JSON-Befehl (z. B. `terrain.stroke` mit `center_mm` und `trail_mm`).
+3. **Transaktion in einer Kopie:** `World::apply()` wendet den Befehl auf eine Arbeitskopie an, prüft alle Regeln und baut nur die betroffenen Chunks neu. Bei einem Fehler (z. B. `UNDERWATER` oder `TOO_STEEP` in `Layout::build`) wird die Kopie verworfen.
+4. **Atomares Veröffentlichen:** `World::publish()` tauscht den Snapshot unter dem Mutex nur aus, wenn sich die Basis-Revision zwischenzeitlich nicht verändert hat (sonst `REVISION_CONFLICT`).
+5. **Undo / Redo:** `Ctrl+Z` schickt einen `undo`-Befehl (`cursor--`), `Ctrl+Y` / `Ctrl+Shift+Z` ein `redo` (`cursor++`). Ein neuer Eingriff nach einem Undo schneidet den alten Redo-Zweig ab, behält aber alle jemals verwendeten IDs dauerhaft gesperrt.
+
+:::tip[Play/Stopp zerstört keinen Entwurf]
+Drückst du im Editor auf **Play**, legt `Session::apply()` (`tools/capture/document.cpp`) die aktuelle Welt, Kamera und den Redo-Verlauf als unveränderten Entwurf (`draft`) zur Seite. Während der Simulation sind Welt-Änderungen gesperrt (`PLAY_ACTIVE`). Ein Klick auf **Stopp** stellt den exakten Ausgangszustand inklusive intaktem Holzsteg und frischem Gras wieder her.
+:::
+
+## 5. Replay aufnehmen und abspielen
+
+Das Modul `replay_core` trennt **Spielstand** (`SavePackage`) und **Eingabe-Aufzeichnung** (`ReplayTape`) sauber voneinander (`engine/replay_core/README.md`):
+
+1. **Aufnehmen:** `ReplayTape::begin(start_world, seed)` merkt sich die Startwelt samt `start_world_hash` und exakter `start_scene_sha256` (damit auch verdeckte Redo-Zweige oder reservierte IDs exakt übereinstimmen). Danach zeichnet `record(sim_tick, input_bits, command_payload)` jeden Eingabewechsel und jeden JSON-Weltbefehl mit absolutem Ziel-Tick auf.
+2. **Speichern:** `save_file()` schreibt ein kompaktes, schlüsselsortiertes JSON-Objekt (max. `8 MiB`) mit doppelter Prüfsumme (`fnv1a64` + `sha256`) atomar per Temp-Datei + `fsync` + `rename`.
+3. **Vorbereiten (`prepare`):** Vor dem Abspielen prüft `ReplayTape::prepare(start, seed, playback)` das gesamte Band auf einer privaten Weltkopie durch `World::replay`. Nur wenn jede Transaktion gültig ist, werden alle unveränderlichen Snapshots an Befehls-Ticks vorbereitet.
+4. **Abspielen (`Playback::next()`):** Vor jedem 60-Hz-Physikschritt liefert `next()` die aktuelle Eingabemaske (`input_bits`) und — falls an diesem Tick ein Befehl feuerte — den neuen Welt-Snapshot. Nach dem Physikschritt erzeugt `CameraRigSync::advance(body)` aus einer gemeinsamen Uhr drei synchronisierte Kameraposen (`player`, `observer`, `overview`).
+
+**Sofort-Repro per `F9` im Editor:** Drückst du im laufenden Spiel `F9`, ruft `Session::repro()` (`tools/capture/repro.cpp`) eine ±30-Tick-CPU-Nachsimulation um den aktuellen `motion_tick` auf, prüft bit-identische Roboter- oder Kugelkontakte und legt die Reproduktion unter `runs/repro-<ns>.json` ab.
+
+## 6. Der 15-km²-Streaming-Ring für Wiesen
+
+Eine Wiese mit dichtem Gras über 15 Quadratkilometer (`3.873 × 3.873 m`) würde naiv rund **24,64 GiB** Speicher kosten. Deshalb hält `MeadowStreamingRing` (`engine/placement_core/src/meadow_ring.cpp`) nur einen aktiven 64 × 64 m großen Ring aus `8 × 8` Kacheln um die Kamera im Speicher:
+
+<Screenshot
+  src="diagrams/streaming-ring.svg"
+  alt="Schematische Darstellung des toroidalen 8x8-Kachel-Streaming-Rings mit Hysterese und Pop-freiem Fade"
+  caption="Der Streaming-Ring nutzt ein festes 8×8-Kachelgitter (6,89 MiB) mit toroidalem Slot-Tausch. Halme blenden zwischen 20 m und 25 m weich aus, bevor der Kachelrand bei mindestens 27 m erreicht wird."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/placement_core/src/meadow_ring.cpp)"
+/>
+
+1. **Bewegung prüfen:** Solange die Kamera innerhalb der Hysterese-Totzone (`halbe Kachel + 1 m = 5 m`) bleibt, passiert gar nichts.
+2. **Nur neue Randkacheln bauen:** Überschreitet die Kamera die Totzone, verschiebt sich der Ring-Ursprung um ganze Kacheln. Bestehende Kacheln behalten ihren Slot `(tx mod 8, ty mod 8)`; nur die neu eintretenden Randkacheln fragen `TerrainChunkMesh` per `surface_below()` ab und berechnen ihre Halme mit dem ortsfesten Hash `cell_seed(gx, gy, scatter_seed)`.
+3. **Wiese, Windschatten und GPU synchron nachziehen:** `GrassField::update_camera()` verschiebt gleichzeitig das 256×256-Wiesengitter (`shift_origin`), füllt den Windschatten in O(1) aus dem vorgebackenen 2D-Canopy-Cache (`fill_meadow`) und lädt in `render_vk` nur geänderte 4-KiB-Seiten hoch — komplett mit **0 Heap-Allokationen**.
+
+## 7. Fensterloser Headless-Testlauf (`WIND-10`)
+
+Wenn ein Agent den Editor automatisch testet, läuft `wind_editor --headless --script <skript.json> --out <ordner>`:
+
+1. **Kein Display, kein SDL:** SDL3 wird gar nicht initialisiert; Vulkan rendert in ein Offscreen-Ziel (`R8G8B8A8_UNORM`).
+2. **Feste virtuelle Uhr:** Statt echter Wanduhr tickt der Editor deterministisch mit `30 Hz` (normale Szenen) oder `60 Hz` (Galerie-Szenen).
+3. **Skript-Schritte abspielen:** Das JSON-Skript sendet gezielte Klicks auf benannte Buttons (z. B. `"click": {"widget": "Play"}`), Maus-Züge (`drag`), Tastenkürzel (`ctrl+z`), Kameraflüge (`flight`) oder wartet auf echte IPC-Befehle (`await_ipc`).
+4. **Automatische UI- und Bildkontrolle:** In jedem Frame zeichnet `Controls` alle Widget- und Text-Rechtecke in `layout.json` auf. Schon **ein einziger abgeschnittener Text** bricht den Lauf mit `LAYOUT_CLIPPED` (Exit `3`) ab.
+5. **Atomare Ausgabe:** Alle Bilder (`rgb.png`, optionale Tiefe/IDs), `events.jsonl`, `layout.json`, `report.json` und ein optionales H.264-Video (`--video`, direkt an FFmpeg gestreamt) entstehen in einem temporären Verzeichnis und werden am Ende atomar umbenannt (`PendingDirectory`).
+
+## 8. Abnahme- und Review-Prozess eines Tickets
+
+Bevor ein Feature-Branch als Pull Request übergeben wird, durchläuft er einen strikt reproduzierbaren Ablauf (`AGENTS.md`, `scripts/acceptance_bundle.py`):
+
+1. **CPU-Vollprüfung (`verify_cpu.py`):** Datenschutz-Scan (`0` Treffer), alle 4 CMake-Presets ohne Grafik (`cpu-only`, `debug-asan`, `debug-tsan`, `release`), `clang-format`, CPU-`clang-tidy` und `tests/tools`.
+2. **Vulkan-Gesundheit (`wind_doctor.py`):** Prüft exklusiven GPU-Lock, Toolchain, Vulkan 1.3, `VK_EXT_memory_budget` und die Pflicht-Negativprobe `--test-sync-hazard` (muss mit `SYNC_HAZARD`, Exit `3`, scheitern).
+3. **30-Sekunden-Vorprüfung (`preflight_visual.py` & `wind_eyes.py`):** Kontrolliert sofort an einer kleinen Pilotaufnahme, ob Zielobjekte wirklich sichtbar sind, sich bewegen, nicht flimmern (`shimmer_map.png`) und keine UI-Texte abgeschnitten sind.
+4. **E2E-Nachweis & 15 Benchmarks:** Misst `e2e_change_to_window_ms` (`≤ 250 ms`) und `e2e_change_to_png_ms` (`< 2.000 ms`) auf einer gemeinsamen monotonen Uhr sowie alle 15 1.800-Frame-Benchmarks auf ruhiger GPU (`0` Sync-Fehler, `0` Steady-Allocs, `0` Desktop-Fenster).
+5. **Einfrieren & doppeltes Blind-Review:** `acceptance_bundle.py --label <name>` friert Binaries, Git-Tree, Belege und Prüfsummen schreibgeschützt ein und druckt einen externen SHA-256-Pin. Zwei unabhängige Prüfer (Technik und Cross-Model-Sicht) verifizieren exakt dieses Paket. Maximal zwei Review-Runden; bei `0` Blockern folgt der PR.

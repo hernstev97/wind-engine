@@ -1,0 +1,111 @@
+---
+title: Überblick und Ziele
+description: Zweck der Wind Engine, die agent-first-Idee, zentrale Designprinzipien und die Grenze zwischen Phase 1 und Phase 2.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Diese Seite erklärt, warum die Wind Engine gebaut wurde, was die „agent-first“-Idee konkret bedeutet und welche festen Designprinzipien den Code zusammenhalten. Außerdem zeigt sie die klare Grenze zwischen dem heutigen Aufbau (Phase 0/1) und geplanten späteren Schritten wie 3D-Voxel-Terrain (Phase 2)."
+  paths={['AGENTS.md', 'docs/agents/architecture-laws.md', 'docs/agents/anti-friction-rules.md', 'docs/human/roadmap.md']}
+/>
+
+## Zweck: Eine kleine, ehrliche, schnelle 3D-Engine
+
+Die Wind Engine ist eine eigene **3D-Engine in C++20 und Vulkan 1.3** für Linux. Ihr Ziel ist keine gigantische Alleskönner-Engine mit Hunderten Menüs, sondern ein überschaubarer, sehr schneller Baukasten für kleine, physikalisch reaktive 3D-Welten:
+
+- **Gelände und Wasser direkt formen:** Hügel aufschütten, Mulden für Seen ausheben, Wasserstände ändern und Wege ziehen.
+- **Physik und Natur koppeln:** Ein Windfeld weht über Hügel und erzeugt dahinter einen ruhigen Windschatten. Grashalme und Wildblumen biegen sich, Fußspuren und Kugeln hinterlassen eine Spur, die sich langsam wieder aufrichtet, und ein 6-Bohlen-Holzsteg biegt sich unter Last durch — bis die geschwächte Bohle bricht und ins Wasser fällt.
+- **Echtzeit-Optik auf Referenz-Niveau:** Alle Materialien orientieren sich an einer unabhängigen physikalischen Referenz (CPU-Path-Tracing mit Blender Cycles), laufen aber in Echtzeit bei über 100 FPS in 1080p auf einer RTX 4070 Ti.
+
+## Was bedeutet „agent-first“?
+
+Bei klassischen Engines klickt ein Mensch durch grafische Menüs, speichert große Binärdateien und prüft mit bloßem Auge, ob etwas „gut aussieht“. Coding-Agenten (KI-Entwickler im Terminal) sind dabei oft blind: Sie können Binärdateien schlecht vergleichen, Fenster auf dem Desktop stören den Benutzer, und ein bestandener Unit-Test sagt nichts darüber aus, ob ein Bild wirklich korrekt gerendert wird.
+
+**Agent-first** dreht dieses Prinzip um: Die Engine ist so gebaut, dass **Menschen und Coding-Agenten exakt dieselben Werkzeuge und Daten nutzen** — mit schnellen Rückmeldungen und harten, maschinenlesbaren Prüfungen (`AGENTS.md`, `docs/agents/architecture-laws.md`).
+
+```mermaid
+flowchart TB
+  H["Mensch im Editor (wind_editor)"] -->|"Maus, Tastatur, Pinsel"| CP["Einziger Befehlsprozessor\n(wind::world::World)"]
+  A["Coding-Agent im Terminal"] -->|"worldctl / IPC-Socket (JSON)"| CP
+  R["Replay-Band (replay_core)"] -->|"Zeitgesteuerte Events"| CP
+  CP --> S["Unveränderlicher Snapshot\n(TerrainChunkMesh + Objekte + world_hash)"]
+  S --> CPU["CPU-Simulation (60 Hz)\nsim_core · nature_sim · placement_core"]
+  S --> GPU["Vulkan-Renderer (render_vk)\nFenster ODER --headless / rendercheck"]
+  GPU --> PROOF["Messbare Belege\nPNG, Tiefe, Objekt-IDs, Timings, SHA-256-Bundle"]
+```
+
+## Die sieben tragenden Designprinzipien
+
+### 1. Versionierte JSON-Welten als einzige Quelle der Wahrheit
+Jede Welt, jeder Befehl und jedes Eingabe-Band liegt als **lesbare UTF-8-JSON-Datei** vor (`schema: 1`, `engine/world_core/src/codec.cpp`). Es gibt kein verborgenes Binärformat für Szenen. Alle Koordinaten und Abstände stehen in **ganzen Millimetern** (`±32.000 mm`), damit Rundungsfehler zwischen Rechnern gar nicht erst entstehen. Externe Roh-Assets (wie gescannte 4K-Felsen) sind über Manifeste mit Lizenz (`CC0-1.0`) und SHA-256-Prüfsumme festgenagelt (`assets/pbr/manifest.json`, `deps.lock.json`).
+
+### 2. Ein einziger Befehlsprozessor mit Undo, Redo und Replay
+Egal ob ein Mensch im Editor einen Berg mit dem Pinsel hochzieht, `worldctl` eine Datei ändert oder `replay_core` ein altes Band abspielt: **Alles läuft durch `wind::world::World`** (`engine/world_core/src/world.cpp`).
+- Jeder abgeschlossene Pinselstrich ist genau **eine atomare Transaktion** (entweder ganz gültig oder komplett abgelehnt — die alte Welt bleibt intakt).
+- Der Verlauf erlaubt jederzeit verlustfreies **Rückgängig (`undo`)** und **Wiederherstellen (`redo`)**.
+- Der Fingerabdruck `world_hash` (64-Bit FNV-1a) beschreibt den aktiven Weltzustand eindeutig: Nach einem Undo entsteht wieder exakt derselbe Hash.
+
+### 3. Strikte CPU-/GPU-Trennung
+Nur die **CPU** besitzt den Spielzustand und die Simulationszeit (`60 Hz`). Alle Kernmodule (`world_core`, `sim_core`, `nature_sim`, `placement_core`, `replay_core`, `worldctl`) bauen mit `WIND_GRAPHICS=OFF` **komplett ohne Vulkan, SDL3 oder Grafikkarte**.
+Ein automatischer Vertragstest (`contracts.cpu_links` in `scripts/check_cpu.py`) prüft per `nm` und `ldd`, dass keine einzige Grafik-Bibliothek versehentlich in CPU-Module hineinrutscht. Die Grafik-Schicht (`render_vk`) bekommt pro Frame ausschließlich einen **schreibgeschützten Snapshot** (`std::shared_ptr<const world::Snapshot>`).
+
+### 4. Maschinenweiter GPU-Lock (exit code `5`)
+Auf einer Entwicklungs-Maschine teilen sich oft mehrere Agenten oder Werkzeuge denselben Rechner. Damit sich zwei Grafikprozesse nicht gegenseitig die Leistungsmessung verfälschen oder den Grafikspeicher sprengen, gibt es genau **eine exklusive Sperre** unter `/tmp/wind-engine-gpu.lock` (`engine/platform_pc/src/gpu_lock.cpp`).
+- Ein zweiter GPU-Prozess wartet nicht stumm, sondern bricht sofort mit Fehlercode `GPU_BUSY` und **Exit-Code `5`** ab.
+- Im Editor gibt ein Klick auf **GPU pausieren** diese Sperre sauber frei, friert das letzte Bild ein und lässt die Oberfläche in Software weiterlaufen — ideal, wenn kurz ein Capture oder Benchmark laufen soll.
+
+### 5. Fensterlose Tests (kein Desktop-Flackern)
+Coding-Agenten dürfen niemals ein sichtbares Fenster auf dem Desktop öffnen (`docs/agents/rendercheck.md`). Deshalb besitzt die Wind Engine zwei fensterlose Wege:
+- **Offscreen-Modus (`--headless`):** `rendercheck` und `wind_editor --headless --script ...` rendern direkt in einen Grafikspeicher-Puffer, prüfen die ImGui-Oberfläche auf abgeschnittene Texte (`layout.json`) und schreiben Bilder oder H.264-Videos direkt über FFmpeg.
+- **Isolierter Swapchain-Test (`scripts/headless_window.py`):** Wenn die echte SDL3-Fensteranbindung geprüft werden muss, startet die Engine in einem privaten `gamescope --backend headless` + Linux-`bubblewrap`-Container, während ein Wächter prüft, dass auf dem echten Desktop (`X11` / `KWin`) exakt **0 Fenster** auftauchen.
+
+### 6. Abnahmepakete und blinde Cross-Reviews
+Ein grüner Unit-Test beweist nicht, dass das Bild stimmt (`AGENTS.md`, Regel 5). Jede sichtbare Änderung durchläuft feste Wahrheits-Gatter:
+1. Vorher-/Nachher-Bild mit echter Szenen-Revision und gemessenem Pixelunterschied.
+2. Ein-/Ausschalt-Vergleich pro Effekt plus Gegentest (Negativprobe, die absichtlich scheitern muss).
+3. Einfrieren aller Belege, Binärdateien und Messwerte in ein schreibgeschütztes Abnahmepaket (`scripts/acceptance_bundle.py`) mit externer SHA-256-Prüfsumme.
+4. **Zwei unabhängige blinde Prüfer** (ein Technik-/Vulkan-Prüfer und ein Cross-Model-Sichtprüfer) kontrollieren dasselbe versiegelte Paket bei 0 % GPU-Nutzung.
+
+<Screenshot
+  src="diagrams/acceptance-workflow.svg"
+  alt="Ablauf von CPU-Prüfung über GPU-Doctor, Vorprüfung und 15 Benchmarks bis zum eingefrorenen Abnahmepaket und doppelten blinden Review"
+  caption="Vom Code-Eingriff bis zum Pull Request: Jede sichtbare Änderung durchläuft CPU-Verträge, GPU-Gesundheitscheck, 30-Sekunden-Vorprüfung, 15 Benchmarks und zwei blinde Reviews auf demselben SHA-256-Paket."
+  source="docs-site/scripts/generate_diagrams.py (nach AGENTS.md & scripts/acceptance_bundle.py)"
+/>
+
+### 7. Die `TerrainChunkMesh`-Grenze (Phase 1 vs. Phase 2)
+
+Die wichtigste Zukunfts-Entscheidung der gesamten Engine betrifft das Gelände (`AGENTS.md`, Regel 4):
+
+- **Heute (Phase 0 / Phase 1):** Das Gelände besteht aus einer 64 × 64 m großen Fläche, aufgeteilt in vier 32 × 32 m große Chunks (`SW`, `SE`, `NW`, `NE`). Intern nutzt `world_core` dafür ein exaktes Ganzzahl-Millimeter-Höhenraster (`engine/world_core/src/terrain.cpp`).
+- **Zukunft (Phase 2):** Später soll ein **3D-Voxel- oder SDF-Backend** (Signed Distance Field: ein 3D-Raumgitter, das für jeden Punkt den Abstand zur Oberfläche speichert) Höhlen, Überhänge und Tunnel ermöglichen.
+
+Damit ein späterer Wechsel auf 3D-Voxel **nicht** Physik, Grafik, Weg-Platzierung oder Gras-Verteilung zerbricht, gilt ein striktes Architektur-Verbot: **Kein einziges Modul außerhalb von `engine/world_core/src/` darf ein 2,5D-Höhenfeld `height(x, z)` direkt lesen.** Stattdessen gibt `world_core` fertige Dreiecksnetze (`TerrainChunkMesh`) und 3D-Strahl-Abfragen (`raycast`, `surface_below`) heraus. Die Grafik schattiert das Gelände von Anfang an **triplanar** (aus allen drei Raumachsen X, Y und Z), sodass auch senkrechte Wände und Überhänge ohne UV-Verzerrung funktionieren.
+
+<Screenshot
+  src="diagrams/terrain-chunk-boundary.svg"
+  alt="Schematische Darstellung der TerrainChunkMesh-Grenze zwischen world_core und den Konsumenten sim_core, render_vk und placement_core"
+  caption="Die harte Grenze von TerrainChunkMesh: Physik, Rendering und Platzierung sehen nur fertige Dreiecke und 3D-Strahlabfragen. Ein automatischer Clang-AST-Test verhindert jeden direkten Zugriff auf ein 2,5D-Höhenfeld."
+  source="docs-site/scripts/generate_diagrams.py (nach scripts/check_terrain_boundary.py)"
+/>
+
+:::caution[Automatisch durchgesetzt per Compiler-AST]
+Die `TerrainChunkMesh`-Grenze ist kein bloßer Wunsch auf Papier: Der CTest `contracts.terrain_boundary` (`scripts/check_terrain_boundary.py`) analysiert die öffentlichen Header von `wind::world` über Clangs AST-Dump, prüft per `ninja -t deps` alle Header-Abhängigkeiten und durchsucht sämtliche Konsumenten-Quellen nach verbotenen Höhenfeld-Zugriffen.
+:::
+
+## Phasenplan: Was gehört heute hinein — und was nicht?
+
+Laut `docs/human/roadmap.md` und `AGENTS.md` (Regel 6) trennt die Engine strikt nach Phasen, um sich nicht zu verzetteln:
+
+| Phase | Fokus | Typische Inhalte | Status heute |
+| --- | --- | --- | --- |
+| **Phase 0** | Eine vollständig bearbeitbare, messbar schnelle 3D-Szene | Fundament, PBR, 4-Chunk-Terrain, Editor, Steg, Gras, Wasser, Roboter `unit-07`, AAA-Grafiksäulen (GI, CSM/PCSS, Volumetrik, Meshlets, Showcase), 3D-Windfeld | Technisch weitgehend umgesetzt (WIND-1 bis WIND-31 + WIND-20/21); offener Punkt: manueller 5-Minuten-Usability-Test durch Menschen |
+| **Phase 1** | Eine kurze spielbare Route | Größere zerbrechliche Konstruktion (12 Teile, Reset unter 2 s) oder Erkundungsroute für `unit-07` (3–7 Min. ohne Anleitung) | Offen (Voraussetzungen weitgehend da) |
+| **Phase 2** | Tiefere Welt-Reaktionen & echtes 3D-Terrain | Regenschutz, Feuer, windgetriebene Bäume, optionales 3D-Voxel-/SDF-Terrain hinter `TerrainChunkMesh`, optionales Raytracing mit Raster-Fallback | Bewusst noch außerhalb des Scopes |
+| **Phase 3** | Erstes kleines Release | Windows-x64-Paket neben Linux, AMD + NVIDIA, Audio, Save-Migration, Crash-Recovery | Bewusst noch außerhalb des Scopes |
+
+:::note[Veraltete Roadmap im Repo]
+In `docs/human/roadmap.md` stehen ältere Einträge (wie `WIND-5` Holzsteg, `WIND-6` Compute-Gras oder Wasser) noch als „offene Arbeit“, obwohl sie längst umgesetzt und auf `main` gemergt sind. Eine vollständige Liste veralteter Doku-Stellen findest du auf der Seite [Offene Punkte & Schulden](/projekt/offene-punkte/).
+:::
