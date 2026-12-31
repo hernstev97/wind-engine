@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 426" width="900" height="426" role="img" aria-label="GPU-Meshlets, Two-Pass Hi-Z Culling und Bindless-4K-Materialien">
+  <title>GPU-Meshlets, Two-Pass Hi-Z Culling und Bindless-4K-Materialien</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    
+  </defs>
+  <rect width="900" height="426" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">GPU-Meshlets, Two-Pass Hi-Z Culling &amp; Bindless-4K (WIND-30)</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">Bis zu 5,82 Mio. Quelldreiecke im Felsental · 80 % verworfen · 0 fehlende Sichtbarkeitspixel</text>
+<rect x="28" y="80" width="178" height="96" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="28" y="80" width="4" height="96" rx="2" fill="#5eb8d9"/>
+<text x="42" y="101" font-size="12.5" font-weight="620" fill="#eef3f7">1. Meshlet-Cluster</text>
+<text x="42" y="118" font-size="11" fill="#9eb0be">WM01 Binärformat:</text>
+<text x="42" y="133" font-size="11" fill="#9eb0be">≤ 64 Vertices / ≤ 124 Tri</text>
+<text x="42" y="148" font-size="11" fill="#9eb0be">Bounding-Sphere +</text>
+<text x="42" y="163" font-size="11" fill="#9eb0be">Normalen-Kegel (48 B)</text>
+<line x1="206" y1="128" x2="230" y2="128" stroke="#9eb0be" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="232" y="80" width="210" height="96" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="232" y="80" width="4" height="96" rx="2" fill="#6fa3f7"/>
+<text x="246" y="101" font-size="12.5" font-weight="620" fill="#eef3f7">2. Pass 1: classifyClusters</text>
+<text x="246" y="118" font-size="11" fill="#9eb0be">① LOD nach Pixelgröße (0..2)</text>
+<text x="246" y="133" font-size="11" fill="#9eb0be">② Frustum (+ 2 Px Rand)</text>
+<text x="246" y="148" font-size="11" fill="#9eb0be">③ Backface-Normalenkegel</text>
+<text x="246" y="163" font-size="11" fill="#9eb0be">④ Vorframe-Hi-Z-Tiefentest</text>
+<line x1="442" y1="108" x2="478" y2="108" stroke="#64c291" stroke-width="1.8" marker-end="url(#arr-green)"/>
+<text x="459" y="100" text-anchor="middle" font-size="10" fill="#64c291">sichtbar</text>
+<rect x="480" y="76" width="184" height="64" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="480" y="76" width="4" height="64" rx="2" fill="#64c291"/>
+<text x="494" y="97" font-size="12.5" font-weight="620" fill="#eef3f7">Pass-1 Indirect Draw</text>
+<text x="494" y="114" font-size="11" fill="#9eb0be">cliffVertex + cliffPixel</text>
+<text x="494" y="129" font-size="11" fill="#9eb0be">Bindless-4K (32 Slots)</text>
+<path d="M 442 152 L 462 152 L 462 214 L 478 214" fill="none" stroke="#e3a84f" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+<text x="415" y="198" font-size="10" fill="#e3a84f">vorläufig verdeckt</text>
+<rect x="480" y="180" width="184" height="68" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="480" y="180" width="4" height="68" rx="2" fill="#e3a84f"/>
+<text x="494" y="201" font-size="12.5" font-weight="620" fill="#eef3f7">Deferred-Liste</text>
+<text x="494" y="218" font-size="11" fill="#9eb0be">Nicht sofort wegwerfen!</text>
+<text x="494" y="233" font-size="11" fill="#9eb0be">Könnte durch Kamerabewegung</text>
+<text x="494" y="248" font-size="11" fill="#9eb0be">neu aufgedeckt sein.</text>
+<line x1="664" y1="108" x2="690" y2="108" stroke="#9eb0be" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="692" y="76" width="180" height="92" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="692" y="76" width="4" height="92" rx="2" fill="#a68cf0"/>
+<text x="706" y="97" font-size="12.5" font-weight="620" fill="#eef3f7">3. Hi-Z-Pyramide</text>
+<text x="706" y="114" font-size="11" fill="#9eb0be">reduceDepth (hiz.slang)</text>
+<text x="706" y="129" font-size="11" fill="#9eb0be">Aktueller Tiefenpuffer:</text>
+<text x="706" y="144" font-size="11" fill="#9eb0be">4×4 Max, dann 2×2 Max</text>
+<text x="706" y="159" font-size="11" fill="#9eb0be">bis 1×1 Pyramide</text>
+<line x1="782" y1="168" x2="782" y2="196" stroke="#a68cf0" stroke-width="1.8" marker-end="url(#arr)"/>
+<line x1="664" y1="226" x2="690" y2="226" stroke="#e3a84f" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+<rect x="692" y="198" width="180" height="86" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="692" y="198" width="4" height="86" rx="2" fill="#e07268"/>
+<text x="706" y="219" font-size="12.5" font-weight="620" fill="#eef3f7">4. Pass 2: recoverClusters</text>
+<text x="706" y="236" font-size="11" fill="#9eb0be">Prüft Deferred-Liste gegen</text>
+<text x="706" y="251" font-size="11" fill="#9eb0be">aktuelle Hi-Z-Pyramide →</text>
+<text x="706" y="266" font-size="11" fill="#9eb0be">Pass-2 Indirect Draw</text>
+<text x="706" y="281" font-size="11" fill="#9eb0be">→ 0 Aufdeckungs-Löcher</text>
+<rect x="28" y="302" width="844" height="106" rx="10" fill="#1b232b" stroke="#33424f"/>
+<text x="46" y="326" font-size="13" font-weight="620" fill="#eef3f7">Bindless-4K-Materialsystem (32 Textur-Slots × 4 Oberflächen-Finishes)</text>
+<rect x="46" y="338" width="250" height="56" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="46" y="338" width="4" height="56" rx="2" fill="#5eb8d9"/>
+<text x="60" y="359" font-size="11.2" font-weight="620" fill="#eef3f7">9 residente 4K-Kartensätze (13 Mips)</text>
+<text x="60" y="376" font-size="10" fill="#9eb0be">6 Felsen-Scans + Flusskiesel + Moosfels</text>
+<text x="60" y="391" font-size="10" fill="#9eb0be">+ Waldboden (NonUniformResourceIndex)</text>
+<rect x="314" y="338" width="256" height="56" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="314" y="338" width="4" height="56" rx="2" fill="#64c291"/>
+<text x="328" y="359" font-size="11.2" font-weight="620" fill="#eef3f7">4 kombinierbare Cliff-Finishes</text>
+<text x="328" y="376" font-size="10" fill="#9eb0be">bare (nackt) · moss (Moos) ·</text>
+<text x="328" y="391" font-size="10" fill="#9eb0be">scree (Geröll) · humus (Waldboden)</text>
+<rect x="588" y="338" width="266" height="56" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="588" y="338" width="4" height="56" rx="2" fill="#e3a84f"/>
+<text x="602" y="359" font-size="11.2" font-weight="620" fill="#eef3f7">Wichtige Grenze (MSAA)</text>
+<text x="602" y="376" font-size="10" fill="#9eb0be">Two-Pass Hi-Z nur bei single_sample aktiv,</text>
+<text x="602" y="391" font-size="10" fill="#9eb0be">da 4×-MSAA Sample-Zero-Resolve nicht konservativ ist.</text>
+  </g>
+</svg>

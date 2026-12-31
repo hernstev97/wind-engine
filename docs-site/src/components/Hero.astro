@@ -1,0 +1,80 @@
+---
+// Zentrierter Hero für die Startseite mit Wind-Engine-Logo, Kurzbeschreibung und Einstiegs-Buttons.
+import { LinkButton } from '@astrojs/starlight/components';
+import logo from '../assets/logo-dark.svg?raw';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+const svg = logo
+  .replace(/<title>.*?<\/title>/s, '')
+  .replace(/\s(width|height|role|aria-label)="[^"]*"/g, '')
+  .replace('<svg ', '<svg aria-hidden="true" focusable="false" ')
+  .replace(/fill="#f2f6f8"/gi, 'fill="currentColor"');
+---
+
+<div class="we-hero">
+  <h1 id="_top" data-page-title>
+    <span class="we-hero-logo" set:html={svg} />
+    <span class="sr-only" set:html={title} />
+  </h1>
+  {tagline && <p class="we-hero-tagline" set:html={tagline} />}
+  {
+    actions.length > 0 && (
+      <div class="we-hero-actions">
+        {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
+          <LinkButton {href} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
+            {text}
+            {icon?.html && <Fragment set:html={icon.html} />}
+          </LinkButton>
+        ))}
+      </div>
+    )
+  }
+</div>
+
+<style>
+  .we-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.25rem;
+    padding-block: 2.25rem 1.25rem;
+    text-align: center;
+  }
+  .we-hero-logo {
+    display: block;
+    color: var(--we-text-strong);
+  }
+  .we-hero-logo :global(svg) {
+    display: block;
+    width: auto;
+    height: 3.1rem;
+  }
+  .we-hero-tagline {
+    max-width: 40rem;
+    margin: 0;
+    color: var(--we-text-muted);
+    font-size: 1.125rem;
+    line-height: 1.55;
+    text-wrap: balance;
+  }
+  .we-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.65rem;
+    margin-top: 0.5rem;
+  }
+  @media (min-width: 50rem) {
+    .we-hero {
+      gap: 1.45rem;
+      padding-block: 3.75rem 2rem;
+    }
+    .we-hero-logo :global(svg) {
+      height: 3.85rem;
+    }
+    .we-hero-tagline {
+      font-size: 1.25rem;
+    }
+  }
+</style>

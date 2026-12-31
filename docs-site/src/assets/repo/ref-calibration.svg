@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <title>Calibration rig composition study, first camera, tick zero</title>
+  <defs>
+    <linearGradient id="slate" x2="0" y2="1">
+      <stop stop-color="#122434"/><stop offset="1" stop-color="#4c6972"/>
+    </linearGradient>
+    <g id="blade">
+      <path d="M-7 0L-16 -46 -10 -140 5 -155 11 -55 6 0Z" fill="#efe9d8"/>
+      <path d="M-11 -120L-10 -140 5 -155 7 -120Z" fill="#ff6434"/>
+      <path d="M-7 0L-16 -46 -10 -140 -7 -50Z" fill="#91adae"/>
+    </g>
+    <g id="light">
+      <ellipse cx="0" cy="0" rx="38" ry="12" fill="#192d3c"/>
+      <path d="M-24 0L-20 -66 20 -66 24 0Q0 15 -24 0" fill="#648a92"/>
+      <ellipse cy="-66" rx="20" ry="6" fill="#f3e7d2"/>
+      <path d="M-21 -48Q0 -38 21 -48V-60Q0 -50 -21 -60Z" fill="#ee6135"/>
+    </g>
+  </defs>
+  <rect width="960" height="540" fill="url(#slate)"/>
+  <g stroke="#c1dad9" fill="none" opacity=".16">
+    <path d="M0 375L835 235M0 485L960 255M0 300L960 495M0 250L960 380M280 540L960 300"/>
+  </g>
+  <use href="#light" transform="translate(255 423)"/>
+  <use href="#light" transform="translate(682 465) scale(1.15)"/>
+  <ellipse cx="486" cy="452" rx="153" ry="44" fill="#142837"/>
+  <ellipse cx="480" cy="444" rx="116" ry="36" fill="#ef6634"/>
+  <ellipse cx="480" cy="437" rx="116" ry="36" fill="#233e50"/>
+  <ellipse cx="480" cy="429" rx="101" ry="29" fill="#557982"/>
+  <path d="M449 421L474 228H496L507 421Q480 438 449 421" fill="#f5edda"/>
+  <path d="M488 231H496L507 421Q495 429 485 428Z" fill="#7a9fa8"/>
+  <g transform="translate(464 233) scale(.92 1)">
+    <use href="#blade" transform="rotate(15)"/>
+    <use href="#blade" transform="rotate(135)"/>
+    <use href="#blade" transform="rotate(255)"/>
+    <circle r="26" fill="#203647"/><circle r="20" fill="#ff6734"/><circle r="9" fill="#f4eddd"/>
+  </g>
+</svg>

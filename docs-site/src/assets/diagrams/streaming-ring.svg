@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 448" width="900" height="448" role="img" aria-label="15-km²-Streaming-Ring für Wiesen">
+  <title>15-km²-Streaming-Ring für Wiesen</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    
+  </defs>
+  <rect width="900" height="448" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">15-km²-Streaming-Ring für Wiesen (MeadowStreamingRing, WIND-20)</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">Konstanter O(1)-Speicher (6,89 MiB statt 24,64 GiB naiv) · Toroidale Kachel-Wiederverwendung ohne Pop-in</text>
+<rect x="28" y="76" width="442" height="352" rx="10" fill="#1b232b" stroke="#33424f"/>
+<text x="48" y="102" font-size="13" font-weight="620" fill="#eef3f7">Aktiver 64 × 64 m Ring um die Kamera (8 × 8 Kacheln à 8 m)</text>
+<rect x="78" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,0</text>
+<rect x="112" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,0</text>
+<rect x="146" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,0</text>
+<rect x="180" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,0</text>
+<rect x="214" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,0</text>
+<rect x="248" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,0</text>
+<rect x="282" y="120" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,0</text>
+<rect x="316" y="120" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="140.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,0</text>
+<rect x="78" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,1</text>
+<rect x="112" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,1</text>
+<rect x="146" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,1</text>
+<rect x="180" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,1</text>
+<rect x="214" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,1</text>
+<rect x="248" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,1</text>
+<rect x="282" y="154" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,1</text>
+<rect x="316" y="154" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="174.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,1</text>
+<rect x="78" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,2</text>
+<rect x="112" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,2</text>
+<rect x="146" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,2</text>
+<rect x="180" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,2</text>
+<rect x="214" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,2</text>
+<rect x="248" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,2</text>
+<rect x="282" y="188" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,2</text>
+<rect x="316" y="188" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="208.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,2</text>
+<rect x="78" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,3</text>
+<rect x="112" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,3</text>
+<rect x="146" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,3</text>
+<rect x="180" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,3</text>
+<rect x="214" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,3</text>
+<rect x="248" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,3</text>
+<rect x="282" y="222" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,3</text>
+<rect x="316" y="222" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="242.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,3</text>
+<rect x="78" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,4</text>
+<rect x="112" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,4</text>
+<rect x="146" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,4</text>
+<rect x="180" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,4</text>
+<rect x="214" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,4</text>
+<rect x="248" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,4</text>
+<rect x="282" y="256" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,4</text>
+<rect x="316" y="256" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="276.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,4</text>
+<rect x="78" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,5</text>
+<rect x="112" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,5</text>
+<rect x="146" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,5</text>
+<rect x="180" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,5</text>
+<rect x="214" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,5</text>
+<rect x="248" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,5</text>
+<rect x="282" y="290" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,5</text>
+<rect x="316" y="290" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="310.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,5</text>
+<rect x="78" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,6</text>
+<rect x="112" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,6</text>
+<rect x="146" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,6</text>
+<rect x="180" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,6</text>
+<rect x="214" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,6</text>
+<rect x="248" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,6</text>
+<rect x="282" y="324" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,6</text>
+<rect x="316" y="324" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="344.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,6</text>
+<rect x="78" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="95.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">0,7</text>
+<rect x="112" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="129.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">1,7</text>
+<rect x="146" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="163.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">2,7</text>
+<rect x="180" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="197.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">3,7</text>
+<rect x="214" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="231.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">4,7</text>
+<rect x="248" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="265.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">5,7</text>
+<rect x="282" y="358" width="34" height="34" fill="#1b2831" stroke="#33424f" stroke-width="1"/>
+<text x="299.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">6,7</text>
+<rect x="316" y="358" width="34" height="34" fill="#223b38" stroke="#64c291" stroke-width="1"/>
+<text x="333.0" y="378.5" text-anchor="middle" font-size="8.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#6e8291">7,7</text>
+<circle cx="214" cy="256" r="115" fill="none" stroke="#e07268" stroke-width="1.4" stroke-dasharray="5 4"/>
+<circle cx="214" cy="256" r="106" fill="none" stroke="#e3a84f" stroke-width="1.8"/>
+<circle cx="214" cy="256" r="85" fill="none" stroke="#64c291" stroke-width="1.8"/>
+<rect x="193" y="235" width="42" height="42" rx="4" fill="none" stroke="#5eb8d9" stroke-width="1.4" stroke-dasharray="3 2"/>
+<circle cx="214" cy="256" r="5.5" fill="#5eb8d9"/>
+<text x="223" y="249" font-size="10.5" font-weight="620" fill="#5eb8d9">Kamera</text>
+<line x1="222" y1="256" x2="266" y2="256" stroke="#5eb8d9" stroke-width="2" marker-end="url(#arr-cyan)"/>
+<text x="48" y="410" font-size="10.8" fill="#64c291">— Fade-Start 20 m   <tspan fill="#e3a84f">— Fade-Ende 25 m</tspan>   <tspan fill="#e07268">-- Rand ≥ 27 m</tspan></text>
+<rect x="490" y="76" width="382" height="82" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="490" y="76" width="4" height="82" rx="2" fill="#64c291"/>
+<text x="504" y="97" font-size="12.5" font-weight="620" fill="#eef3f7">Toroidales Slot-Mapping (O(1) Speicher)</text>
+<text x="504" y="114" font-size="11" fill="#9eb0be">Slot-Index = (ty mod 8) · 8 + (tx mod 8)</text>
+<text x="504" y="129" font-size="11" fill="#9eb0be">Beim Weitergehen werden nur neue Randkacheln (grün) erzeugt,</text>
+<text x="504" y="144" font-size="11" fill="#9eb0be">alle inneren Kacheln bleiben unverändert im Speicher.</text>
+<rect x="490" y="170" width="382" height="82" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="490" y="170" width="4" height="82" rx="2" fill="#e3a84f"/>
+<text x="504" y="191" font-size="12.5" font-weight="620" fill="#eef3f7">Hysterese &amp; Pop-freies Ausblenden</text>
+<text x="504" y="208" font-size="11" fill="#9eb0be">Totzone: halbe Kachel + 1 m Hysterese (= 5 m) verhindert Flackern.</text>
+<text x="504" y="223" font-size="11" fill="#9eb0be">Halme blenden zwischen 20 m und 25 m weich auf Höhe 0 aus —</text>
+<text x="504" y="238" font-size="11" fill="#9eb0be">noch bevor der Kachelrand bei mindestens 27 m erreicht wird.</text>
+<rect x="490" y="264" width="382" height="82" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="490" y="264" width="4" height="82" rx="2" fill="#5eb8d9"/>
+<text x="504" y="285" font-size="12.5" font-weight="620" fill="#eef3f7">Weltfester Determinismus (splitmix64)</text>
+<text x="504" y="302" font-size="11" fill="#9eb0be">Jede Zelle erhält ihren Seed rein aus Weltkoordinaten (gx, gy).</text>
+<text x="504" y="317" font-size="11" fill="#9eb0be">Egal aus welcher Richtung man ankommt: Halmposition, Drehung</text>
+<text x="504" y="332" font-size="11" fill="#9eb0be">und Variation sind bit-identisch. 0 Heap-Allokationen im Lauf.</text>
+<rect x="490" y="358" width="382" height="70" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="490" y="358" width="4" height="70" rx="2" fill="#a68cf0"/>
+<text x="504" y="379" font-size="12.5" font-weight="620" fill="#eef3f7">Speichervergleich bei 15 km² (3.873 × 3.873 m)</text>
+<text x="504" y="396" font-size="11" fill="#9eb0be">Naiv (volle Welt): ~24,64 GiB (≈ 413 Mio. Instanzen à 64 B)</text>
+<text x="504" y="411" font-size="11" fill="#9eb0be">Streaming-Ring: 6,89 MiB fest (112.896 Instanzen) · 4 KiB-Pages</text>
+  </g>
+</svg>

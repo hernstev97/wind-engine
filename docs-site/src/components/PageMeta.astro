@@ -1,0 +1,24 @@
+---
+// Einheitlicher Einstiegskasten für jede Dokumentationsseite:
+// "Worum geht es?" (2-4 Sätze) und "Wo liegt der Code?" (Repository-Pfade).
+interface Props {
+  summary: string;
+  paths: string[];
+}
+const { summary, paths } = Astro.props;
+---
+
+<section class="we-meta not-content" aria-label="Seitenüberblick">
+  <div class="we-meta-row">
+    <span class="we-meta-label">Worum geht es?</span>
+    <p class="we-meta-summary">{summary}</p>
+  </div>
+  <div class="we-meta-row">
+    <span class="we-meta-label">Wo liegt der Code?</span>
+    <ul class="we-meta-paths">
+      {paths.map((p) => (
+        <li><code>{p}</code></li>
+      ))}
+    </ul>
+  </div>
+</section>

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 456" width="900" height="456" role="img" aria-label="Gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten">
+  <title>Gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    <linearGradient id="wind-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#5eb8d9" stop-opacity="0.32"/><stop offset="50%" stop-color="#5eb8d9" stop-opacity="0.08"/><stop offset="100%" stop-color="#5eb8d9" stop-opacity="0.22"/></linearGradient><linearGradient id="lee-grad" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#2b6f94" stop-opacity="0.45"/><stop offset="100%" stop-color="#2b6f94" stop-opacity="0.0"/></linearGradient>
+  </defs>
+  <rect width="900" height="456" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">Gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten (WIND-21)</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">Hindernis-Voxel 128×128×32 (R8) · Wind-Volumen 64×64×16 (RGBA16F) · 12-Schritt-Gegenwind-Raymarch</text>
+<rect x="28" y="76" width="844" height="270" rx="10" fill="#1b232b" stroke="#33424f"/>
+<text x="48" y="102" font-size="12" font-weight="620" fill="#5eb8d9">Luv-Seite (offen)</text>
+<text x="48" y="118" font-size="11" fill="#9eb0be">shelter = 1,00 · Log-Profil z_AGL</text>
+<line x1="56" y1="145" x2="210" y2="145" stroke="#5eb8d9" stroke-width="2.4" marker-end="url(#arr-cyan)"/>
+<line x1="56" y1="178" x2="195" y2="178" stroke="#5eb8d9" stroke-width="2.1" marker-end="url(#arr-cyan)"/>
+<line x1="56" y1="212" x2="175" y2="212" stroke="#5eb8d9" stroke-width="1.8" marker-end="url(#arr-cyan)"/>
+<line x1="56" y1="246" x2="152" y2="246" stroke="#5eb8d9" stroke-width="1.5" marker-end="url(#arr-cyan)"/>
+<text x="56" y="138" font-size="10.5" fill="#9eb0be">Höhenwind (schnell, z. B. 3,5 m/s)</text>
+<text x="56" y="264" font-size="10.5" fill="#9eb0be">Bodennah (Reibung z₀ = 0,03 m)</text>
+<path d="M 385 162 C 470 165, 590 215, 725 282 L 395 282 Z" fill="url(#lee-grad)"/>
+<path d="M 385 162 C 470 165, 590 215, 725 282" fill="none" stroke="#5eb8d9" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="515" y="218" text-anchor="middle" font-size="12.5" font-weight="620" fill="#6fa3f7">Lee-Windschatten-Zone</text>
+<text x="515" y="236" text-anchor="middle" font-size="11" fill="#9eb0be">shelter → 0,40 (ca. 1:6 Wiederanlegen)</text>
+<text x="515" y="253" text-anchor="middle" font-size="10.5" fill="#9eb0be">beruhigte Halme &amp; sanftere Kräuselung</text>
+<path d="M 225 145 C 300 142, 345 126, 405 128 C 480 130, 580 152, 835 162" fill="none" stroke="#5eb8d9" stroke-width="2.2" marker-end="url(#arr-cyan)"/>
+<path d="M 205 178 C 285 174, 330 148, 395 148 C 475 148, 595 178, 835 202" fill="none" stroke="#5eb8d9" stroke-width="1.8" opacity="0.85" marker-end="url(#arr-cyan)"/>
+<path d="M 38 282 L 240 282 Q 290 280 322 212 Q 355 142 390 162 Q 418 182 435 282 L 860 282 L 860 335 L 38 335 Z" fill="#2c353d" stroke="#485d6e" stroke-width="1.5"/>
+<polygon points="355,168 380,145 402,158 398,184 358,185" fill="#59646d" stroke="#9eb0be" stroke-width="1.2"/>
+<text x="355" y="242" text-anchor="middle" font-size="11.5" font-weight="600" fill="#eef3f7">Hügel / Fels</text>
+<text x="355" y="258" text-anchor="middle" font-size="10" fill="#9eb0be">TerrainChunkMesh</text>
+<text x="355" y="272" text-anchor="middle" font-size="10" fill="#9eb0be">+ RockProxy</text>
+<circle cx="525" cy="276" r="4.5" fill="#e3a84f"/>
+<line x1="525" y1="276" x2="388" y2="195" stroke="#e3a84f" stroke-width="1.6" stroke-dasharray="3 3" marker-end="url(#arr-amber)"/>
+<line x1="525" y1="276" x2="395" y2="165" stroke="#e3a84f" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.8"/>
+<text x="536" y="274" font-size="10.8" fill="#e3a84f">Punkt P: 12 Schritte gegen den Wind (0,55–15,35 m, 3 Höhen)</text>
+<line x1="740" y1="258" x2="840" y2="258" stroke="#5eb8d9" stroke-width="2" marker-end="url(#arr-cyan)"/>
+<text x="788" y="248" text-anchor="middle" font-size="11" fill="#5eb8d9">Wiederanlegen</text>
+<path d="M 120 282 Q 134 266 150 264 M 136 282 Q 150 266 166 264 M 152 282 Q 166 266 182 264" fill="none" stroke="#64c291" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M 465 282 Q 467 264 470 258 M 480 282 Q 483 264 486 258 M 495 282 Q 498 264 501 258" fill="none" stroke="#64c291" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M 755 282 Q 768 266 782 264 M 770 282 Q 783 266 797 264" fill="none" stroke="#64c291" stroke-width="2.2" stroke-linecap="round"/>
+<rect x="28" y="362" width="270" height="74" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="28" y="362" width="4" height="74" rx="2" fill="#64c291"/>
+<text x="42" y="383" font-size="12.5" font-weight="620" fill="#eef3f7">1. Gras, Klee &amp; Wildblumen</text>
+<text x="42" y="400" font-size="11" fill="#9eb0be">1 Hardware-3D-Lookup in grass.slang</text>
+<text x="42" y="415" font-size="11" fill="#9eb0be">Windböen + beruhigtes Flattern im Lee</text>
+<rect x="315" y="362" width="270" height="74" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="315" y="362" width="4" height="74" rx="2" fill="#6fa3f7"/>
+<text x="329" y="383" font-size="12.5" font-weight="620" fill="#eef3f7">2. See- &amp; Fluss-Oberfläche</text>
+<text x="329" y="400" font-size="11" fill="#9eb0be">water.slang: ripple() bei z + 0,30 m</text>
+<text x="329" y="415" font-size="11" fill="#9eb0be">Wellensteilheit &amp; Kaustik-Modulation</text>
+<rect x="602" y="362" width="270" height="74" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="602" y="362" width="4" height="74" rx="2" fill="#5eb8d9"/>
+<text x="616" y="383" font-size="12.5" font-weight="620" fill="#eef3f7">3. Wasserfall &amp; Gischt-Nebel</text>
+<text x="616" y="400" font-size="11" fill="#9eb0be">Stokes-Drift (dragK 0,85 / 12,0 s⁻¹)</text>
+<text x="616" y="415" font-size="11" fill="#9eb0be">Aerosol-Wolken treiben synchron im Wind</text>
+  </g>
+</svg>

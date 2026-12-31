@@ -1,0 +1,23 @@
+{
+  "name": "@wind-engine/docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev --host 127.0.0.1 --port 5430",
+    "build": "astro build",
+    "preview": "astro preview --host 127.0.0.1 --port 5431",
+    "check": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "@fontsource-variable/inter": "5.3.0",
+    "astro": "7.4.14",
+    "astro-mermaid": "2.2.2",
+    "mermaid": "11.17.2",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "typescript": "5.8.3"
+  }
+}

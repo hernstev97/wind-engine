@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 418" width="900" height="418" role="img" aria-label="Koordinatensystem und 4-Chunk-Weltgitter der Wind Engine">
+  <title>Koordinatensystem und 4-Chunk-Weltgitter der Wind Engine</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    
+  </defs>
+  <rect width="900" height="418" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">Koordinatensystem (Rechtshändig, Z-up) &amp; 4-Chunk-Weltgitter</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">SI-Einheiten in der Simulation (m, s, kg) · Ganzzahl-Millimeter in JSON-Befehlen (±32.000 mm)</text>
+<rect x="28" y="76" width="405" height="318" rx="10" fill="#1b232b" stroke="#33424f"/>
+<text x="46" y="102" font-size="13.5" font-weight="620" fill="#eef3f7">Achsen-Konvention (Rechtshändig)</text>
+<polygon points="225,215 335,255 225,295 115,255" fill="#212b35" stroke="#485d6e" stroke-width="1.2"/>
+<text x="225" y="260" text-anchor="middle" font-size="11" fill="#6e8291">XY-Bodenebene (Z = 0 m)</text>
+<line x1="225" y1="255" x2="225" y2="128" stroke="#6fa3f7" stroke-width="2.6" marker-end="url(#arr-blue)"/>
+<text x="236" y="138" font-size="13" font-weight="650" fill="#6fa3f7">+Z (Oben / Höhe)</text>
+<text x="236" y="154" font-size="11" fill="#9eb0be">Gravitation: (0, 0, -9,81 m/s²)</text>
+<line x1="225" y1="255" x2="346" y2="294" stroke="#e07268" stroke-width="2.6" marker-end="url(#arr-coral)"/>
+<text x="275" y="318" font-size="13" font-weight="650" fill="#e07268">+X (Charakter links)</text>
+<line x1="225" y1="255" x2="112" y2="294" stroke="#64c291" stroke-width="2.6" marker-end="url(#arr-green)"/>
+<text x="48" y="318" font-size="13" font-weight="650" fill="#64c291">-Y (Vorne / Front)</text>
+<line x1="225" y1="255" x2="305" y2="227" stroke="#64c291" stroke-width="1.4" stroke-dasharray="4 4" opacity="0.6"/>
+<text x="312" y="228" font-size="11" fill="#9eb0be">+Y (Hinten)</text>
+<rect x="46" y="336" width="369" height="44" rx="6" fill="#212b35" stroke="#33424f"/>
+<text x="58" y="354" font-size="11.5" font-weight="600" fill="#5eb8d9">glTF 2.0 Import-Konvertierung (wind_import):</text>
+<text x="58" y="371" font-size="11" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#eef3f7">Y-up (x, y, z)  →  Z-up (x, -z, y)</text>
+<rect x="454" y="76" width="418" height="318" rx="10" fill="#1b232b" stroke="#33424f"/>
+<text x="472" y="102" font-size="13.5" font-weight="620" fill="#eef3f7">64 × 64 m Standardwelt (4 Chunks)</text>
+<text x="472" y="120" font-size="11.5" fill="#9eb0be">Draufsicht auf die XY-Ebene · Grenzen bei X = 0 und Y = 0</text>
+<rect x="525" y="140" width="135" height="92" rx="4" fill="#1d2c36" stroke="#5eb8d9" stroke-width="1.3"/>
+<text x="592" y="176" text-anchor="middle" font-size="13" font-weight="620" fill="#eef3f7">Chunk 2 (NW)</text>
+<text x="592" y="194" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">X [-32..0] · Y [0..+32]</text>
+<rect x="664" y="140" width="135" height="92" rx="4" fill="#1d2c36" stroke="#5eb8d9" stroke-width="1.3"/>
+<text x="731" y="176" text-anchor="middle" font-size="13" font-weight="620" fill="#eef3f7">Chunk 3 (NE)</text>
+<text x="731" y="194" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">X [0..+32] · Y [0..+32]</text>
+<rect x="525" y="236" width="135" height="92" rx="4" fill="#1d2c36" stroke="#5eb8d9" stroke-width="1.3"/>
+<text x="592" y="272" text-anchor="middle" font-size="13" font-weight="620" fill="#eef3f7">Chunk 0 (SW)</text>
+<text x="592" y="290" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">X [-32..0] · Y [-32..0]</text>
+<rect x="664" y="236" width="135" height="92" rx="4" fill="#1d2c36" stroke="#5eb8d9" stroke-width="1.3"/>
+<text x="731" y="272" text-anchor="middle" font-size="13" font-weight="620" fill="#eef3f7">Chunk 1 (SE)</text>
+<text x="731" y="290" text-anchor="middle" font-size="10.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#9eb0be">X [0..+32] · Y [-32..0]</text>
+<circle cx="662" cy="234" r="6" fill="#e3a84f"/>
+<text x="662" y="348" text-anchor="middle" font-size="11.5" fill="#e3a84f">● Vier-Chunk-Ecke (0, 0): identische Halo-Normalen über Nähte</text>
+<text x="662" y="368" text-anchor="middle" font-size="11" fill="#9eb0be">Generator 1: 1 m Raster (2.048 Tri/Chunk) · Generator 2: 0,25 m (32.768 Tri/Chunk)</text>
+<text x="488" y="188" font-size="10.5" fill="#9eb0be">+32 m</text>
+<text x="488" y="286" font-size="10.5" fill="#9eb0be">-32 m</text>
+<text x="525" y="134" font-size="10.5" fill="#9eb0be">-32 m</text>
+<text x="768" y="134" font-size="10.5" fill="#9eb0be">+32 m</text>
+  </g>
+</svg>

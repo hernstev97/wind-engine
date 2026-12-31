@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 388" width="900" height="388" role="img" aria-label="250K GPU SPH-SWE Wasser- und Wasserfall-Pipeline">
+  <title>250K GPU SPH-SWE Wasser- und Wasserfall-Pipeline</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    
+  </defs>
+  <rect width="900" height="388" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">250K GPU SPH-SWE Wasser-, Stromschnellen- &amp; Wasserfall-Pipeline (WIND-18 / 24)</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">15 Compute-Kernel (sph.slang &amp; rapids.slang) · 64K / 128K / 250K Partikel · Massenerhaltung ohne Drift</text>
+<rect x="28" y="74" width="844" height="128" rx="10" fill="#1b232b" stroke="#6fa3f7" stroke-width="1.5"/>
+<text x="46" y="98" font-size="12.5" font-weight="620" fill="#6fa3f7">A. Partikel-Substeps pro 60-Hz-Tick (3× bei 250K → dt = 1/180 s · 2× bei 64K/128K)</text>
+<rect x="46" y="110" width="145" height="76" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="46" y="110" width="4" height="76" rx="2" fill="#5eb8d9"/>
+<text x="60" y="131" font-size="11" font-weight="620" fill="#eef3f7">1. Spatial Hash</text>
+<text x="60" y="148" font-size="9.8" fill="#9eb0be">sphHash → Scan</text>
+<text x="60" y="163" font-size="9.8" fill="#9eb0be">Blocks → Offsets</text>
+<text x="60" y="178" font-size="9.8" fill="#9eb0be">→ sphSort (65K Bins)</text>
+<line x1="191" y1="148" x2="210" y2="148" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="212" y="110" width="145" height="76" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="212" y="110" width="4" height="76" rx="2" fill="#6fa3f7"/>
+<text x="226" y="131" font-size="11" font-weight="620" fill="#eef3f7">2. Poly6-Dichte</text>
+<text x="226" y="148" font-size="9.8" fill="#9eb0be">sphDensity (3×3)</text>
+<text x="226" y="163" font-size="9.8" fill="#9eb0be">Höhe h + peakCFL</text>
+<text x="226" y="178" font-size="9.8" fill="#9eb0be">250.000 Partikel</text>
+<line x1="357" y1="148" x2="376" y2="148" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="378" y="110" width="160" height="76" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="378" y="110" width="4" height="76" rx="2" fill="#6fa3f7"/>
+<text x="392" y="131" font-size="11" font-weight="620" fill="#eef3f7">3. Kräfte &amp; Impulse</text>
+<text x="392" y="148" font-size="9.8" fill="#9eb0be">sphForce: -g∇(h+H)</text>
+<text x="392" y="163" font-size="9.8" fill="#9eb0be">Viskosität, Pumpe,</text>
+<text x="392" y="178" font-size="9.8" fill="#9eb0be">128 Jolt-Kontakte</text>
+<line x1="538" y1="148" x2="557" y2="148" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="559" y="110" width="148" height="76" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="559" y="110" width="4" height="76" rx="2" fill="#e3a84f"/>
+<text x="573" y="131" font-size="11" font-weight="620" fill="#eef3f7">4. SDF &amp; Freifall</text>
+<text x="573" y="148" font-size="9.8" fill="#9eb0be">sphContact: Fels-SDF</text>
+<text x="573" y="163" font-size="9.8" fill="#9eb0be">(&lt;5 mm), Klippen-</text>
+<text x="573" y="178" font-size="9.8" fill="#9eb0be">absprung &amp; Landung</text>
+<line x1="707" y1="148" x2="726" y2="148" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="728" y="110" width="128" height="76" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="728" y="110" width="4" height="76" rx="2" fill="#64c291"/>
+<text x="742" y="131" font-size="11" font-weight="620" fill="#eef3f7">5. Rückführung</text>
+<text x="742" y="148" font-size="9.8" fill="#9eb0be">Gelandete Säulen</text>
+<text x="742" y="163" font-size="9.8" fill="#9eb0be">kehren in den</text>
+<text x="742" y="178" font-size="9.8" fill="#9eb0be">Partikelstrom zurück</text>
+<rect x="28" y="220" width="844" height="148" rx="10" fill="#1b232b" stroke="#5eb8d9" stroke-width="1.5"/>
+<text x="46" y="244" font-size="12.5" font-weight="620" fill="#5eb8d9">B. Oberflächen-Rekonstruktion, Schaum-Advektion &amp; Ballistische Vorhänge (einmal pro Frame)</text>
+<rect x="46" y="258" width="186" height="94" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="46" y="258" width="4" height="94" rx="2" fill="#5eb8d9"/>
+<text x="60" y="279" font-size="11" font-weight="620" fill="#eef3f7">6. Feld &amp; Nässe</text>
+<text x="60" y="296" font-size="10" fill="#9eb0be">sphGather → sphBlur</text>
+<text x="60" y="311" font-size="10" fill="#9eb0be">(25-Tap) → sphSurface</text>
+<text x="60" y="326" font-size="10" fill="#9eb0be">9 Ebenen: 1-cm-Nässe-</text>
+<text x="60" y="341" font-size="10" fill="#9eb0be">Historie &amp; Abtrocknen</text>
+<line x1="232" y1="305" x2="254" y2="305" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="256" y="258" width="194" height="94" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="256" y="258" width="4" height="94" rx="2" fill="#64c291"/>
+<text x="270" y="279" font-size="11" font-weight="620" fill="#eef3f7">7. Schaum &amp; Sediment</text>
+<text x="270" y="296" font-size="10" fill="#9eb0be">sphTransport → sphDetail</text>
+<text x="270" y="311" font-size="10" fill="#9eb0be">Semi-Lagrange-Advektion</text>
+<text x="270" y="326" font-size="10" fill="#9eb0be">3 phasenversetzte UV-Charts</text>
+<text x="270" y="341" font-size="10" fill="#9eb0be">(kein Kachel-Rutschen)</text>
+<line x1="450" y1="305" x2="472" y2="305" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="474" y="258" width="186" height="94" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="474" y="258" width="4" height="94" rx="2" fill="#e3a84f"/>
+<text x="488" y="279" font-size="11" font-weight="620" fill="#eef3f7">8. Wasserfall &amp; Gischt</text>
+<text x="488" y="296" font-size="10" fill="#9eb0be">sphJets + sphSheet</text>
+<text x="488" y="311" font-size="10" fill="#9eb0be">32-Segment-Vorhänge</text>
+<text x="488" y="326" font-size="10" fill="#9eb0be">(id=9) + Aerosol-Gischt</text>
+<text x="488" y="341" font-size="10" fill="#9eb0be">(id=10) + Wind-Drift</text>
+<line x1="660" y1="305" x2="682" y2="305" stroke="#9eb0be" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="684" y="258" width="172" height="94" rx="8" fill="#212b35" stroke="#33424f" stroke-width="1.3"/>
+<rect x="684" y="258" width="4" height="94" rx="2" fill="#a68cf0"/>
+<text x="698" y="279" font-size="11" font-weight="620" fill="#eef3f7">9. Grafik-Pässe</text>
+<text x="698" y="296" font-size="10" fill="#9eb0be">waterMain (Brechung,</text>
+<text x="698" y="311" font-size="10" fill="#9eb0be">Kaustik, Schaum) +</text>
+<text x="698" y="326" font-size="10" fill="#9eb0be">mistMain (Single-Sample</text>
+<text x="698" y="341" font-size="10" fill="#9eb0be">Vorwärts-Streulicht)</text>
+<line x1="450" y1="202" x2="450" y2="218" stroke="#5eb8d9" stroke-width="2" marker-end="url(#arr-cyan)"/>
+  </g>
+</svg>

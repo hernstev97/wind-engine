@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 424" width="900" height="424" role="img" aria-label="Unterwasser-Optik und Snell-Fenster bei 48,6 Grad">
+  <title>Unterwasser-Optik und Snell-Fenster bei 48,6 Grad</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9eb0be"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5eb8d9"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e3a84f"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#64c291"/>
+    </marker>
+    <marker id="arr-coral" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#e07268"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6fa3f7"/>
+    </marker>
+    <linearGradient id="sky-top" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#22435e"/><stop offset="100%" stop-color="#366280"/></linearGradient><linearGradient id="water-deep" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#174459"/><stop offset="100%" stop-color="#0d2532"/></linearGradient>
+  </defs>
+  <rect width="900" height="424" rx="12" fill="#141a20"/>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" fill="#eef3f7">
+    <text x="28" y="36" font-size="18" font-weight="650" fill="#eef3f7">Unterwasser-Optik &amp; Snell-Fenster bei 48,6° (WIND-19)</text><text x="28" y="57" font-size="12.5" fill="#9eb0be">Lokale Medienerkennung · Totalreflexion (TIR) · 384² Luft-Hemisphäre · Beer-Lambert-Absorption · TAA-Tauchschutz</text>
+<rect x="28" y="76" width="540" height="330" rx="10" fill="#1b232b" stroke="#33424f"/>
+<rect x="34" y="82" width="528" height="106" rx="6" fill="url(#sky-top)"/>
+<rect x="34" y="188" width="528" height="212" rx="6" fill="url(#water-deep)"/>
+<path d="M 34 188 Q 100 183 166 188 T 298 188 T 430 188 T 562 188" fill="none" stroke="#4ca7cf" stroke-width="2.6"/>
+<text x="50" y="106" font-size="12" font-weight="620" fill="#eef3f7">Luft (Brechungsindex n₁ = 1,000)</text>
+<text x="50" y="123" font-size="10.8" fill="#c7e2f0">384×384 stereografische Luft-Hemisphäre (Himmel, Ufer, Wasserfall)</text>
+<text x="50" y="210" font-size="12" font-weight="620" fill="#5eb8d9">Wasser (n₂ = 1,333 · F₀ = 0,02037)</text>
+<path d="M 34 366 Q 160 352 290 364 T 562 356 L 562 400 L 34 400 Z" fill="#2d3438"/>
+<ellipse cx="465" cy="356" rx="34" ry="18" fill="#59646d" stroke="#9eb0be" stroke-width="1"/>
+<text x="465" y="360" text-anchor="middle" font-size="10.5" fill="#eef3f7">Grund / Fels</text>
+<circle cx="280" cy="320" r="7" fill="#e3a84f" stroke="#eef3f7" stroke-width="1.5"/>
+<text x="280" y="346" text-anchor="middle" font-size="11.5" font-weight="620" fill="#e3a84f">Unterwasser-Kamera</text>
+<line x1="280" y1="320" x2="280" y2="128" stroke="#9eb0be" stroke-width="1.2" stroke-dasharray="4 4"/>
+<polygon points="280,320 132,188 428,188" fill="#5eb8d9" fill-opacity="0.16"/>
+<line x1="280" y1="320" x2="132" y2="188" stroke="#5eb8d9" stroke-width="2"/>
+<line x1="280" y1="320" x2="428" y2="188" stroke="#5eb8d9" stroke-width="2"/>
+<line x1="240" y1="284" x2="240" y2="188" stroke="#64c291" stroke-width="1.8" opacity="0"/>
+<line x1="280" y1="320" x2="225" y2="188" stroke="#64c291" stroke-width="2"/>
+<line x1="225" y1="188" x2="160" y2="112" stroke="#64c291" stroke-width="2" marker-end="url(#arr-green)"/>
+<text x="280" y="176" text-anchor="middle" font-size="12" font-weight="650" fill="#64c291">Snell-Fenster (&lt; 48,6°): Blick in Himmel &amp; Ufer</text>
+<text x="316" y="256" font-size="11.5" font-weight="620" fill="#5eb8d9">θ_c = 48,6°</text>
+<text x="316" y="271" font-size="10" fill="#9eb0be">arcsin(1 / 1,333)</text>
+<line x1="280" y1="320" x2="485" y2="188" stroke="#e07268" stroke-width="2"/>
+<line x1="485" y1="188" x2="470" y2="338" stroke="#e07268" stroke-width="2" marker-end="url(#arr-coral)"/>
+<text x="488" y="232" text-anchor="middle" font-size="11.5" font-weight="620" fill="#e07268">Totalreflexion</text>
+<text x="488" y="247" text-anchor="middle" font-size="10.2" fill="#9eb0be">θ &gt; 48,6° · F = 1,0</text>
+<text x="488" y="261" text-anchor="middle" font-size="10.2" fill="#9eb0be">spiegelt Seeboden</text>
+<rect x="588" y="76" width="284" height="98" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="588" y="76" width="4" height="98" rx="2" fill="#5eb8d9"/>
+<text x="602" y="97" font-size="12.5" font-weight="620" fill="#eef3f7">1. Exakte Medienerkennung</text>
+<text x="602" y="114" font-size="11" fill="#9eb0be">cullMain klassifiziert die Kamera</text>
+<text x="602" y="129" font-size="11" fill="#9eb0be">gegen das verschobene Wasserdreieck.</text>
+<text x="602" y="144" font-size="11" fill="#9eb0be">nearHeight(at) schneidet exakt die</text>
+<text x="602" y="159" font-size="11" fill="#9eb0be">Nahebene → Halb-Tauch-Kamera möglich.</text>
+<rect x="588" y="186" width="284" height="104" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="588" y="186" width="4" height="104" rx="2" fill="#6fa3f7"/>
+<text x="602" y="207" font-size="12.5" font-weight="620" fill="#eef3f7">2. Beer-Lambert-Absorption</text>
+<text x="602" y="224" font-size="11" fill="#9eb0be">σ = (0,93 · 0,442 · 0,316) m⁻¹</text>
+<text x="602" y="239" font-size="11" fill="#9eb0be">Rot verschwindet zuerst, Blau-Grün</text>
+<text x="602" y="254" font-size="11" fill="#9eb0be">bleibt am tiefsten. Einmalige Extinktion</text>
+<text x="602" y="269" font-size="11" fill="#9eb0be">+ asymptotische Volumenstreuung.</text>
+<rect x="588" y="302" width="284" height="104" rx="8" fill="#1b232b" stroke="#33424f" stroke-width="1.3"/>
+<rect x="588" y="302" width="4" height="104" rx="2" fill="#e3a84f"/>
+<text x="602" y="323" font-size="12.5" font-weight="620" fill="#eef3f7">3. TAA-Tauchschutz</text>
+<text x="602" y="340" font-size="11" fill="#9eb0be">TAA kodiert Medium-Bits (wet/guard/eye).</text>
+<text x="602" y="355" font-size="11" fill="#9eb0be">Bei Luft↔Wasser-Wechsel oder Schnitt</text>
+<text x="602" y="370" font-size="11" fill="#9eb0be">der Nahebene wird Historie sauber</text>
+<text x="602" y="385" font-size="11" fill="#9eb0be">zurückgesetzt — 0 Geisterbilder.</text>
+  </g>
+</svg>

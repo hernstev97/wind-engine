@@ -1,0 +1,22 @@
+---
+// Starlight-Standard-Footer plus kompakte Stand-Angabe der Wind Engine Dokumentation.
+import Default from '@astrojs/starlight/components/Footer.astro';
+---
+
+<Default />
+<div class="we-site-footer">
+  <p>Wind Engine Dokumentation · Stand: WIND-31 / WIND-21 (PR #38, Commit <code>85eb01a</code>)</p>
+  <p>C++20 · Vulkan 1.3 · Jolt Physics · Slang · SDL3</p>
+</div>
+
+<script>
+  const tables = document.querySelectorAll<HTMLTableElement>('.sl-markdown-content table');
+  const mark = () => {
+    for (const t of tables) {
+      if (t.scrollWidth > t.clientWidth) t.tabIndex = 0;
+      else t.removeAttribute('tabindex');
+    }
+  };
+  mark();
+  addEventListener('resize', mark, { passive: true });
+</script>

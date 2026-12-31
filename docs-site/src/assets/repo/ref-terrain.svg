@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+  <title>Hill and lake, tick zero, study for the overview camera</title>
+  <defs>
+    <linearGradient id="turf" x2="0.15" y2="1">
+      <stop stop-color="#93b3b4"/><stop offset="0.44" stop-color="#7c955a"/><stop offset="1" stop-color="#a1ad62"/>
+    </linearGradient>
+    <linearGradient id="pond" x2="0" y2="1">
+      <stop stop-color="#315764"/><stop offset="0.8" stop-color="#317e86"/><stop offset="1" stop-color="#58a69c"/>
+    </linearGradient>
+    <path id="blade" d="M0 0L-6 -19 -2 -47 1 -47 3 -12Z" fill="#eee9d9"/>
+  </defs>
+  <rect width="960" height="540" fill="url(#turf)"/>
+  <path fill="#667d50" d="M0 157Q50 96 138 121L280 185Q613 144 741 120Q866 70 960 152V290H0Z"/>
+  <path fill="#454e4c" d="M0 282L106 237 176 163 226 119 255 74 298 47 341 69 377 111 401 177 463 219 557 279 375 325Z"/>
+  <path fill="#a59c82" d="M22 275L106 237 181 151 233 107 255 74 303 49 267 127 218 159 203 206 148 244Z"/>
+  <path fill="#857d6c" d="M164 272L258 142 267 127 303 49 326 90 303 186 358 261 303 220 242 281Z"/>
+  <path fill="#657f46" d="M0 266Q116 239 168 260Q261 299 303 259L364 223 420 252 462 241 542 243 718 208Q845 155 960 238V540H0Z"/>
+  <path fill="url(#turf)" d="M0 347Q218 287 302 290L433 263 634 237 960 268V540H0Z"/>
+  <path fill="#444335" d="M290 318Q312 274 442 252Q552 232 662 271Q791 300 754 374Q696 442 527 430Q304 415 290 318Z"/>
+  <path fill="url(#pond)" d="M303 320Q322 278 445 259Q552 240 661 277Q773 306 741 368Q682 427 528 419Q316 404 303 320Z"/>
+  <path stroke="#bce2cc" stroke-width="2" fill="none" opacity=".65" d="M414 365l67 3m-16 7h30m30 -58l32 2m64 66h46m-19 -9h33"/>
+  <g transform="translate(825 316) rotate(7)">
+    <path fill="#eee9d9" d="M-5 58L-2 0H2L5 58Z"/>
+    <ellipse cx="0" cy="58" rx="33" ry="9" fill="#223b3b"/>
+    <use href="#blade"/><use href="#blade" transform="rotate(120)"/><use href="#blade" transform="rotate(240)"/>
+    <circle r="6" fill="#ec5630"/>
+  </g>
+</svg>
