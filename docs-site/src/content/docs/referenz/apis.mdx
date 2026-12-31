@@ -1,0 +1,250 @@
+---
+title: APIs, Schema, CLI und Skripte
+description: Vollständige Referenz aller öffentlichen C++-APIs, des Welt-JSON-Schemas (alle 9 Befehle), der CLI-Flags sowie der Python-Werkzeuge.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+
+<PageMeta
+  summary="Diese Referenz bündelt alle stabilen Schnittstellen der Wind Engine an einem Ort: die öffentlichen C++20-Klassen jedes Moduls, das vollständige Schema 1 für Welt-JSON und alle neun Befehle, alle Startoptionen von worldctl, wind_editor, rendercheck und wind_import sowie einen Katalog der 105 Hilfs- und Prüfskripte. Am Ende zeigt ein kurzes Rezept, wie ein Coding-Agent Änderungen sauber umsetzt und prüft."
+  paths={[
+    'engine/*/include/wind/',
+    'engine/assets/',
+    'engine/world_core/src/codec.cpp',
+    'tools/worldctl/',
+    'tools/capture/application.cpp',
+    'tools/rendercheck/',
+    'tools/wind_import/main.cpp',
+    'scripts/',
+  ]}
+/>
+
+## Öffentliche C++20-APIs nach Modul
+
+Alle öffentlichen Header unter `engine/*/include/` unterliegen strenger **Header-Hygiene** (`scripts/check_headers.py`): Sie müssen eigenständig mit `-std=c++20 -pedantic-errors -Werror` kompilieren, dürfen höchstens zwei interne Engine-Header-Ebenen tief einbinden und **niemals** fremde SDK-Header (`vulkan`, `SDL`, `ImGui`, `Jolt`, `nlohmann/json`) nach außen durchreichen.
+
+```mermaid
+flowchart LR
+  WC["world_core\nWorld · Snapshot · TerrainChunkMesh"] --> PC["placement_core\nPathSpline · Layout · GrassField · Ring · WindShelter"]
+  NS["nature_sim\nWindField · Meadow · Bridge · SWE · LakeWaveField"] --> PC
+  WC --> SC["sim_core\nSimulation · BallRun · RobotRun"]
+  NS --> SC
+  SC --> RC["replay_core\nSavePackage · ReplayTape · CameraRigSync"]
+  WC --> WA["wind_assets\nScan · RockProxy · Cluster"]
+  WC --> RVK["render_vk\nRenderer · Frame · Readback"]
+  PP["platform_pc\nGpuLock · Channel · Watcher"] --> RVK
+```
+
+### `world_core` — Weltdaten, Transaktionen & `TerrainChunkMesh`
+
+Header: `engine/world_core/include/wind/world/terrain.hpp`, `world.hpp` (`namespace wind::world`).
+
+| Symbol | Art | Wichtigste Felder / Methoden |
+| --- | --- | --- |
+| `Vec3`, `Triangle`, `Hit` | Structs | Z-up-Vektor in Metern, Dreieck `{indices[3], material_id}`, Raycast-Treffer (`position`, `normal`, `distance`, `chunk_id`, `material_id`) |
+| `ShoreSample`, `WaterVertex`, `FlowProbe` | Structs | Ufer-Nässekoordinate (`wetness()`), geflutete Wasserdreiecke (`position`, `depth_m`), Strömungsprobe |
+| `TerrainChunkMesh` | Struct | `id` (`0..3`), `positions`, `normals`, `triangles`, `shore`, `water`, `raycast(origin, dir, max_dist)` |
+| `Status`, `Handle` | Structs | `exit_code` (`0/2/3/4/5`), `code`, `message`, `pointer`, `op_id`; generationsgesichertes Objekt-Handle `{slot, generation}` |
+| `Placement`, `Lake`, `Path` | Structs | Platzierte Objekte (`id`, `prefab`, `position`, `end`, `grounded`, `handle`), Seen, Wege |
+| `Snapshot` | Struct | Unveränderlicher Weltzustand: `chunks[4]`, `placements`, `lakes`, `paths`, `world_hash`, `revision`, `seed`, `playing`, `tick`, `playing_ticks`, `resolve(handle)`, `raycast(...)`, `surface_below(...)` |
+| `World` | Klasse | Transaktions-Engine: `load()`, `load_file()`, `apply()`, `apply_file()`, `replay()`, `replay_file()`, `snapshot()`, `has_command()`, `history_full()`, `inspect()`, `serialize()`, `save_file()` |
+| `schema()`, `save_atomic()` | Funktionen | Gibt das JSON-Schema (Draft 2020-12) aus; atomares Schreiben (`mkstemp` + `fsync` + `rename`) |
+
+### `nature_sim` — Deterministische 60-Hz-Natursimulation (0 Abhängigkeiten)
+
+Header: `engine/nature_sim/include/wind/nature/{types,wind_field,meadow,surface_loads,bridge,shallow_water,overwash,lake_wave_field}.hpp` (`namespace wind::nature`).
+
+| Klasse / Struct | Aufgabe & wichtigste Methoden |
+| --- | --- |
+| `WindField` | Analytisches Windfeld (Log-Profil, drehende Front, max. 16 Böen): `reset(profile, gusts)`, `step()`, `sample(pos_m)` |
+| `Meadow`, `GrassTrackHistory` | Elastische Grasfedern (`3,2 Hz`, Dämpfung `0,81`), Spuren & 60-s-Erholung: `reset()`, `set_shelter()`, `shift_origin()`, `step(wind, tracks)`, `read()` |
+| `SurfaceLoads`, `Bridge` | Euler-Bernoulli-Balken (`evaluate()`, `contact()`) und 6-Bohlen-Steg mit Bruch-Ereignissen (`BreakEvent`): `reset()`, `step()`, `planks()`, `events()` |
+| `ShallowWater`, `Overwash` | 2D-Flachwassergleichung (`max_cells = 262.144`, CFL `<= 0,24`), Wasserfall-Kanten (`WaterfallEmitter`) und abklingende Ufernässe (`Overwash`, `film_m = 3 mm`) |
+| `LakeWaveField` | 2D-Wellengleichung für Seen (`add_body_contact`, `step`, `sample`, `energy_j`), bis zu 256 ballistische Tropfen und sekundäre Ringe |
+
+### `placement_core` — Wege, Props, Brücken, Streaming-Ring & Lee-Schatten
+
+Header: `engine/placement_core/include/wind/placement/{path_spline,prop_placer,bridge_assembly,layout,meadow_types,meadow_packer,meadow_ring,wind_shelter,grass_field}.hpp` (`namespace wind::placement`).
+
+| Klasse / Struct | Aufgabe & wichtigste Methoden |
+| --- | --- |
+| `PathSpline` | Zentripetale Catmull-Rom-Wege, trockene Streifen-Meshes (`strip()`), Wasserquerungen (`crossings()`), BVH-Maske (`excludes_vegetation()`, `distance_to_path_mm()`) |
+| `PropPlacer`, `Layout` | Hang-, Wasser- und Überlappungsprüfung (`PropPlacer::place`); komplette Weltvalidierung (`Layout::build`, `Layout::preview` für `rock`/`ball`/`bridge`, max. `12` Stege, `128` Körper) |
+| `BridgeAssembly` | Koppelt 6 Bohlen-Boxen an `nature::Bridge`, berechnet Durchbiegung in mm und meldet `Fracture`-Ereignisse (`timber_spec()`, `reset()`, `step()`, `colliders()`, `events()`) |
+| `MeadowInstancePacker`, `GrassFrustumCuller` | Packt Wurzeln in 64-Byte-`PackedGrassInstance` (`std430`), übernimmt `MeadowView` bilinear (`update_from_meadow`) und bietet den FP32-Referenz-Culler (`cull()`) |
+| `MeadowStreamingRing` | Toroidaler 15-km²-Streaming-Ring (`init`, `init_external`, `update`, `cell_seed`) mit konstantem Speicherbedarf und Hysterese |
+| `WindShelterGrid`, `GrassField` | `128×128×32`-Hindernisvoxel für CPU-Lee-Windschatten (`build`, `bake_canopy`, `fill_meadow`); `GrassField` bündelt Wiese, Ring, Wind (`wind_at`) und Spuren |
+
+### `sim_core` — Jolt-Physik (60 Hz), Kugel & Roboter `unit-07`
+
+Header: `engine/sim_core/include/wind/sim/{simulation,ball,robot}.hpp` (`namespace wind::sim`).
+
+| Klasse / Struct | Aufgabe & wichtigste Methoden |
+| --- | --- |
+| `Simulation` | Deterministische Jolt-Welt (`ticks_per_second = 60`, `body_capacity = 128`, `terrain_capacity = 4`): `create(Contacts)`, `add_terrain`, `replace_terrain`, `add_sphere`, `add_box`, `add_hull`, `add_character`, `drive_character`, `release_box`, `support_below`, `sweep_sphere`, `step` |
+| `BodyHandle` | `weak_ptr`-gesichertes Handle (kein 8-Bit-Wraparound, erkennt veraltete oder fremde Körper mit `Error::stale_handle`) |
+| `BallRun` | Fertiger Kugel-Durchlauf (`radius_m = 0,5`, `mass_kg = 32 kg`) inkl. Steg-Bruch und `LakeWaveField`: `start`, `advance`, `advance_tracked`, `sample`, `waves`, `planks`, `diagnose_contacts` |
+| `RobotRig`, `Movement`, `RobotRun` | 23-Gelenk-Spezifikation (`parse_robot_rig`, `parse_movement`) und 275-kg-Laufregler (`start`, `step`, `pose`, `sight_fraction`, `sole_gap_mm`, `waves`, `planks`) |
+
+### `replay_core`, `platform_pc`, `wind_assets` & `render_vk`
+
+| Modul | Header | Zentrale Klassen / Funktionen |
+| --- | --- | --- |
+| `replay_core` | `wind/replay/{status,save_package,replay_tape,camera_sync}.hpp` | `SavePackage` (v1→v2 Migration, IEEE-754-Bit-Exaktheit, FNV-1a64 + SHA-256), `ReplayTape` & `Playback` (0-Allokations-Cursor), `CameraRigSync` (3 Kameras + exakte Integer-Nanosekunden) |
+| `platform_pc` | `wind/platform/{gpu_lock,socket_path,channel,watcher}.hpp` | `GpuLock` (`/tmp/wind-engine-gpu.lock`, `held()`, `busy()`), `SocketPath` (`/proc/self/fd`-Trick für lange Pfade > 108 B), `Channel` (`AF_UNIX SOCK_SEQPACKET`, 64 KiB, `SO_PEERCRED`), `Watcher` (Linux `inotify`) |
+| `wind_assets` | `engine/assets/{scan,meshlet}.hpp` | `Corner` (48 B), `RockProxy` (98 konvexe Ebenen, `distance()`), `Cluster` (40 B, max. 64 Verts / 124 Tris), `load()`, `load_rock()`, `load_nature_map()`, `load_nature_disp()`, `build_clusters()`, `build_rigid_clusters()` |
+| `render_vk` | `wind/render/{renderer,asset}.hpp` | `Renderer` (`start`, `draw`, `collect`, `reset_scene`, `reload_shaders`, `shutdown`), `Options`, `Camera`, `Effects`, `TerrainEffects`, `Frame`, `Readback`, `Metrics`, `LiveAsset`, `RobotAsset`, `ShaderModule` (`generation_size = 33`) |
+
+---
+
+## Welt-JSON-Schema (Schema 1) & Alle 9 Befehle
+
+Die verbindliche Definition liefert `worldctl schema --json` (`engine/world_core/src/codec.cpp`). Für alle JSON-Eingaben gelten strikte Regeln:
+- **Dateigröße**: max. **4 MiB** (sonst Exit `4`, `INPUT_BUDGET`).
+- **Tiefe & Sauberkeit**: max. Verschachtelungstiefe **16**, keine NUL-Bytes, keine doppelten Schlüssel (`DUPLICATE_KEY`), keine unbekannten Felder (`additionalProperties: false`, `UNKNOWN_FIELD`).
+- **Zahlen**: Alle Koordinaten und Abstände sind **reine Ganzzahlen in Millimetern** (`is_number_integer()`). Dezimalzahlen wie `1.0` werden abgewiesen (`INVALID_INTEGER`). Weltgrenze pro Achse: **`[-32000, +32000]` mm** (`±32 m`).
+- **Token-IDs**: Muster `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Jede Befehls-`id` bleibt dauerhaft reserviert — selbst nach `undo` (`DUPLICATE_ID`).
+
+### Szenen-Dokument (`#/$defs/scene`) & Eingabe-Band (`#/$defs/inputs`)
+
+| Feld (`scene`) | Typ | Pflicht | Bereich / Standard | Bedeutung |
+| --- | --- | --- | --- | --- |
+| `schema` | int | Ja | `1` | Schema-Version |
+| `commands` | Array | Ja | `0..1024` Befehle | Chronologisches Befehlsprotokoll inkl. `undo`/`redo` |
+| `generator` | int | Nein | `1` (1-m-Raster) oder `2` (250-mm-Raster), Standard `1` | Basis-Terrain-Auflösung |
+| `seed` | int | Nein | `0..4294967295`, Standard `0` | Zufallssaat (z. B. für `ridge`-Rauschen) |
+| `revision` | int | Nein | `0..1024` | Muss exakt `commands.size()` entsprechen (`REVISION_CONFLICT`) |
+| `tick` | int | Nein | `0..4294967295`, Standard `0` | Aktueller Simulationstick |
+| `base_world_hash` | string | Nein | `fnv1a64:...` | Muss zu `generator` passen (`BASE_MISMATCH`) |
+| `command_ticks` | Array | Nein | `0..1024` Ticks (monoton `<= tick`) | Ausführungs-Tick jedes Befehls |
+
+Ein **Eingabe-Dokument** (`inputs.json` für `worldctl replay`) enthält `{"schema": 1, "events": [{"tick": 0, "command": { ... }}]}` mit monoton steigenden Ticks (`0..1024` Ereignisse).
+
+### Alle 9 Befehle des Befehlsprozessors
+
+Jeder Befehl enthält `schema: 1`, `id` (eindeutiges Token) und `op`:
+
+| `op` | Pflichtfelder | Optionale Felder & Regeln |
+| --- | --- | --- |
+| `terrain.stroke` | `center_mm` `[x,y]`, `radius_mm` `1000..32000`, `falloff` (`linear`\|`smooth`), `delta_mm` `±16000` (`!= 0`) | `profile` (`plain`\|`crater` [nur `delta_mm < 0`]\|`ridge`), `trail_mm` (`1..127` `[x,y]`-Punkte, aufeinanderfolgende Punkte müssen sich unterscheiden) |
+| `lake` | `center_mm`, `radius_mm`, `falloff`, `depth_mm` `1..16000`, **genau eines** von `water_level_mm` oder `level_mm` (`-16000..0`) | `wet_band_mm` `1..4000` (Standard `350`) |
+| `lake.level` | `lake_id` (aktive See-ID), `water_level_mm` `-16000..0` | Ändert den Wasserspiegel ohne den Seeboden neu auszuheben |
+| `path` | `points_mm` (`2..128` `[x,y]`-Punkte), `width_mm` `1500..32000` | `replace_id` (ersetzt bestehenden aktiven Weg an derselben Stelle) |
+| `place` | `position_mm` `[x,y,z]`, `prefab` (Token) | `end_mm` `[x,y,z]` (**Pflicht genau dann**, wenn `prefab == "timber-bridge"`), `anchor: "ground"` und `replace_id` (nur bei `prefab == "jolt-ball"`) |
+| `play` | *(keine)* | Schaltet in den Spielmodus; Fehler `INVALID_TRANSPORT` (Exit 3) wenn bereits aktiv |
+| `stop` | *(keine)* | Beendet Spielmodus; Fehler `INVALID_TRANSPORT` (Exit 3) wenn inaktiv |
+| `undo` | *(keine)* | Bewegt den Historien-Cursor zurück; Fehler `NO_UNDO` (Exit 3) bei Cursor `0` |
+| `redo` | *(keine)* | Bewegt Cursor wieder vor; Fehler `NO_REDO` (Exit 3) am Ende |
+
+**Konkretes Beispiel** (einzelner `terrain.stroke`-Befehl aus `examples/terrain/raise_island.json`):
+
+```json
+{
+  "schema": 1,
+  "id": "raise-island",
+  "op": "terrain.stroke",
+  "center_mm": [0, 0],
+  "radius_mm": 7950,
+  "falloff": "smooth",
+  "profile": "ridge",
+  "delta_mm": 2250
+}
+```
+
+**Versionierung & `world_hash`**: `world_hash` ist ein 64-Bit-FNV-1a-Hash über den Generator-Bezeichner (`wind/flat-64m/generator-N`), optional `/seed=N/`, den aktuellen `tick` sowie alle **aktiven** Befehle bis zum Undo-Cursor in kompakter, schlüsselsortierter JSON-Form (`engine/world_core/src/world.cpp`). Ein `undo` stellt exakt denselben `world_hash` wie zuvor wieder her; `mesh_hashes` in `worldctl` prüfen zusätzlich die abgeleitete Chunk-Geometrie.
+
+---
+
+## CLI-Flags und Startoptionen
+
+Alle Werkzeuge geben maschinenlesbares JSON auf `stdout` aus und menschliche Fehlerhinweise auf `stderr`. Einheitliche **Exit-Codes**: `0` OK, `2` Eingabe-/Schema-/Konfliktfehler, `3` Laufzeit-/Simulations-/Qualitäts-Gate-Fehler, `4` Budget-/Speicher-/Kapazitätslimit, `5` I/O-, IPC- oder `GPU_BUSY`-Fehler.
+
+### `worldctl` (CPU-only CLI & IPC-Client, `tools/worldctl/`)
+
+| Aufruf | Zweck |
+| --- | --- |
+| `worldctl schema --json` | Gibt das vollständige JSON-Schema (Draft 2020-12) aus |
+| `worldctl validate <scene> [--if-revision N]` | Prüft Schema, Befehle und `placement::Layout::build` |
+| `worldctl apply <scene> [--command] <cmd> [--out <out>] [--if-revision N]` | Wendet Befehl atomar (mit Verzeichnis-`flock`) auf Datei an |
+| `worldctl inspect <scene> --id <id> [--if-revision N]` | Liest einen aktiven Befehl aus der Szene zurück |
+| `worldctl replay <scene> --inputs <in> --ticks <N> --report <out> [--if-revision N]` | Spielt Eingabe-Band bis Tick `N` deterministisch ab |
+| `worldctl --ipc <socket> status` | Fragt Live-Status des laufenden Editors über Unix-Socket ab |
+| `worldctl --ipc <socket> apply [--command] <cmd> --if-revision N [--if-generation G]` | Schickt eine revisionsgeschützte Änderung live an den Editor |
+
+:::tip[Reihenfolge der Schutz-Flags]
+`worldctl` liest `--if-revision` und `--if-generation` gezielt vom **Ende** der Kommandozeile (`tools/worldctl/main.cpp`). Stelle diese Flags also immer ganz ans Ende des Befehls.
+:::
+
+### `wind_editor` & `rendercheck` (`tools/capture/application.cpp`, `tools/rendercheck/`)
+
+Beide Werkzeuge teilen denselben Parser; kein Flag darf doppelt vorkommen. Ohne Argumente startet `wind_editor` direkt die **Showcase-Galerie in 1080p**.
+
+| Gruppe | Flags | Gilt für |
+| --- | --- | --- |
+| **Szenen & Modus** | `[scene.json]`, `--scene <showcase\|rapids\|valley\|underwater\|editor>`, `--showcase`, `--rapids`, `--valley`, `--horizon` | Beide (`rendercheck` erlaubt bei `--scene` nur `showcase`) |
+| **Editor & Headless** | `--headless`, `--script <FILE\|->`, `--video <FILE.mp4>`, `--ipc <SOCKET>`, `--height <540\|720\|1080>`, `--watch`, `--watch-shader <FILE\|DIR>`, `--frames <N>`, `--fixed-camera` | Nur `wind_editor` |
+| **Rendercheck-Steuerung** | Unterbefehle `capture` (Standard), `overwash`, `wading`, `rapids`, `gi-wall`; dazu `--sequence <2..600>`, `--benchmark`, `--return-trip`, `--film`, `--dive`, `--orbit-sun-to <1..89>`, `--single-sample`, `--robot-route <FILE>`, `--hide-robot`, `--test-sync-hazard`, `--verify-motion`, `--wind-probes <FILE>`, `--grass-ring-fade-end-cm <N>` | Nur `rendercheck` |
+| **Qualität, Kamera & Simulation** | `--out <DIR>`, `--quality <fast\|native\|4k>`, `--views <FILE>`, `--inputs <FILE>`, `--tick <N>`, `--character <robot\|ball>`, `--movement-spec <FILE>`, `--ball-mass-kg <N>`, `--timber-kg-m3 <N>`, `--sun-deg <1..89>`, `--validate`, `--max-vram-mb <1..4096>`, `--live-asset <DIR>`, `--asset-root <DIR>` | Beide |
+| **Effekt-Schalter (A/B-Beweise)** | `--grass` / `--direct-grass` / `--grass-ring`, `--meshlet-debug`, `--water-probe`, sowie `--no-{taa,pcss,csm,contact-shadows,hiz,meshlets,fog,clouds,bloom,auto-exposure,gi,gtao,sky,normal-maps,agx,specular,shadows,triplanar,wetness,reflections,refraction,absorption,caustics,meniscus,water,path,crossings,bridge,bending,contact-waves,wind,wind-shelter,tracks,transmission,motion,robot-lights,robot-maps}` | Beide |
+
+### `wind_import` (Offline-Asset-Importer, CPU-only, `tools/wind_import/main.cpp`)
+
+- `wind_import <SOURCE> <DEST>`: importiert `boulder_01` aus glTF 2.0 (mit MikkTSpace-Tangenten & Z-up-Konvertierung) atomar als `.mesh`.
+- `wind_import <SOURCE> <DEST> --lods <MODEL>`: erzeugt `lod0.mesh`, `lod1.mesh`, `lod2.mesh` plus 98-Ebenen-`proxy.bin`.
+- `wind_import <SOURCE> <DEST> --meshlets <MODEL>`: exportiert geprüfte `WM01`-Meshlet-Dateien (`lod0..2.meshlets`).
+
+---
+
+## Python-Skripte in `scripts/` (Alle 105 Dateien im Überblick)
+
+Das Verzeichnis `scripts/` enthält **103 Python-Skripte** und **2 C++-Hilfssonden** (`driver_probe.cpp`, `nature_probe.cpp`). Hier sind alle Gruppen nach Aufgabe geordnet:
+
+| Gruppe | Skripte & wichtigste Parameter | Aufgabe |
+| --- | --- | --- |
+| **Gesundheit, Pakete & Fenster-Isolation (5)** | `wind_doctor.py [--probe-driver-sanitizers]`, `driver_probe.cpp`, `acceptance_bundle.py (--label\|--verify\|--handoff\|--compare) [--resume] [--sha256 PIN] [--pbr\|--terrain\|--robot\|--showcase-review]`, `headless_window.py [--native] [--report] -- <cmd>`, `swapchain_smoke.py --out <dir>` | Prüft GPU-Lock, Toolchain, Sync-Hazard; friert signierte Abnahmepakete ein; kapselt SDL-Tests in `gamescope` + `bwrap` ohne Desktop-Fenster |
+| **Agent Super-Eyes & Bilddiagnose (5)** | `wind_eyes.py <scene> [--shimmer-gate] [--reference]`, `preflight_visual.py [capture] [--layout] [--require-id] [--motion] [--check-panel-clip]`, `inspect_diff.py [A B] [--timings] [--montage]`, `capture_timings.py`, `wind_sim_probe.py [--out\|--check]` | 30-s-Offline-Preflight, 4-fach-Diagnose (Orbit, 4×-Lupe, X-Ray, Shimmer-Map), Pixel-/HDR-Heatmap-Diff, CPU-Natur-Diagramme |
+| **CPU-Prüfung, Build-Verträge & Setup (13)** | `verify_cpu.py [--privacy-only\|--setup] [-j N]`, `nature_probe.cpp [--decay]`, `nature_charts.py`, `build_modules.py`, `check_build.py`, `check_cpu.py`, `check_headers.py`, `check_terrain_boundary.py`, `tidy.py [--cpu-only] [--changed BASE]`, `setup_deps.py [--cpu-only] [--with-importer] [--check-ready]`, `setup_pbr.py [--group core\|nature\|all] [--offline]`, `shader.py`, `editor_shaders.py` | 4-Preset-CPU-Vollprüfung, Datenschutz-Scan, Header-/Terrain-Grenze, Link-Audit, Dependency- & PBR-Setup, Slang-Kompilierung & Live-Reload |
+| **Benchmarks & Zeit-Verträge (12)** | `bench_rebuild.py --out`, `bench_capture.py --out`, `bench_atmosphere.py (--out\|--check)`, `bench_showcase.py (--out\|--check)`, `bench_underwater.py (--out\|--check)`, `bench_editor.py`, `bridge_bench.py`, `grass_bench.py`, `robot_bench.py`, `showcase_review.py`, `post_budget.py`, `gpu_timing.py` | 30-Edit-Rebuild, Warm-/Cold-Latenzen, alle 15 Showcase-Review-1080p-Läufe sowie exakte Zeitstempel-Bilanzierung (`1e-8 ms`) |
+| **Live-GPU-Verifikation (15)** | `verify_gpu.py`, `verify_pbr.py`, `verify_terrain.py`, `verify_editor.py`, `verify_bridge.py`, `verify_grass.py`, `verify_water.py [--all]`, `verify_robot.py`, `verify_headless.py`, `verify_shadows.py`, `verify_gallery_shimmer.py`, `verify_meadow_ring.py`, `verify_wind_field.py`, `wind11_quality.py`, `wind11_resize.py` | End-to-End-Funktions-, Negativ- und Bildbeweise pro Meilenstein (`WIND-1` bis `WIND-31`) |
+| **Offline-Beweis-Prüfer (18)** | `check_showcase.py`, `check_atmosphere.py`, `check_temporal_optics.py`, `check_gi.py`, `check_shadows.py`, `check_meshlets.py`, `check_overwash.py`, `check_sph.py`, `check_wading.py`, `check_rapids.py`, `check_snell.py`, `check_dive.py`, `check_river_dive.py`, `check_river_surface.py`, `check_bridge_evidence.py`, `check_editor_evidence.py`, `check_grass_evidence.py`, `check_robot_evidence.py`, `check_water_evidence.py` *(inkl. `check_showcase.py` als Hybrid)* | Unabhängige Nachrechnung von Physik, Optik, Snell-Winkel, TAA, GI, Meshlets und Budgets allein aus gespeicherten Captures |
+| **Referenz-Render & Asset-Tools (7)** | `render_reference.py [--gi\|--rapids]`, `reference_cycles.py`, `reference_rapids.py`, `editor_asset.py`, `nature_sheet.py`, `fit_ggx.py`, `test_acceptance.py` | Isolierte CPU-Cycles-Referenz in `bwrap`, Live-Marker-Generator, GGX-Energie-Fit, Abnahmepaket-Manipulations-Test |
+| **Standalone-Skript-Tests (9)** | `test_headless_window.py`, `test_immersion.py`, `test_import.py`, `test_nature_assets.py`, `test_physics_option.py`, `test_rapids.py`, `test_scan.py`, `test_setup_deps.py`, `test_wind_eyes.py` | Offline-Regressionstests für Skripte, Importer und Verträge |
+| **Interne Helfer-Module (20)** | `editor_{window,clip,design,ipc,reload,layout}.py`, `window_probe.py`, `bridge_{window,pixels}.py`, `grass_evidence.py`, `robot_{editor,evidence}.py`, `pbr_{bundle,checks,readback}.py`, `terrain_pixels.py`, `water_{checks,compare,editor,pixels}.py` | Gemeinsame Bibliotheksschicht (ohne eigene CLI) für `verify_*`, `check_*` und `acceptance_bundle.py` |
+
+*(Hinweis: `check_build.py`, `check_cpu.py`, `check_headers.py` und `check_terrain_boundary.py` sind unter „CPU-Prüfung“ gezählt; `check_showcase.py` unterstützt sowohl Live-`--out` als auch Offline-`--check` — in Summe ergibt die Tabelle exakt alle 105 Dateien unter `scripts/`.)*
+
+---
+
+## Rezept: Wie ein Agent eine Änderung umsetzt und prüft
+
+```mermaid
+flowchart LR
+  S1["1. Feature-Branch\n+ Spec lesen"] --> S2["2. Ändern &\nCPU-Check\n(verify_cpu.py)"]
+  S2 -->|"Nur CPU-Ticket"| S6["6. Handoff\n(Befehle + Metriken)"]
+  S2 -->|"Sichtbares GPU-Ticket"| S3["3. Release-Build +\nwind_doctor.py"]
+  S3 --> S4["4. 30-s-Preflight +\nwind_eyes.py +\nBenchmarks"]
+  S4 --> S5["5. acceptance_bundle\neinfrieren + Dual-Review"]
+  S5 --> S6
+```
+
+1. **Reine CPU-Änderung** (z. B. `world_core`, `nature_sim`, `placement_core`, `sim_core`, `replay_core`):
+   ```bash
+   cmake --preset cpu-only && cmake --build --preset cpu-only -j 8
+   ctest --preset cpu-only --output-on-failure
+   python3 scripts/tidy.py clang-tidy build/cpu-only --cpu-only --changed origin/main
+   python3 scripts/verify_cpu.py --out runs/verify_cpu.json
+   ```
+2. **Sichtbare Grafik-/Editor-Änderung** (nach grünem CPU-Gate, **ohne** Desktop-Fenster):
+   ```bash
+   cmake --preset release && cmake --build --preset release -j 8
+   python3 scripts/wind_doctor.py
+   build/release/bin/rendercheck examples/terrain/hill_and_lake.json \
+     --views examples/terrain/views.json --validate --out runs/pilot
+   python3 scripts/preflight_visual.py runs/pilot --view 1 --require-id 1 --min-pixels 5000
+   python3 scripts/wind_eyes.py examples/robot/scene.json --out runs/eyes --validate
+   python3 scripts/acceptance_bundle.py --label ticket-r1
+   ```
+3. **Datenschutz-Kontrolle vor jedem Commit**:
+   ```bash
+   python3 scripts/verify_cpu.py --privacy-only
+   ```

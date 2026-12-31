@@ -200,6 +200,7 @@ def collect_inventory() -> dict[str, list[dict[str, object]]]:
 
 
 def verify_doc(doc_path: Path) -> int:
+    doc_path = doc_path.resolve()
     text = doc_path.read_text(encoding="utf-8")
     inv = collect_inventory()
     missing: list[str] = []

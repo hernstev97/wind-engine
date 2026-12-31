@@ -1,0 +1,332 @@
+---
+title: Asset-Inventar
+description: Vollständiges, per Skript geprüftes Inventar aller Assets der Wind Engine — inkl. Roboter unit-07, 4K-CC0-Scans, Beispielszenen, Referenzbilder, Shader und nicht referenzierter Dateien.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+import AssetThumb from '../../../components/AssetThumb.astro';
+
+<PageMeta
+  summary="Diese Seite listet jede einzelne Asset-Datei der Wind Engine mit genauem Pfad, Format, Größe, Verwendungsnachweis im Code, Herkunft/Lizenz und Vorschaubild auf. Die Vollständigkeit dieser Seite wird automatisch gegen das Repository geprüft (docs-site/scripts/prepare_assets.py --verify-doc), damit kein einziges Asset unbemerkt fehlt."
+  paths={[
+    'assets/',
+    'examples/',
+    'docs/reference/',
+    'reports/',
+    'engine/render_vk/shaders/',
+    'docs-site/scripts/prepare_assets.py',
+  ]}
+/>
+
+## Zusammenfassung und Asset-Pipeline
+
+Alle Assets der Wind Engine trennen sauber zwischen **eingecheckten Originaldaten**, **SHA-256-gepinnten externen 4K-Scans (CC0-1.0)** im lokalen Cache `.cache/pbr/`, **Szenen- und Testdefinitionen** unter `examples/` sowie **Slang-Shadern**. Audio-Assets gibt es in Phase 0/1 noch nicht (erst für Phase 3 vorgesehen).
+
+| Kategorie | Anzahl Dateien / Einträge | Gesamtgröße | Speicherort |
+| --- | ---: | ---: | --- |
+| Eingecheckte Assets (`assets/`) | 18 Dateien | 14,08 MiB (14.763.257 B) | Git-Repository |
+| Externe 4K-PBR- & Natur-Scans (`assets/pbr/manifest.json`) | 10 Assets (45 Quelldateien) | 382,62 MiB (401.206.463 B) | `.cache/pbr/` (per `setup_pbr.py --group all`) |
+| Szenen, Kameras & Skripte (`examples/`) | 89 Dateien in 14 Ordnern | 65,92 KiB (67.498 B) | Git-Repository |
+| Referenz- & Report-Abbildungen (`docs/reference/`, `reports/`) | 11 Dateien | 3,70 MiB (3.875.364 B) | Git-Repository |
+| Shader-Quellcode (`engine/render_vk/shaders/*.slang`) | 33 Dateien | 276,54 KiB (283.175 B) | Git-Repository |
+| Audio-Assets | **0** | 0 B | Geplant ab Phase 3 |
+| **Gesamt (eingecheckt im Repo)** | **151 Dateien** | **18,12 MiB (18.989.294 B)** | — |
+| **Gesamt (inkl. externer 4K-Quellscans)** | **196 Dateien** | **400,74 MiB (420.195.757 B)** | — |
+
+```mermaid
+flowchart LR
+  BL["Blender 5.3 (CPU bwrap)\ntools/blender/build_unit07*.py"] --> ROB["assets/characters/default-robot/\nunit-07.glb + Manifest (SHA-256)"]
+  PH["Poly Haven (CC0-1.0)\n45× 4K-Quelldateien"] --> SP["scripts/setup_pbr.py\n+ tools/wind_import"]
+  SP --> CK[".cache/pbr/\n13-Mip 4K RGBA8 + disp.r8 +\nLOD0..2.mesh + proxy.bin"]
+  ROB --> RT["C++-Laufzeit\nwind_live_assets / wind_assets\n(Compile-Time-SHA-256-Pin)"]
+  CK --> RT
+  EX["examples/ (89 JSON-Dateien)"] --> RT
+  SL["33× *.slang"] --> SPV["48× SPIR-V 1.6"] --> RT
+```
+
+:::tip[Automatische Vollständigkeitsprüfung]
+`python3 docs-site/scripts/prepare_assets.py --skip-copy --verify-doc docs-site/src/content/docs/referenz/assets.mdx` prüft jede Datei aus `assets/`, `examples/`, `docs/reference/*.svg`, `reports/wind-*`, `engine/render_vk/shaders/*.slang` sowie alle 10 IDs aus `assets/pbr/manifest.json` gegen diese Seite. Fehlt auch nur ein einziger Pfad, bricht das Skript mit Fehlercode `1` ab.
+:::
+
+---
+
+## 1. Eingecheckte Assets (`assets/` — 18 Dateien, 14,08 MiB)
+
+### 1.1 Standard-Roboter `unit-07` & Vorschaublätter (`assets/characters/default-robot/`)
+
+Alle 12 Dateien unter `assets/characters/default-robot/` sind Eigenentwicklungen des Projekts (`LicenseRef-WindEngine-Original`, erzeugt durch die CPU-Blender-Pipeline in `tools/blender/`). **Nur `unit-07.glb` und `unit-07.manifest.json`** werden zur Laufzeit von der C++-Engine geladen; die drei eingebetteten 256×256-PNG-Texturen von `unit-07.glb` sind direkt darunter als extrahierte Vorschaubilder sichtbar.
+
+| Vorschau | Pfad | Format & Maße | Größe | Verwendung im Code (Beleg) |
+| --- | --- | --- | ---: | --- |
+| <AssetThumb src="repo/unit07-preview-turnaround.webp" alt="unit-07 Turnaround" /> | `assets/characters/default-robot/unit-07.glb` | glTF 2.0 (GLB), 233 Nodes, 210 Teile, 44.482 Tris, 14 Mat., 3 PNGs | 2.224.256 B | **Laufzeit C++**: `tools/capture/robot_asset.cpp`, `robot.cpp`, `tests/render/robot_import.cpp`; `scripts/verify_robot.py`, `tools/blender/` |
+| — | `assets/characters/default-robot/unit-07.manifest.json` | JSON (Schema 1), SHA-256-Pin, 23 Pivots | 9.244 B | **Compile-Time-Pin & Laufzeit C++**: `tools/capture/CMakeLists.txt` (`WIND_ROBOT_MANIFEST`), `robot_asset.cpp` |
+| — | `assets/characters/default-robot/unit-07.blend` | Blender 5.3.0 Szene (komprimiert) | 961.237 B | **Nur Offline-Blender/Doku**: `tools/blender/build_unit07.py`, `check_unit07_scene.py` |
+| <AssetThumb src="repo/unit07-preview-modes.webp" alt="unit-07 Modi" /> | `assets/characters/default-robot/modes/unit-07-combat.glb` | glTF 2.0 (GLB), 458 Mesh-Nodes, 44.962 Tris, 170 Mat., 5 PNGs | 3.732.640 B | **Nur Offline-Blender/Doku**: `tools/blender/*_unit07_modes.py` (nicht in C++-Laufzeit) |
+| <AssetThumb src="repo/unit07-preview-modes.webp" alt="unit-07 Flugmodus" /> | `assets/characters/default-robot/modes/unit-07-flight.glb` | glTF 2.0 (GLB), 224 Mesh-Nodes, 44.962 Tris, 23 Mat., 9 PNGs | 2.279.524 B | **Nur Offline-Blender/Doku**: `tools/blender/*_unit07_modes.py` (nicht in C++-Laufzeit) |
+| <AssetThumb src="repo/unit07-preview-modes.webp" alt="unit-07 Terraforming" /> | `assets/characters/default-robot/modes/unit-07-terraforming.glb` | glTF 2.0 (GLB), 428 Mesh-Nodes, 44.938 Tris, 35 Mat., 17 PNGs | 3.238.464 B | **Nur Offline-Blender/Doku**: `tools/blender/*_unit07_modes.py` (nicht in C++-Laufzeit) |
+| — | `assets/characters/default-robot/modes/unit-07-modes.manifest.json` | JSON (Schema 1), Hashes & Sockets der 3 Modi | 54.957 B | **Nur Offline-Blender/Doku**: `tools/blender/{build,verify,test}_unit07_modes.py` |
+| <AssetThumb src="repo/unit07-preview-assembly.webp" alt="Vorschau Assembly" /> | `assets/characters/default-robot/previews/assembly.webp` | WebP (VP8), 3108 × 2766 | 666.930 B | **Nur Doku/Blender**: erzeugt von `tools/blender/sheets_unit07_modes.py`, verlinkt in `docs/human/default-robot.md` |
+| <AssetThumb src="repo/unit07-preview-modes.webp" alt="Vorschau Modi" /> | `assets/characters/default-robot/previews/modes.webp` | WebP (VP8), 4370 × 1172 | 355.500 B | **Nur Doku/Blender**: `tools/blender/sheets_unit07_modes.py`, `docs/human/default-robot.md` |
+| <AssetThumb src="repo/unit07-preview-parts.webp" alt="Vorschau Einzelteile" /> | `assets/characters/default-robot/previews/parts.webp` | WebP (VP8), 2400 × 1710 | 138.558 B | **Nur Doku/Blender**: `tools/blender/sheets_unit07.py`, `docs/human/default-robot.md` |
+| <AssetThumb src="repo/unit07-preview-poses.webp" alt="Vorschau Posen" /> | `assets/characters/default-robot/previews/poses.webp` | WebP (VP8), 2940 × 2220 | 392.560 B | **Nur Doku/Blender**: `tools/blender/sheets_unit07.py`, `docs/human/default-robot.md` |
+| <AssetThumb src="repo/unit07-preview-turnaround.webp" alt="Vorschau Turnaround" /> | `assets/characters/default-robot/previews/turnaround.webp` | WebP (VP8), 3360 × 1322 | 330.830 B | **Nur Doku/Blender**: `tools/blender/sheets_unit07.py`, `docs/human/default-robot.md` |
+
+**Eingebettete 256×256-Oberflächentexturen aus `unit-07.glb`** (werden in `tools/capture/robot_asset.cpp` zu einer 9-Mip-RGBA8-Textur `robotMaps` an Vulkan-Binding `37,0` gepackt):
+
+| Vorschau | Eingebettete Textur | Kanal in `robotMaps` | Wirkung auf dem Roboter |
+| --- | --- | --- | --- |
+| <AssetThumb src="thumbs/unit07-tex-enamel.png" alt="unit-07 Enamel Textur" /> | `Enamel` (256×256 PNG) | Kanal `R` (linearisiert) | Feine Lack-Helligkeitsvariation auf Porzellan- und Sicherheitsorange-Schalen |
+| <AssetThumb src="thumbs/unit07-tex-powder_coat.png" alt="unit-07 Powder Coat Textur" /> | `Powder coat` (256×256 PNG) | Kanal `G` (Rauheit) | Feinkörnige Pulverbeschichtungs-Rauheit auf Chassis und Panzerplatten |
+| <AssetThumb src="thumbs/unit07-tex-lathe_grain.png" alt="unit-07 Lathe Grain Textur" /> | `Lathe grain` (256×256 PNG) | Kanal `B` (Rauheit) | Gedrehte Metall-Riefen auf Gelenkachsen und gebürstetem Silber |
+
+### 1.2 Konzeptzeichnungen (`assets/concepts/default-robot/`) & PBR-Manifeste (`assets/pbr/`)
+
+Die drei Konzeptzeichnungen sind originale Projektvorlagen (`docs/agents/default-robot-spec.json`); eine eigene Lizenzdatei im Unterordner `concepts/` existiert nicht (*Herkunft: Projekt-Original, keine separate Manifest-Lizenz*). Die drei JSON-Dateien unter `assets/pbr/` verankern die externen CC0-1.0-Scans kryptografisch im Build.
+
+| Vorschau | Pfad | Format & Maße | Größe | Verwendung im Code (Beleg) |
+| --- | --- | --- | ---: | --- |
+| <AssetThumb src="repo/unit07-concept-turnaround.webp" alt="Konzept Turnaround" /> | `assets/concepts/default-robot/neutral-turnaround.webp` | WebP (VP8), 1774 × 887 | 131.046 B | **Nur Blender-Vergleich/Doku**: `tools/blender/sheets_unit07.py`, `docs/agents/default-robot-spec.json` |
+| <AssetThumb src="repo/unit07-concept-poses.webp" alt="Konzept Action-Posen" /> | `assets/concepts/default-robot/action-poses.webp` | WebP (VP8), 1536 × 1024 | 147.330 B | **Nur Doku/Spec** (kein Code-/Tool-Aufruf): `docs/agents/default-robot-spec.json`, `docs/human/default-robot.md` |
+| <AssetThumb src="repo/unit07-concept-parts.webp" alt="Konzept Einzelteile" /> | `assets/concepts/default-robot/rigid-parts.webp` | WebP (VP8), 1536 × 1024 | 77.764 B | **Nur Doku/Spec** (kein Code-/Tool-Aufruf): `docs/agents/default-robot-spec.json`, `docs/human/default-robot.md` |
+| — | `assets/pbr/manifest.json` | JSON (Schema 1), 10 Poly-Haven-Assets (45 Dateien) | 16.618 B | **Compile-Time-Pin & Laufzeit**: `engine/assets/CMakeLists.txt` (`WIND_SCAN_MANIFEST`), `scan.cpp`, `scripts/setup_pbr.py` |
+| — | `assets/pbr/nature.lock.json` | JSON (Schema 1), 45 gekochte `.cache/pbr/imported/`-Dateien | 4.789 B | **Compile-Time-Pin & Laufzeit**: `engine/assets/CMakeLists.txt` (`WIND_NATURE_PACKAGE`), `scan.cpp`, `scene_pass.cpp` |
+| — | `assets/pbr/package.lock.json` | JSON (Schema 1), Kernpaket `.cache/pbr/pack/` | 1.010 B | **Compile-Time-Pin & Laufzeit**: `engine/assets/CMakeLists.txt` (`WIND_SCAN_PACKAGE`), `scan.cpp`, `scripts/setup_pbr.py` |
+
+---
+
+## 2. Externe 4K-PBR- & Natur-Scans (`assets/pbr/manifest.json` — 10 Assets, 382,62 MiB)
+
+Alle zehn externen Scans stammen von **Poly Haven** unter **CC0-1.0** (gemeinfrei) und werden per `python3 scripts/setup_pbr.py --group all` geladen, gegen `assets/pbr/manifest.json` SHA-256-geprüft und in `.cache/pbr/` zu 13-Mip-4K-Texturen (`85,33 MiB` pro RGBA8-Kette), `disp.r8`-Height-Maps (`16,00 MiB` auf Platte, 13 Mips im RAM), 3 Detailstufen (`lod0..2.mesh`) und 98-Ebenen-Kollisionshüllen (`proxy.bin`, `1.608 B`) verarbeitet. **Alle zehn Assets werden aktiv im Code und in den Shadern genutzt.**
+
+| Albedo / Vorschau | Normal / Height-Map | Asset-ID & Gruppe | Typ & Quellgröße | LOD0 / LOD1 / LOD2 (Tris) | Vulkan-Binding & Verwendung im Code |
+| --- | --- | --- | --- | --- | --- |
+| <AssetThumb src="thumbs/pbr-boulder_01-diff.png" alt="boulder_01 Albedo" /> | <AssetThumb src="thumbs/pbr-boulder_01-nor.png" alt="boulder_01 Normal" /> | `boulder_01` (`assets` + `nature`) | 3D-Modell (5 Dateien, 41,24 MiB) | 66.122 / 33.060 / 17.376 | Binding `4/5` (`rockColor`/`rockNormal`) + `riverColor[0]`; `materials.cpp`, `cliffs.cpp`, `examples/{pbr,gi,shadows,valley,showcase,water}` |
+| <AssetThumb src="thumbs/pbr-stony_dirt_path-diff.png" alt="stony_dirt_path Albedo" /> | <AssetThumb src="thumbs/pbr-stony_dirt_path-nor.png" alt="stony_dirt_path Normal" /> | `stony_dirt_path` (`assets`) | 4K-Boden (3 Dateien, 50,72 MiB) | — | Binding `6/7` (`groundColor`/`groundNormal`); `materials.cpp`, `ground_blend.slang` (Slot 3: Trampelpfade & Kalibrierboden) |
+| <AssetThumb src="thumbs/pbr-rock_07-diff.png" alt="rock_07 Albedo" /> | — | `rock_07` (`nature`) | 3D-Modell (5 Dateien, 19,44 MiB) | 14.844 / 7.422 / 3.710 | `riverColor[4]` / `riverNormal[4]`; `cliffs.cpp`, `tools/capture/river.cpp`, `examples/{valley,showcase}/cliffs.json` |
+| <AssetThumb src="thumbs/pbr-rock_09-diff.png" alt="rock_09 Albedo" /> | — | `rock_09` (`nature`) | 3D-Modell (5 Dateien, 16,67 MiB) | 12.416 / 6.208 / 3.104 | `riverColor[5]` / `riverNormal[5]`; `cliffs.cpp`, `tools/capture/river.cpp`, `examples/{valley,showcase}/cliffs.json` |
+| <AssetThumb src="thumbs/pbr-namaqualand_boulder_03-diff.png" alt="namaqualand_boulder_03 Albedo" /> | — | `namaqualand_boulder_03` (`nature`) | 3D-Modell (5 Dateien, 32,40 MiB) | 64.826 / 32.412 / 16.206 | `riverColor[1]` / `riverNormal[1]`; `cliffs.cpp`, `river.cpp`, `examples/{valley,showcase}/cliffs.json` |
+| <AssetThumb src="thumbs/pbr-namaqualand_boulder_04-diff.png" alt="namaqualand_boulder_04 Albedo" /> | — | `namaqualand_boulder_04` (`nature`) | 3D-Modell (5 Dateien, 30,99 MiB) | 59.066 / 29.532 / 14.766 | `riverColor[2]` / `riverNormal[2]`; `cliffs.cpp`, `river.cpp`, `examples/{valley,showcase}/cliffs.json` |
+| <AssetThumb src="thumbs/pbr-namaqualand_boulder_06-diff.png" alt="namaqualand_boulder_06 Albedo" /> | — | `namaqualand_boulder_06` (`nature`) | 3D-Modell (5 Dateien, 41,63 MiB) | 109.114 / 54.556 / 27.278 | `riverColor[3]` / `riverNormal[3]`; `cliffs.cpp`, `river.cpp`, `examples/{valley,showcase}/cliffs.json` |
+| <AssetThumb src="thumbs/pbr-forest_floor-diff.png" alt="forest_floor Albedo" /> | <AssetThumb src="thumbs/pbr-forest_floor-disp.png" alt="forest_floor Height-Map" /> | `forest_floor` (`nature`) | 4K-Oberfläche + Height-Map (4 Dateien, 58,99 MiB) | — | `riverColor[8]` + `groundDisp[2]`; `ground_blend.slang`, `ground_root.slang`, `grass.slang` (Wurzel-Farbabgleich), Cliff-Finish `humus` |
+| <AssetThumb src="thumbs/pbr-mossy_rock-diff.png" alt="mossy_rock Albedo" /> | <AssetThumb src="thumbs/pbr-mossy_rock-disp.png" alt="mossy_rock Height-Map" /> | `mossy_rock` (`nature`) | 4K-Oberfläche + Height-Map (4 Dateien, 48,14 MiB) | — | `riverColor[7]` + `groundDisp[1]`; `ground_blend.slang` (Steilhänge/Fels), Cliff-Finish `moss` |
+| <AssetThumb src="thumbs/pbr-ganges_river_pebbles-diff.png" alt="ganges_river_pebbles Albedo" /> | <AssetThumb src="thumbs/pbr-ganges_river_pebbles-disp.png" alt="ganges_river_pebbles Height-Map" /> | `ganges_river_pebbles` (`nature`) | 4K-Oberfläche + Height-Map (4 Dateien, 42,40 MiB) | — | `riverColor[6]` + `groundDisp[0]`; `ground_blend.slang` (Flussbett, Kiesbänke & Weg-Kies), Cliff-Finish `scree` |
+
+---
+
+## 3. Szenen, Kameras und Testskripte (`examples/` — 89 Dateien in 14 Ordnern, 65,92 KiB)
+
+Alle Dateien unter `examples/` sind Projekt-Originale im kompakten UTF-8-JSON-Format (plus ein Startskript `start.sh`).
+
+### `examples/bridge/` (8 Dateien — WIND-5 Weg, Props & 6-Bohlen-Steg)
+
+| Pfad | Größe | Zweck & Verwendung |
+| --- | ---: | --- |
+| `examples/bridge/banks.json` | 774 B | Ausgangsszene ohne Weg/Steg (`verify_bridge.py`, `start.sh --draw`) |
+| `examples/bridge/bridge.json` | 117 B | Einzelbefehl `place` für `timber-bridge` (`bridge_bench.py`) |
+| `examples/bridge/path.json` | 108 B | Einzelbefehl `path` für 4-Punkt-Weg `ford` (`bridge_bench.py`) |
+| `examples/bridge/play.json` | 81 B | Eingabeband mit `play` bei Tick 0 (wiederverwendet in Robot-/Wasser-/Wiesen-Skripten) |
+| `examples/bridge/rock.json` | 85 B | Einzelbefehl `place` für `rock` (`bridge_bench.py`) |
+| `examples/bridge/scene.json` | 1.009 B | Komplette Brückenszene (`tests/placement/CMakeLists.txt`, `verify_bridge.py`) |
+| `examples/bridge/start.sh` | 592 B | Shell-Starter für einen interaktiven 720p-Spieltest in `runs/spieltest-wind5/` |
+| `examples/bridge/views.json` | 289 B | 3 Kameras auf Anfahrt, Widerlager und Bruchbohle |
+
+### `examples/calibration/`, `examples/pbr/`, `examples/gi/` & `examples/world/` (10 Dateien)
+
+| Pfad | Größe | Zweck & Verwendung |
+| --- | ---: | --- |
+| `examples/calibration/scene.json` | 380 B | WIND-1 Kalibrierszene (`rotor`, `beacon`, `marker`, `play`; `verify_gpu.py`, `bench_capture.py`) |
+| `examples/calibration/views.json` | 323 B | 3 Kalibrierkameras mit metrischem Bodenraster (`metric_grid: true`) |
+| `examples/pbr/scene.json` | 1.187 B | WIND-2 PBR-Szene (`boulder_01`, 4 Dielektrikum- & 4 Kupferkugeln, 18-%-Graukarte; `verify_pbr.py`) |
+| `examples/pbr/views.json` | 305 B | 3 Kameras für den Cycles-Abgleich (`verify_pbr.py`, `render_reference.py`) |
+| `examples/gi/boulder.json` | 99 B | Einzelbefehl `shore-rock` (`boulder_01`) für GI-/Atmosphären-Benchmarks (`bench_atmosphere.py`) |
+| `examples/gi/scene.json` | 355 B | 3 gestapelte `boulder_01`-Felsen als Überhang-Nische für WIND-27-GI-Abgleich (`check_gi.py`) |
+| `examples/gi/views.json` | 297 B | 3 Kameras auf die Felsnische und Rücklicht-Zonen |
+| `examples/world/empty.json` | 27 B | Kleinste gültige Schema-1-Welt (`{"schema":1,"commands":[]}`; Basis für `Stromschnellen`) |
+| `examples/world/inputs.json` | 186 B | Minimales Replay-Eingabeband (`play-01` Tick 1, `stop-01` Tick 600; `docs/agents/world-data.md`) |
+| `examples/world/lake.json` | 160 B | Einzelner `lake`-Befehl für `worldctl`-Beispiele (`docs/agents/world-data.md`) |
+
+### `examples/editor/`, `examples/headless/` & `examples/terrain/` (14 Dateien)
+
+| Pfad | Größe | Zweck & Verwendung |
+| --- | ---: | --- |
+| `examples/editor/bank.json` | 121 B | `terrain.stroke` hebt eine Uferbank (`scripts/editor_ipc.py`, `water_editor.py`) |
+| `examples/editor/basin.json` | 154 B | `lake`-Befehl gräbt eine Mulde (`scripts/editor_ipc.py`) |
+| `examples/editor/finish-views.json` | 295 B | 3 Ziel-Kameras auf die Kugel-Endpunkte bei Tick 300 (`editor_design.py`) |
+| `examples/editor/island.json` | 125 B | `terrain.stroke` hebt eine Insel im See (WIND-4 IPC-Vorher/Nachher-Beweis) |
+| `examples/editor/model.json` | 102 B | Platziert `live-model` (`course-marker`) für Live-glTF-Reload (`editor_asset.py`) |
+| `examples/editor/play.json` | 85 B | Eingabeband `play` bei Tick 0 (`grass_bench.py`) |
+| `examples/editor/scene.json` | 856 B | WIND-4 Editor-Szene (Gen-2, Seed 9173, Hang, 2 Rücken, See, Kugel; `verify_editor.py`) |
+| `examples/editor/views.json` | 295 B | 3 Standard-Editorkameras |
+| `examples/headless/bridge.json` | 3.318 B | 43-Ereignis-Headless-Skript (IPC, Fels, Weg, Steg, Bruch, Undo/Redo, GPU-Pause; `verify_headless.py`) |
+| `examples/headless/events.json` | 859 B | 11-Ereignis-Headless-Skript (Pinselstrich, Ctrl+Z/Y, Kamera, GPU-Pause; `verify_headless.py`) |
+| `examples/terrain/hill_and_lake.json` | 1.208 B | WIND-3 4-Chunk-Szene (Gen-2, Seed 9173; `verify_terrain.py`, `tests/render/resize_probe.cpp`) |
+| `examples/terrain/joins.json` | 289 B | Kameras exakt auf die 4-Chunk-Nahtstelle (`terrain_pixels.py`, `verify_terrain.py`) |
+| `examples/terrain/raise_island.json` | 171 B | 7,95-m-`ridge`-Pinselstrich am Ursprung `[0,0]` (`tests/world/`, `reports/wind-3/`) |
+| `examples/terrain/views.json` | 321 B | 3 WIND-3-Kameras (Überblick, Fels nah, Ufer nah) |
+
+### `examples/grass/` & `examples/robot/` (18 Dateien)
+
+| Pfad | Größe | Zweck & Verwendung |
+| --- | ---: | --- |
+| `examples/grass/edits.json` | 2.047 B | 29-Ereignis-Skript für Terrain-/See-/Weg-Edits, Undo/Redo und Gras-Schalter (`verify_grass.py`) |
+| `examples/grass/events.json` | 1.187 B | 17-Ereignis-Skript für Hin-/Rückfahrt der Kugel und Spur-Persistenz |
+| `examples/grass/film.json` | 296 B | 3 Filmkameras für die 1080p-Wiesenaufnahme |
+| `examples/grass/scene.json` | 2.057 B | WIND-6 Wiesenszene (~102.331 Halme; `verify_grass.py`, `bench_atmosphere.py`) |
+| `examples/grass/views.json` | 293 B | 3 Kameras (Überblick, Böen-Streifen, Gegenlicht-Nahaufnahme) |
+| `examples/robot/benchmark.json` | 284 B | 3 Kameras für den 1080p-Roboter-Benchmark (`robot_bench.py`) |
+| `examples/robot/bridge.json` | 274 B | 3 Kameras auf Brückendeck & Seespiegelung (`verify_robot.py`, `wind11_quality.py`) |
+| `examples/robot/chase.json` | 301 B | 3 Verfolgerkameras hinter `unit-07` (`robot_editor.py`) |
+| `examples/robot/events.json` | 1.841 B | 32-Ereignis-Skript (Idle, Gehen, Sprint, Spur, Steg-Querung, Stopp-Reset) |
+| `examples/robot/film.json` | 300 B | 3 Filmkameras für den 1080p-Überquerungsfilm |
+| `examples/robot/gait.json` | 990 B | 17-Ereignis-Gang-Skript inkl. F9-Repro, Sprung & Landung (`robot_editor.py`) |
+| `examples/robot/motion.json` | 387 B | 6-Ereignis-Kurztest für Bewegung & Stopp (`verify_robot.py`) |
+| `examples/robot/movement-spec.json` | 206 B | Schema-1-Gang-Tuning (`walk_m_s: 1.04`, `sprint_m_s: 2.25`, `antenna_hz: 3.7`) |
+| `examples/robot/route.json` | 204 B | Deterministische 600-Tick-Route (85 Gehen + 515 Sprint; `robot_bench.py`) |
+| `examples/robot/scene.json` | 3.274 B | Integrierte WIND-8-Szene (auch Basis für `Editor-Wiese` & `Unterwasser`) |
+| `examples/robot/stride.json` | 302 B | Seitenprofil-Kamera zur Schrittlängen-Kontrolle (`robot_editor.py`) |
+| `examples/robot/turnaround.json` | 315 B | 3-Ereignis-Porträt-Aufnahme (Front, Seite, 3/4) |
+| `examples/robot/views.json` | 301 B | 3 Porträtkameras um den Roboter-Startpunkt |
+
+### `examples/shadows/`, `examples/showcase/` & `examples/valley/` (23 Dateien)
+
+| Pfad | Größe | Zweck & Verwendung |
+| --- | ---: | --- |
+| `examples/shadows/distance.json` | 296 B | 3 ferne Kameras (`Z = 7,85..10,1 m`) um den Roboter (`verify_shadows.py`) |
+| `examples/shadows/editor.json` | 511 B | 5-Ereignis-UI-Skript zum Umschalten von `Kontaktschatten` & `Weiche Kaskaden` |
+| `examples/shadows/far-sweep.json` | 262 B | 3 5°-Telekameras für ferne Kaskaden-Schwenks |
+| `examples/shadows/feet-views.json` | 261 B | 3 Nahkameras auf Roboterfüße & Granit-Kontakt |
+| `examples/shadows/feet.json` | 210 B | Platziert `jolt-ball` (Roboter) + `boulder_01` (`granite`) |
+| `examples/shadows/granite.json` | 95 B | Einzelbefehl `boulder_01` (`granite`) nahe Roboter-Start |
+| `examples/shadows/orbit.json` | 297 B | 3 Nah-Orbitkameras um den Roboter |
+| `examples/shadows/overhead.json` | 242 B | 3 Übersichts-Kameras (`Z = 5,2..7,8 m`) für Overhead-Crossfade |
+| `examples/shadows/receivers.json` | 235 B | 2 Kugeln (`Z = 94 mm` & `1000 mm`) zur Prüfung von PCSS-Halbschattenwachstum |
+| `examples/shadows/splits.json` | 242 B | 3 enge Kameras direkt an der 12-m-Kaskadengrenze |
+| `examples/shadows/views.json` | 242 B | 3 Kameras an der 3,6-m-Kaskadengrenze |
+| `examples/showcase/cliffs.json` | 1.053 B | 9 Fels-Instanzen über alle 6 Scans & 4 Finishes (`tools/capture/application.cpp`) |
+| `examples/showcase/meadow.json` | 289 B | 3 Kameras für das Galerie-Preset `Editor-Wiese` (`application.cpp`) |
+| `examples/showcase/scene.json` | 285 B | Kompakt-Basis der `Showcase`-Szene (`jolt-ball` + `timber-bridge`; `application.cpp`) |
+| `examples/showcase/tour.json` | 7.738 B | 147-Ereignis-Galerietour über alle 5 Live-Szenen & alle Regler (`check_showcase.py`) |
+| `examples/valley/cliffs.json` | 9.322 B | 82 Fels-Instanzen (5,82 Mio. Tris, alle 24 Scan×Finish-Kombinationen; `application.cpp`) |
+| `examples/valley/editor.json` | 904 B | 7-Ereignis-UI-Skript (`Hi-Z`, `Meshlet-Culling`, `Clusterfarben`) |
+| `examples/valley/film.json` | 291 B | 3 Kamerafahrt-Wegpunkte für den 480-Frame-Talfilm (`application.cpp`) |
+| `examples/valley/lod.json` | 291 B | 3 Annäherungskameras für den LOD0/1/2-Nachweis (`check_meshlets.py`) |
+| `examples/valley/play.json` | 212 B | Eingabeband: `jolt-ball` setzen + `play` bei Tick 0 (`application.cpp`) |
+| `examples/valley/reveal.json` | 295 B | 3 Schwenkkameras hinter Verdeckern für Pass-2-Hi-Z-Recovery (`check_meshlets.py`) |
+| `examples/valley/scene.json` | 1.496 B | Gen-2-Schlucht-Terrain (Seed 6971, 2 Seen; `application.cpp`, `verify_wind_field.py`) |
+| `examples/valley/views.json` | 293 B | 3 Standard-Kameras im `4K-Felsental` |
+
+### `examples/water/` (16 Dateien — WIND-9 See-Optik & WIND-19 Unterwasser)
+
+| Pfad | Größe | Zweck & Verwendung |
+| --- | ---: | --- |
+| `examples/water/bank.json` | 1.865 B | Einzelsee-Szene für Wasserpinsel- und Pegeltests (`water_editor.py`) |
+| `examples/water/breeze.json` | 406 B | 5-Ereignis-Zeitabgleich für Windwellen (`early` Tick 244, `late` Tick 276) |
+| `examples/water/brush.json` | 285 B | Kameras für See-Pegel- und Insel-Pinseltests (`water_editor.py`) |
+| `examples/water/detail.json` | 289 B | Ufer-, Streifwinkel- und Brückenkameras (`verify_water.py`, `water_compare.py`) |
+| `examples/water/dive.json` | 276 B | 3 Kameras von Luft über Wasserlinie bis Unterwasser (`application.cpp`) |
+| `examples/water/edits.json` | 1.792 B | 25-Ereignis-Skript für Pegeländerungen, Insel, Undo/Redo und Play/Stopp |
+| `examples/water/events.json` | 2.082 B | 14-Ereignis-Film (rollende Kugel, Bohlenbruch, Eintauchen, Winkel-Orbit) |
+| `examples/water/film.json` | 292 B | 3 Filmkameras für Kugel & sinkende Bohle |
+| `examples/water/optics.json` | 294 B | 3 Diagnosekameras für Brechung, Beer-Lambert, Kaustik, Meniskus & Fresnel |
+| `examples/water/scene.json` | 3.221 B | WIND-9 Haupt-Wasserszene (5 Seen, Weg, Kugel, Steg, 2 Felsen; `tests/placement/`) |
+| `examples/water/snell.json` | 278 B | 3 Unterwasserkameras für Snell-Fenster & Totalreflexion (`check_snell.py`) |
+| `examples/water/stills.json` | 359 B | 4-Ereignis-Physik-Parität nach Bruch bei Tick 244 |
+| `examples/water/submerged.json` | 95 B | Platziert versenkten `boulder_01` bei `[0, -3450, -2220]` mm (`application.cpp`) |
+| `examples/water/underwater-views.json` | 279 B | 3 Unterwasserkameras auf versenkte Kugel & Felsen (`bench_underwater.py`) |
+| `examples/water/underwater.json` | 602 B | Tiefer See (`-400 mm` Spiegel, `3800 mm` Tiefe) für WIND-19-Benchmark |
+| `examples/water/views.json` | 289 B | 3 Standard-Wasserkameras (weit, Ufer, getaucht) |
+
+---
+
+## 4. Referenz- und Abnahme-Abbildungen (`docs/reference/`, `reports/` — 11 Dateien, 3,70 MiB)
+
+Alle 11 Bilder sind Projekt-Originale aus der Entwicklung von `WIND-1` bis `WIND-4`. Die beiden SVGs unter `docs/reference/` sind reine Design-Vorlagen (keine Build-Eingaben).
+
+| Vorschau | Pfad | Format & Maße | Größe | Inhalt & Beleg |
+| --- | --- | --- | ---: | --- |
+| <AssetThumb src="repo/ref-calibration.svg" alt="Referenz WIND-1" /> | `docs/reference/calibration.svg` | SVG, 960 × 540 | 1.869 B | WIND-1-Designstudie (Windrad, 2 Vermessungsmarker, Raster; `docs/reference/calibration.md`) |
+| <AssetThumb src="repo/ref-terrain.svg" alt="Referenz WIND-3" /> | `docs/reference/terrain.svg` | SVG, 960 × 540 | 2.008 B | WIND-3-Designstudie (Felsenhügel, See über 4-Chunk-Ecke, Rotor; `docs/reference/terrain.md`) |
+| <AssetThumb src="repo/wind-1-before.png" alt="WIND-1 vorher" /> | `reports/wind-1/before.png` | PNG, 960 × 540 | 237.600 B | WIND-1 Kalibrierszene vor JSON-Edit (`reports/wind-1/README.md`) |
+| <AssetThumb src="repo/wind-1-after.png" alt="WIND-1 nachher" /> | `reports/wind-1/after.png` | PNG, 960 × 540 | 234.666 B | WIND-1 nach Verschiebung des Ost-Markers (323,97 px Schwerpunkt-Versatz) |
+| <AssetThumb src="repo/wind-2-vulkan.webp" alt="WIND-2 Vulkan" /> | `reports/wind-2/vulkan.webp` | WebP verlustfrei, 960 × 540 | 511.866 B | WIND-2 Vulkan-PBR-Render gegen Cycles (`reports/wind-2/README.md`) |
+| <AssetThumb src="repo/wind-2-cycles.webp" alt="WIND-2 Cycles" /> | `reports/wind-2/cycles.webp` | WebP verlustfrei, 960 × 540 | 535.184 B | WIND-2 CPU-Cycles-Referenz (512 spp, 8 Bounces, AgX Base) |
+| <AssetThumb src="repo/wind-2-gtao.webp" alt="WIND-2 GTAO" /> | `reports/wind-2/gtao.webp` | WebP verlustfrei, 960 × 540 | 70.072 B | WIND-2 GTAO-Sichtbarkeitspuffer vor Material-AO |
+| <AssetThumb src="repo/wind-3-before.png" alt="WIND-3 vorher" /> | `reports/wind-3/window-before.png` | PNG, 960 × 540 | 544.154 B | WIND-3 X11-Editor vor `raise_island.json` (Rev. 8; `reports/wind-3/README.md`) |
+| <AssetThumb src="repo/wind-3-after.png" alt="WIND-3 nachher" /> | `reports/wind-3/window-after.png` | PNG, 960 × 540 | 556.527 B | WIND-3 X11-Editor nach Anheben der 4-Chunk-Insel (Rev. 9) |
+| <AssetThumb src="repo/wind-4-before.png" alt="WIND-4 vorher" /> | `reports/wind-4/window-before.png` | PNG, 960 × 540 | 589.020 B | WIND-4 Editor mit ImGui-HUD vor IPC-Befehl (Rev. 6; `reports/wind-4/README.md`) |
+| <AssetThumb src="repo/wind-4-after.png" alt="WIND-4 nachher" /> | `reports/wind-4/window-after.png` | PNG, 960 × 540 | 592.398 B | WIND-4 Editor nach live `worldctl --ipc apply island.json` (Rev. 7) |
+
+---
+
+## 5. Shader-Ressourcen (`engine/render_vk/shaders/` — 33 Dateien, 276,54 KiB)
+
+Alle 33 Slang-Dateien sind Projekt-Originale und werden über `engine/render_vk/CMakeLists.txt` (`wind_shader`) zu 48 SPIR-V-1.6-Modulen kompiliert. Die funktionale Rolle jeder Datei steht auch in der [Rendering-Pipeline](/rendering/pipeline/).
+
+| Pfad | Größe | Rolle |
+| --- | ---: | --- |
+| `engine/render_vk/shaders/atmosphere.slang` | 2.858 B | Compute `fogMain` (Froxel-Nebel, Lichtschäfte, Wolken) |
+| `engine/render_vk/shaders/cliff.slang` | 4.919 B | Meshlet-Felsen (Main, Shadow, Mirror, Bindless 4K) |
+| `engine/render_vk/shaders/cluster_cull.slang` | 4.074 B | Pass-1- & Pass-2-Hi-Z-Meshlet-Culling |
+| `engine/render_vk/shaders/clusters.slang` | 789 B | Meshlet-Strukturen & `lodCoordinate` |
+| `engine/render_vk/shaders/composite.slang` | 10.536 B | `contactMain` + `composeMain` (HDR-Komposition) |
+| `engine/render_vk/shaders/display.slang` | 1.233 B | Bloom-Mischung, Belichtung & AgX-Entwicklung |
+| `engine/render_vk/shaders/gi.slang` | 8.223 B | `giMain` + `giResolve` (Screen+Voxel-GI) |
+| `engine/render_vk/shaders/grass.slang` | 16.708 B | Gras-/Wiesen-Shading, Schatten & Boden-Wurzelblend |
+| `engine/render_vk/shaders/grass_cull.slang` | 4.257 B | `grassCull` + `grassCompact` (2 Indirect-Draws) |
+| `engine/render_vk/shaders/grass_instance.slang` | 1.149 B | 64-Byte-`Blade`-Instanzlayout (`std430`) |
+| `engine/render_vk/shaders/grass_shape.slang` | 22.772 B | 4 botanische Archetypen (Gras, Ähren, Klee, Blüten) |
+| `engine/render_vk/shaders/ground_blend.slang` | 16.326 B | Organisches 4K-Boden- & Weg-Blending mit Height-Maps |
+| `engine/render_vk/shaders/ground_root.slang` | 2.189 B | Gemeinsamer Boden-Farbabgleich Terrain/Gras |
+| `engine/render_vk/shaders/gtao.slang` | 8.034 B | `gtaoMain` (Horizont-AO + Normalen-Packing) |
+| `engine/render_vk/shaders/hiz.slang` | 1.060 B | `reduceDepth` (Hi-Z-Tiefenpyramide) |
+| `engine/render_vk/shaders/immersion.slang` | 437 B | Unterwasser- und Split-Lens-Hilfsstrukturen |
+| `engine/render_vk/shaders/landscape.slang` | 7.476 B | Prozeduraler 5-Oktaven-Terrain-Fallback |
+| `engine/render_vk/shaders/optics.slang` | 6.459 B | `exposureMain`, `bloomDown`, `bloomUp`, `displayMain` |
+| `engine/render_vk/shaders/pbr_metallic_roughness.slang` | 9.171 B | GGX-PBR, Energie-Kompensation, Bindless-4K-Texturen |
+| `engine/render_vk/shaders/rapids.slang` | 14.397 B | 4 SPH-Stromschnellen-/Wasserfall-Compute-Kernels |
+| `engine/render_vk/shaders/scattering.slang` | 759 B | Rayleigh- & Henyey-Greenstein-Phasenfunktionen |
+| `engine/render_vk/shaders/scene.slang` | 45.611 B | Hauptszene, `cullMain`, `classifyEye`, Roboter, Spiegel |
+| `engine/render_vk/shaders/shadow_pcf.slang` | 7.932 B | 3-Kaskaden-CSM + 13/24-Tap-PCSS |
+| `engine/render_vk/shaders/sky_hillaire.slang` | 6.308 B | Hillaire-Himmels-LUT & L2-SH-Projektion |
+| `engine/render_vk/shaders/sph.slang` | 14.496 B | 11 SPH-Flachwasser-Compute-Kernels (bis 250k Partikel) |
+| `engine/render_vk/shaders/srgb.slang` | 137 B | Stückweise lineare sRGB-OETF |
+| `engine/render_vk/shaders/surface_output.slang` | 1.039 B | 6-MRT-Ausgabe & Pinselring |
+| `engine/render_vk/shaders/taa.slang` | 16.503 B | 5-Klassen-TAA, Catmull-Rom, YCoCg-Clip & Tauch-Reset |
+| `engine/render_vk/shaders/tonemap_agx.slang` | 1.601 B | Analytisches AgX-Base-Tonemapping |
+| `engine/render_vk/shaders/view.slang` | 2.301 B | `View`-Push-Konstanten & Wasser-Extinktion |
+| `engine/render_vk/shaders/water.slang` | 37.160 B | `waterMain` & `mistMain` (Brechung, Kaustik, Snell, Gischt) |
+| `engine/render_vk/shaders/wind_field.slang` | 5.240 B | `windFieldMain` (3D-Windfeld + 12-Schritt-Lee-Schatten) |
+| `engine/render_vk/shaders/wind_sample.slang` | 1.021 B | `sampleWindVolume()` für Gras, Wasser & Gischt |
+
+---
+
+## 6. Audio-Assets
+
+Es existieren aktuell **keine Audio-Assets** im Repository (`0` Dateien). Ton, Umgebungsgeräusche und SDL3-Audio sind bewusst erst für **Phase 3** eingeplant (`docs/human/roadmap.md`).
+
+---
+
+## 7. Nicht referenzierte bzw. nur im Offline-Tooling genutzte Assets
+
+Die Prüfung über den gesamten Code (`engine/`, `apps/`, `tools/`, `scripts/`, `tests/`, `examples/`) zeigt eine klare Grenze: Alle zehn externen 4K-PBR-Scans werden aktiv gerendert, bei den eingecheckten Roboter-Assets gibt es jedoch **13 Dateien**, die **niemals** von der C++-Engine zur Laufzeit geladen werden:
+
+1. **Überhaupt kein Code-, Skript- oder Tool-Verweis (nur in Doku/Spec verlinkt — 2 Dateien):**
+   - `assets/concepts/default-robot/action-poses.webp`
+   - `assets/concepts/default-robot/rigid-parts.webp`
+2. **Ausschließlich im Offline-Blender-Tooling (`tools/blender/`) und in Dokumenten verwendet (11 Dateien):**
+   - `assets/characters/default-robot/unit-07.blend`
+   - `assets/characters/default-robot/modes/unit-07-combat.glb`
+   - `assets/characters/default-robot/modes/unit-07-flight.glb`
+   - `assets/characters/default-robot/modes/unit-07-terraforming.glb`
+   - `assets/characters/default-robot/modes/unit-07-modes.manifest.json`
+   - `assets/characters/default-robot/previews/assembly.webp`
+   - `assets/characters/default-robot/previews/modes.webp`
+   - `assets/characters/default-robot/previews/parts.webp`
+   - `assets/characters/default-robot/previews/poses.webp`
+   - `assets/characters/default-robot/previews/turnaround.webp`
+   - `assets/concepts/default-robot/neutral-turnaround.webp` *(nur als Vergleichs-Overlay in `tools/blender/sheets_unit07.py`)*
+
+:::note[Einordnung der drei Mode-GLBs]
+Die drei Ausstattungs-Varianten (`combat`, `flight`, `terraforming`) sind fertige, Khronos-validierte Vorschau-Modelle (0 Fehler, 0 Warnungen), aber ihr Gameplay und die zugehörige glTF-Animations-Laufzeit (`KHR_animation_pointer`, Alpha-Wechsel, Werkzeuge) sind in der Engine noch nicht umgesetzt.
+:::
