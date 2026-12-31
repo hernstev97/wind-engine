@@ -1,0 +1,101 @@
+---
+title: Editor & Showcase-Szenen
+description: Der interaktive deutsche Editor wind_editor — die 5 Live-Showcase-Szenen, Werkzeuge, Tastenkürzel, GPU-Pause, Live-Hot-Reload und der fensterlose --headless-Modus.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="wind_editor ist die grafische Anwendung der Wind Engine. Ohne Argumente startet er direkt in eine 5-Szenen-Showcase-Galerie (Wasserfall, Stromschnellen, 4K-Felsental, Unterwasser und editierbare Wiese) auf demselben Vulkan-Renderer. Im Editor-Modus formst du Gelände, Seen, Wege und Holzstege live, testest Kugel oder Roboter im isolierten Play-Modus, pausierst bei Bedarf die GPU per Klick und steuerst alles auch komplett fensterlos per JSON-Skript."
+  paths={['apps/wind_editor/main.cpp', 'apps/wind_editor/controls.cpp', 'apps/wind_editor/input.cpp', 'apps/wind_editor/viewport.cpp', 'apps/wind_editor/construct.cpp', 'apps/wind_editor/layout.cpp', 'apps/wind_editor/software.cpp', 'tools/capture/application.cpp', 'tools/capture/window.cpp', 'tools/capture/document.cpp', 'tools/capture/script.cpp', 'examples/showcase/']}
+/>
+
+## Was das System tut
+
+`wind_editor` vereint **zwei Gesichter** in derselben ausführbaren Datei:
+
+1. **Interaktive Showcase-Galerie (Standard ohne Argumente, `WIND-31`):** Oben erscheint eine schmale Szenenleiste mit fünf sofort lauffähigen 1080p-Szenen — vom 250K-Wasserfall bis zum 5,82-Mio.-Dreiecke-Felsental und zur editierbaren Wiese.
+2. **Vollwertiger Welt-Editor (`Editor-Wiese` oder eigene `.json`-Datei):** Mit deutscher Oberfläche (Dear ImGui), Geländepinsel, Seepinsel, Weg-Spline, Objekt-Platzierer, isoliertem **Play/Stopp**, gemeinsamem Undo/Redo über den IPC-Socket, **Live-Hot-Reload** für Szenen, Slang-Shader und glTF/PNG-Modelle sowie **GPU pausieren** (Software-Fallback über eingefrorenem Bild).
+
+<div class="we-compare">
+  <Screenshot
+    src="repo/wind-4-before.png"
+    alt="Editor-Fenster mit deutscher Werkzeugleiste und Statuszeile vor einer Bearbeitung"
+    caption="Deutsche Editor-Oberfläche: Werkzeugleiste oben (Play, Zurück, Wiederholen, Pinsel, Kamera, Licht, Weg, Platzieren, Sichern, GPU pausieren) und Statuszeile unten (Revision, world_hash, Spielfigur, Hinweise)."
+    source="reports/wind-4/window-before.png"
+  />
+  <Screenshot
+    src="repo/wind-4-after.png"
+    alt="Editor-Fenster nach einer Live-Änderung mit neuer Revision"
+    caption="Live-Aktualisierung ohne Neustart: Änderungen durch Pinsel, Datei-Watcher oder IPC erhöhen sofort die Revision und bleiben über Strg+Z / Strg+Y rückgängig machbar."
+    source="reports/wind-4/window-after.png"
+  />
+</div>
+
+## Die 5 Live-Szenen der Showcase-Galerie (`WIND-31`)
+
+Startest du `build/release/bin/wind_editor` ohne Argumente (oder mit `--showcase` / `--scene <name>`), schaltet die obere Leiste (`"Szenen"`) zwischen diesen fünf Presets um (`tools/capture/application.cpp`):
+
+| Button-Name | `--scene` | Inhalt & Besonderheiten | Bearbeitbar? | Play-Modus |
+| --- | --- | --- | --- | --- |
+| **Showcase** | `showcase` | Alles vereint: 250K-SPH-Wasserfall, 4K-Felsklippen (`examples/showcase/cliffs.json`), Roboter `unit-07`, Gras, 6-Bohlen-Steg, Fernhorizont | Nein | Ja (`unit-07`) |
+| **Stromschnellen** | `rapids` | Reiner 250K-SPH-Flusscanyon mit Stromschnellen, Schaum und Wasserfall | Nein | Deaktiviert (Freiflug mit WASD) |
+| **4K-Felsental** | `valley` | 82 gescannte 4K-Felsen (`5,82 Mio.` Quelldreiecke), Two-Pass Hi-Z + Meshlets, 24 Bindless-Materialien, Gras, Roboter | Nein | Ja (`unit-07`) |
+| **Unterwasser** | `underwater` | Tiefer See mit gesunkenem `boulder_01`, Snell-Fenster bei 48,6°, Totalreflexion und Tauch-Kamera 3 | Nein | Ja (`unit-07`) |
+| **Editor-Wiese** | `editor` | Bearbeitbare Landschaft (speichert nach `runs/editor/scene.json`), alle Pinsel-, Weg-, Steg- und Platzier-Werkzeuge | **Ja** | Ja (`Kugel` oder `Roboter`) |
+
+Ein Szenenwechsel (`Session::switch_scene`) baut zuerst im Hintergrund eine komplette neue `Session`, prüft sie und ruft erst danach `renderer.reset_scene()` auf. Enthält die `Editor-Wiese` ungesicherte Änderungen, sperrt der Editor den Wechsel mit dem Hinweis *„Vor dem Wechsel die Wiese sichern (Strg+S)“*.
+
+## Werkzeuge und Steuerungs-Übersicht
+
+### Navigation & Tastenkürzel (`apps/wind_editor/input.cpp`, `viewport.cpp`)
+
+| Taste / Maus | Wirkung |
+| --- | --- |
+| **Rechts ziehen** | Umsehen (Freiflug in benannten Szenen) bzw. Kamera-Orbit |
+| **Mitte ziehen** / **Mausrad** | Kamera schwenken / vor- und zurückfahren (Zoom `0,5..86 m`) |
+| **W A S D** + **Q / E** + **Umschalt** | Frei fliegen (`3 m/s`, mit Umschalt `9 m/s`) bzw. im **Play**-Modus Roboter `unit-07` steuern (`Space` = Springen) |
+| **Linksklick im Play-Modus** / **Esc** | Fängt die Maus fürs direkte Umsehen (`SDL_SetWindowRelativeMouseMode`); **Esc** löst die Maus zuerst (zweites **Esc** schließt den Editor) |
+| **Space** | **Play / Stopp** umschalten (außer bei `Stromschnellen`, GPU-Pause oder wenn der Roboter im Play-Modus springt) |
+| **H** | Benutzeroberfläche ein- und ausblenden (in benannten Galerie-Szenen) |
+| **C** / **G** / **P** | Nächste Kamera (`1→2→3`) / GTAO umschalten / **GPU pausieren / fortsetzen** |
+| **B** / **W** / **E** | Werkzeuge öffnen: **Pinsel** (`B`), **Weg** (`W`), **Platzieren** (`E`) — `W`/`E` nur in eigenen Szenen, damit sie nicht mit WASD/QE-Freiflug kollidieren |
+| **Strg+Z** / **Strg+Y** / **Strg+S** | Rückgängig / Wiederherstellen / Speichern (in bearbeitbaren Szenen) |
+| **Strg+Mausrad** / **Umschalt+Mausrad** | Bei offenem Pinsel: Radius (`1–12 m`) bzw. Stärke/Wasserstand direkt einstellen |
+| **F9** | Deterministische Repro-Datei (`runs/repro-<ns>.json`, ±30 Ticks) schreiben |
+
+:::note[Szenen- und Kamerawechsel per Schaltfläche]
+Die fünf Szenen und die drei Kamerapositionen (`Kamera 1`–`3`) werden über die Schaltflächen in der oberen Leiste bzw. im Kamera-Panel umgeschaltet — Zahlentasten `1`–`5` sind im Code (`apps/wind_editor/input.cpp`) bewusst nicht belegt. Mit `C` schaltest du reihum durch die Kameras.
+:::
+
+### Bearbeitungswerkzeuge (`controls.cpp`, `construct.cpp`)
+- **Pinsel (`Panel::brush`):** **Gelände** (`Heben` / `Senken`, Radius `1–12 m`, Stärke `0,05–4 m`) und **See** (`Mulde` mit Tiefe `0,05–10 m` + Wasserstand `-16..0 m`; `Pegel` zum nachträglichen Heben/Senken eines bestehenden Sees).
+- **Weg (`Panel::path`):** Breite `1,50–8,00 m`, Klick-zu-Klick-Spline, verschiebbare Stützpunkte (12-px-Fangradius) und Live-Zähler der erkannten Wasserquerungen.
+- **Platzieren (`Panel::place`):** **Fels**, **Kugel / Start setzen** und **Holzsteg (6 Bohlen)** mit live gerenderter 3D-Drahtgitter-Vorschau (grün = gültig, bernstein = konkreter Ablehnungsgrund wie `UNDERWATER`, `TOO_STEEP`, `OVERLAP`, `INVALID_BANKS`).
+- **Licht (`Panel::light`):** Sonnenhöhe (`1°..89°`) plus Einzelschalter für Schatten, CSM, PCSS, Kontaktschatten, GTAO, Indirektes Licht (GI), Gras, Volumennebel, Lichtschäfte, Wolkenschatten, Gischtlicht, Bloom, Auto-Belichtung, Schaum und Wasserfall.
+- **Felssichtbarkeit (in `Showcase` / `4K-Felsental`):** Schalter für `Meshlet-Culling`, `Hi-Z` und `Clusterfarben`.
+
+## Besonderheiten: Play-Isolation, GPU-Pause & Headless-Modus
+
+```mermaid
+stateDiagram-v2
+  [*] --> Entwurf
+  Entwurf --> Play: "Play (Space) — Entwurf & Kamera gesichert"
+  Play --> Entwurf: "Stopp — exakter Entwurf, Gras & Steg wiederhergestellt"
+  Entwurf --> GPU_Pause: "GPU pausieren (P) — Freeze + Vulkan aus + GpuLock frei"
+  GPU_Pause --> Entwurf: "GPU fortsetzen (P) — GpuLock + Vulkan + Shader wiederherstellen"
+  Entwurf --> Schliessen_Dialog: "Schließen bei ungesicherten Änderungen"
+  Schliessen_Dialog --> Entwurf: "Abbrechen"
+  Schliessen_Dialog --> [*]: "Speichern oder Verwerfen"
+```
+
+- **GPU-Pause mit Software-Renderer (`apps/wind_editor/software.cpp`):** Klickst du auf **GPU pausieren**, friert der Editor ein Bild ein, fährt Vulkan vollständig herunter und gibt `/tmp/wind-engine-gpu.lock` frei. Ein eigener CPU-Software-Rasterisierer zeichnet die ImGui-Dreiecke über das eingefrorene Standbild, sodass Undo, Redo und IPC weiterarbeiten, während ein anderes Tool (z. B. `rendercheck`) die GPU nutzt.
+- **Live-Hot-Reload (`tools/capture/reload.cpp`):** Überwacht Szene, 30 Slang-Shader-Dateien, 4K-Scans und `--live-asset` (glTF+PNG) per Linux-`inotify`. Fehlerhafte Dateien lassen das letzte gültige Bild stabil stehen.
+- **Fensterloser Modus (`--headless --script <FILE|-> --out <DIR> [--video <MP4>]`):** Kein SDL, kein Display, feste virtuelle Taktung (`30` oder `60 Hz`), benannte Widget-Klicks (`"widget": "Play"`), automatische Layout-Clipping-Prüfung (`layout.json` → `LAYOUT_CLIPPED`) und direktes H.264-Streaming an FFmpeg.
+
+## Offene Punkte & Unklarheiten
+
+- **`immersion.slang` fehlt in der Watcher-Liste:** `tools/capture/reload.cpp` beobachtet im Verzeichnis-Modus 30 `.slang`-Dateien und lässt `immersion.slang` aus — Änderungen an diesem einzelnen Shader lösen daher keinen automatischen Hot-Reload aus.
+- **5-Minuten-Usability-Test durch Menschen offen:** Die maschinellen Tests prüfen Steuerung, Layout und Klicks vollständig, aber der geplante 5-Minuten-Praxistest mit menschlichen Nutzern steht noch aus (`docs/human/status.md`, `reports/wind-4/README.md`).
+- **Keine UI für `SavePackage` / `ReplayTape`:** Im Editor speichert `Sichern` das normale `world_core`-JSON; das Abspielen von `replay_core`-Bändern hat noch keine eigene UI-Steuerung.

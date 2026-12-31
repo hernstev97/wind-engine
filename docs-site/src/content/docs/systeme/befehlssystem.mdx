@@ -1,0 +1,131 @@
+---
+title: Befehlssystem
+description: Der einzige Befehlsprozessor der Wind Engine — alle 9 JSON-Befehle, Undo/Redo, Revisionsschutz (CAS) und Live-IPC über worldctl.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Alle Änderungen an einer Wind-Engine-Welt laufen über einen einzigen Befehlsprozessor in world_core. Ob ein Mensch im Editor mit der Maus malt, ein Agent per worldctl eine Datei ändert oder ein Replay abgespielt wird: Immer gelten dieselben neun JSON-Befehle, dieselbe Validierung, derselbe Revisionsschutz und dieselbe Undo/Redo-Historie."
+  paths={['engine/world_core/src/codec.cpp', 'engine/world_core/src/world.cpp', 'tools/worldctl/main.cpp', 'tools/worldctl/live.cpp', 'tools/capture/document.cpp', 'docs/agents/command-protocol.md']}
+/>
+
+## Was das System tut
+
+Das Befehlssystem ist das **Vertrags-Rückgrat** der agent-first-Architektur (`docs/agents/architecture-laws.md`, Gesetz 2). Anstatt dass der Editor heimlich Speicherzellen ändert und das CLI etwas anderes tut, sprechen alle Beteiligten exakt dieselbe JSON-Befehlssprache:
+
+- **Editor (`wind_editor`):** Ein abgeschlossener Pinselstrich, ein Weg oder eine platzierte Brücke wird beim Loslassen der Maustaste als genau **ein** JSON-Befehl verbucht.
+- **Kommandozeile (`worldctl`):** Wendet Befehlsdateien offline auf Szenen an (`worldctl apply`) oder schickt sie live an einen laufenden Editor (`worldctl --ipc <socket> apply`).
+- **Replay (`replay_core`):** Spielt zeitgesteuerte Befehle in exakt derselben Reihenfolge über `World::replay()` wieder ein.
+
+<Screenshot
+  src="diagrams/command-undo-history.svg"
+  alt="Verlauf des Befehlslogs mit Revisionen, History-Cursor, gesperrten IDs und atomaren Transaktionen"
+  caption="Alle neun Befehle laufen über das Append-Only-Log. Ein Undo verschiebt nur den Cursor; eine neue Bearbeitung danach ersetzt den Redo-Zweig, hält aber vergebene IDs dauerhaft gesperrt."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/world_core/src/world.cpp)"
+/>
+
+## Alle 9 Weltbefehle im Überblick
+
+Jeder Befehl verlangt drei gemeinsame Pflichtfelder (`engine/world_core/src/codec.cpp`):
+- `"schema": 1`
+- `"op"`: einer der 9 Operationsnamen unten
+- `"id"`: eine dauerhaft eindeutige Kennung (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`). Selbst wenn ein Befehl rückgängig gemacht wurde, bleibt seine `id` für immer reserviert (`DUPLICATE_ID`).
+
+| `op` | Zweck | Pflichtfelder | Optionale Felder & Regeln |
+| --- | --- | --- | --- |
+| `terrain.stroke` | Gelände heben oder senken | `center_mm` `[x,y]`, `radius_mm` `1000..32000`, `falloff` (`linear`\|`smooth`), `delta_mm` `±16000` (≠ 0) | `profile` (`plain`\|`crater` [nur `delta_mm < 0`]\|`ridge`), `trail_mm` (`1..127` `[x,y]`-Punkte für gezogene Striche; aufeinanderfolgende Punkte müssen verschieden sein) |
+| `lake` | Seemulde ausheben & fluten | `center_mm`, `radius_mm`, `falloff`, `depth_mm` `1..16000`, **genau eines** von `water_level_mm` oder `level_mm` (`-16000..0`) | `wet_band_mm` `1..4000` (Standard `350` mm Ufer-Feuchteband) |
+| `lake.level` | Wasserstand eines Sees ändern | `lake_id` (muss aktiver See sein), `water_level_mm` `-16000..0` | Hebt oder senkt nur den Wasserspiegel, ohne das Seebett neu auszuheben |
+| `path` | Weg-Spline anlegen/ändern | `points_mm` (`2..128` `[x,y]`-Punkte), `width_mm` `1500..32000` | `replace_id` (ersetzt bestehenden aktiven Weg unter Beibehaltung der Wurzel-ID) |
+| `place` | Objekt platzieren | `position_mm` `[x,y,z]`, `prefab` (Token, z. B. `rock`, `boulder_01`, `jolt-ball`, `timber-bridge`) | `end_mm` `[x,y,z]` (**Pflicht genau bei** `timber-bridge`), `replace_id` & `anchor: "ground"` (nur bei `jolt-ball`) |
+| `play` | Simulation starten | *(keine)* | Scheitert mit `INVALID_TRANSPORT` (Exit 3), wenn `playing` bereits aktiv ist |
+| `stop` | Simulation stoppen | *(keine)* | Scheitert mit `INVALID_TRANSPORT` (Exit 3), wenn `playing` nicht aktiv ist |
+| `undo` | Letzten Schritt zurücknehmen | *(keine)* | Scheitert mit `NO_UNDO` (Exit 3) bei `cursor == 0` |
+| `redo` | Zurückgenommenen Schritt wiederholen | *(keine)* | Scheitert mit `NO_REDO` (Exit 3) bei `cursor == history.size()` |
+
+### Konkretes Beispiel: Einen See anlegen (`examples/world/lake.json`)
+
+```json
+{
+  "schema": 1,
+  "id": "lake-01",
+  "op": "lake",
+  "center_mm": [0, 0],
+  "radius_mm": 7000,
+  "depth_mm": 1400,
+  "water_level_mm": -400,
+  "falloff": "smooth",
+  "wet_band_mm": 400
+}
+```
+
+Und so wird der Befehl im Terminal angewendet und geprüft:
+
+```sh
+build/cpu-only/bin/worldctl apply examples/world/empty.json \
+  --command examples/world/lake.json --out runs/lake/scene.json --if-revision 0
+build/cpu-only/bin/worldctl inspect runs/lake/scene.json --id lake-01
+```
+
+## Datenfluss: Optimistischer Revisionsschutz & Live-IPC
+
+Wenn Mensch und Coding-Agent gleichzeitig an derselben Szene arbeiten, darf niemand still die Arbeit des anderen überschreiben. Dafür gibt es zwei Sicherheitsmechanismen:
+
+1. **`--if-revision <N>` (Optimistic Locking / Compare-and-Swap):** `worldctl` prüft vor dem Schreiben, ob die Szene exakt Revision `N` hat. Wenn inzwischen ein Pinselstrich passiert ist, bricht `worldctl` mit `REVISION_CONFLICT` (Exit-Code `2`) ab.
+2. **`--if-generation <G>` bei Live-IPC:** Lädt der Editor eine Szene von der Platte neu, deren Revision kleiner oder gleich der bisherigen ist, erhöht `Session::load_scene()` den Zähler `generation` (`tools/capture/document.cpp`). Veraltete IPC-Aufrufe laufen dadurch sauber gegen die Wand, statt auf einer neu geladenen Historie Schaden anzurichten.
+
+```mermaid
+sequenceDiagram
+  participant Agent as Coding-Agent (worldctl --ipc)
+  participant Sock as AF_UNIX SOCK_SEQPACKET (0600)
+  participant Ed as wind_editor (poll_channel)
+  participant W as world_core::World
+
+  Agent->>Sock: {"schema":1,"if_revision":6,"command_json":"..."}
+  Sock->>Ed: SO_PEERCRED prüft gleiche Linux-UID (≤ 64 KiB)
+  Ed->>Ed: Prüfe: if_revision == rev & kein Pinsel aktiv & nicht in Play
+  alt Revision oder Zustand passt nicht
+    Ed-->>Agent: exit_code=2, code="REVISION_CONFLICT"
+  else Alles passt
+    Ed->>W: World::apply() + placement::Layout::build()
+    W-->>Ed: Neuer Snapshot (Rev. 7, world_hash)
+    Ed-->>Agent: exit_code=0, revision=7, world_hash="fnv1a64:..."
+  end
+```
+
+<div class="we-compare">
+  <Screenshot
+    src="repo/wind-4-before.png"
+    alt="Editor vor dem Live-IPC-Befehl (Revision 6)"
+    caption="Vorher (Rev. 6): Der See liegt offen vor dem Hügel."
+    source="reports/wind-4/window-before.png"
+  />
+  <Screenshot
+    src="repo/wind-4-after.png"
+    alt="Editor nach einem Live-IPC-Befehl (Revision 7): Eine Insel ragt aus dem See"
+    caption="Nachher (Rev. 7): Ein einziger Aufruf von worldctl --ipc ... apply examples/editor/island.json --if-revision 6 hebt die Insel live an — mit gemeinsamem Ctrl+Z-Undo im Editor."
+    source="reports/wind-4/window-after.png"
+  />
+</div>
+
+## Parameter, Budgets und Exit-Codes
+
+- **Dateisperre bei Offline-`apply`:** `DirectoryLock` (`tools/worldctl/main.cpp`) setzt einen exklusiven Linux-`flock` auf das Zielverzeichnis, sodass parallele `worldctl`-Aufrufe sich nicht in die Quere kommen.
+- **IPC-Grenzen:** Maximal `64 KiB` Paketgröße (`platform::packet_limit`), `4.000 ms` Timeout in `worldctl`, bis zu `4` IPC-Pakete pro Editor-Frame, maximal `8` wartende Peers mit `2 s` Frist (`engine/platform_pc/src/channel.cpp`).
+- **Standardisierte Exit-Codes** (`engine/world_core/include/wind/world/world.hpp`):
+  - `0` (`OK`): Erfolg.
+  - `2`: Ungültige Eingabe, Schema-Fehler, `DUPLICATE_ID`, `REVISION_CONFLICT`, `OUTPUT_CONFLICT`.
+  - `3`: Ungültiger Zustandsübergang (`NO_UNDO`, `NO_REDO`, `INVALID_TRANSPORT`, `PLAY_ACTIVE`).
+  - `4`: Budget-Grenze überschritten (`INPUT_BUDGET` > 4 MiB / > 64 KiB IPC, `HISTORY_BUDGET` > 1.024 Befehle).
+  - `5`: Datei-, I/O- oder IPC-Verbindungsfehler (`MISSING_FILE`, `IPC_UNAVAILABLE`, `IPC_TIMEOUT`, `IPC_PROTOCOL`).
+
+:::caution[Häufiger Fallstrick bei `worldctl apply`]
+Die Ausgabedatei `--out` darf niemals identisch mit der Befehlsdatei `--command` sein (`OUTPUT_CONFLICT`), und `--if-revision` gehört bei `worldctl` als Flag ans Ende der Kommandozeile (nicht als Feld in die Befehls-JSON). Bei `worldctl --ipc <socket> apply` ist `--if-revision` zwingend vorgeschrieben (`REVISION_REQUIRED`).
+:::
+
+## Offene Punkte & Unklarheiten
+
+- **Befehls-Obergrenze `1.024`:** Sehr lange interaktive Bearbeitungs-Sitzungen füllen das Append-Only-Log nach 1.024 Befehlen (inklusive `undo`/`redo`). Eine Log-Komprimierung („Snapshot-Bake“) existiert bislang nicht.
+- **Doku-Abweichung im Altbestand:** `docs/agents/world-data.md` erwähnt in seiner Kurz-Tabelle bisher weder `replace_id` bei `path` noch `end_mm`/`anchor`/`replace_id` bei `place` — maßgeblich ist das oben dokumentierte Schema aus `engine/world_core/src/codec.cpp`.

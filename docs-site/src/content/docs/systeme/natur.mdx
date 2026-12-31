@@ -1,0 +1,97 @@
+---
+title: Natur, Wiese & Windfeld
+description: Artenreiche Compute-Wiese mit Wildblumen, 15-km²-Streaming-Ring, bleibende Fußspuren und gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Das Natur-System macht Landschaften lebendig: Es simuliert über 100.000 Grashalme mit Ähren, Klee und drei Wildblumenarten, hält per 15-km²-Streaming-Ring den Speicher konstant bei 6,89 MiB, speichert niedergetretene Spuren mit langsamer Erholung und treibt Gras, Wasser und Gischt synchron über ein gemeinsames 3D-GPU-Windfeld inklusive Lee-Windschatten hinter Hügeln und Felsen."
+  paths={['engine/nature_sim/src/wind_field.cpp', 'engine/nature_sim/src/meadow.cpp', 'engine/nature_sim/src/track_history.cpp', 'engine/placement_core/src/meadow_packer.cpp', 'engine/placement_core/src/meadow_ring.cpp', 'engine/placement_core/src/wind_shelter.cpp', 'engine/placement_core/src/grass_field.cpp', 'engine/render_vk/src/grass.cpp', 'engine/render_vk/src/wind_field.cpp', 'engine/render_vk/shaders/wind_field.slang', 'engine/render_vk/shaders/grass.slang', 'engine/render_vk/shaders/grass_shape.slang']}
+/>
+
+## Was das System tut
+
+In der Wind Engine ist Natur keine bloße Deko-Animation, sondern ein **physikalisch gekoppeltes System über CPU und GPU**:
+
+1. **Analytisches Windfeld & Böen (`nature::WindField`):** Berechnet ein logarithmisches Höhenwindprofil (direkt am Boden langsamer wegen Bodenreibung, weiter oben schneller), eine über die Landschaft ziehende drehende Windfront und bis zu **16 wandernde 3D-Windböen** — komplett deterministisch bei 60 Hz.
+2. **Gemeinsames 3D-GPU-Windfeld mit Lee-Windschatten (`WIND-21`):** Hügel, Steilwände und Felsen bremsen den Wind ab. Hinter einem Hindernis (auf der **Lee-Seite**, also windabgewandt) beruhigen sich Gras, Wasserwellen und Wasserfall-Gischt sichtbar, während es auf der windzugewandten **Luv-Seite** und über dem Kamm kräftig weht.
+3. **Feder-Wiese & bleibende Spuren (`nature::Meadow` & `GrassTrackHistory`):** Ein 256×256-Raster (0,25 m Abstand) simuliert elastische Halm-Federn (`3,2 Hz`, Dämpfung `0,81`) und drückt Gras nieder, wenn Kugel oder Roboterfüße darüber laufen. Eine zweite Überfahrt legt das Gras noch tiefer; ohne Last richtet es sich mit einer Halbwertszeit von `60 s` langsam wieder auf.
+4. **Artenreiche Botanik auf der GPU (`WIND-20`):** Statt eintöniger grüner Dreiecke erzeugt der GPU-Shader vier botanische Archetypen — niedrige Grasbüschel, hohe Halme mit golden-oliven Ähren, bodennahen Klee und dreidimensionale Wildblumen-Cluster (Margeriten, Hahnenfuß, violetter Wiesenklee) mit weichem Farb- und Normalen-Übergang am Boden.
+5. **15-km²-Streaming-Ring (`MeadowStreamingRing`):** Hält rund um die Kamera immer nur `8×8` aktive 8-m-Kacheln (`64×64 m`, `6,89 MiB` fest) im Speicher und blendet Halme vor dem Rand weich aus — so bleibt die Wiese über `3.873 × 3.873 m` hinweg konstant schnell und pop-frei.
+
+<Screenshot
+  src="diagrams/wind-field-lee-shadow.svg"
+  alt="Querschnitt des 3D-GPU-Windfelds mit Luv-Seite, Hügel/Fels, 12-Schritt-Gegenwind-Raymarch, Lee-Windschatten und den drei Konsumenten Gras, Wasser und Gischt"
+  caption="Gemeinsames 3D-GPU-Windfeld (WIND-21): Ein 12-Schritt-Raymarch gegen den Wind misst Hindernisse aus TerrainChunkMesh und RockProxy. Im Lee-Windschatten fällt der Schutzfaktor auf bis zu 0,40 — sichtbar an ruhigerem Gras, glatterem Wasser und geringerer Gischt-Drift."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/render_vk/shaders/wind_field.slang & wind_sample.slang)"
+/>
+
+## Wichtigste Typen und Dateien
+
+| Bereich | Dateien / Symbole | Aufgabe |
+| --- | --- | --- |
+| **CPU-Wind & Wiese** | `nature::WindField`, `nature::Meadow`, `nature::GrassTrackHistory` (`engine/nature_sim/`) | 60-Hz-Windfront/Böen, analytische Feder-Integration ohne Subnormals, wiederholte Überfahrten (`accumulate_tracks = true`), 0 Heap-Allokationen. |
+| **CPU-Packer & Culler** | `placement::MeadowInstancePacker`, `PackedGrassInstance` (64 B `std430`), `GrassFrustumCuller`, `GrassField` (`engine/placement_core/`) | Verankert Halme streng über `TerrainChunkMesh::surface_below()`, schließt Wege (+ `290 mm` Rand), Steilhänge (`normal.z < 0,75`), Wasser (+ `50 mm` Uferabstand) und Brücken aus. |
+| **15-km²-Ring** | `placement::MeadowStreamingRing`, `MeadowRingConfig` (`engine/placement_core/src/meadow_ring.cpp`) | Toroidales `8×8`-Kachelgitter mit `splitmix64`-Weltkoordinaten-Hash, Hysterese-Totzone und 0 Steady-Allocs. |
+| **CPU- & GPU-Windschatten** | `placement::WindShelterGrid` (`128×128×32`, `bake_canopy()` O(1)-Cache), `render::WindObstacles`, `wind_field.slang`, `wind_sample.slang` | Identische 12-Schritt-Raymarch-Formel auf CPU und GPU: `128×128×32 R8` Hindernisse → `64×64×16 RGBA16F` Wind-Volumen (`RGB` = m/s, `A` = `shelter`). |
+| **GPU-Gras-Pipeline** | `render::GrassBuffers` (`engine/render_vk/src/grass.cpp`), `grass_cull.slang`, `grass_shape.slang`, `grass.slang` | Lädt nur geänderte 4-KiB-Seiten hoch, führt 2-stufiges Compute-Culling (`grassCull` + `grassCompact`) aus und zeichnet 2 Indirect-Draws (`25` Vtx primär + `160` Vtx Detail `< 20 m`). |
+
+## Datenfluss: CPU-Simulation → 4-KiB-Seiten → GPU-Wiese & Wind
+
+```mermaid
+flowchart TB
+  SNAP["TerrainChunkMesh + Wege + Felsen"] --> PACK["MeadowInstancePacker / MeadowStreamingRing\n64-Byte std430 Instanzen (≤ 112.896)"]
+  SNAP --> SHELTER["WindShelterGrid (CPU) & WindObstacles (GPU)\n128×128×32 Hindernis-Voxel"]
+  WIND["WindField (60 Hz)\nLog-Profil + Front + ≤ 16 Böen"] --> MEAD["nature::Meadow (256×256)\nFeder-Biegung + Jolt-Fuß-/Kugelspuren"]
+  SHELTER -->|"O(1) Canopy-Cache"| MEAD
+  MEAD -->|"Bilinear-Abgriff"| PACK
+  PACK -->|"Nur geänderte 4-KiB-Seiten"| GPU_G["grassCull + grassCompact\n→ 2× vkCmdDrawIndirect"]
+  WIND --> WF_GPU["windFieldMain (64×64×16 RGBA16F)"]
+  SHELTER --> WF_GPU
+  WF_GPU -->|"1 Hardware-3D-Lookup"| GPU_G
+  WF_GPU -->|"1 Hardware-3D-Lookup"| WATER_M["Wasser-Kräuselung & Gischt-Drift"]
+```
+
+## Botanische Archetypen & Wurzel-Übergang (`WIND-20`)
+
+Wichtige Architektur-Tatsache aus dem Code: `placement_core` und `nature_sim` speichern **keine** Pflanzenarten-Enums. Jede `PackedGrassInstance` trägt nur Position, Normale, Höhe, Drehung, Biegung, Spur und einen deterministischen `variation_seed`. Die gesamte botanische Vielfalt entsteht prozedural im Shader `grass_shape.slang` und `grass.slang` mit bis zu **21 Blättern pro Wurzel** (`3` Primär-Blätter immer sichtbar + `18` Detail-Blätter im Nahbereich `≤ 20 m`):
+
+| Material-Typ (`kind`) | Archetyp | Optische Merkmale im Shader (`grass_shape.slang` / `grass.slang`) |
+| --- | --- | --- |
+| `0` | **Wiesen-Grashalme** | Gebogene Blätter mit Mittelknick, sonnengebleichten Spitzen, Entfernungs-Breitenausgleich (`1,22..1,98×`) gegen Flimmern. Blatt `0` bleibt exakt an die CPU-Biegung gekoppelt (für deterministische Prüfungen). |
+| `1` | **Hohe Halme mit Ähren** | `1,20..1,70×` höher in dichten Gruppen (`macroGrowth > 0,48`), nickende golden-olive Ähren-Silhouette (`earProfile = 1,66`). |
+| `2` | **Klee & Bodenkräuter** | Dreiblättrige Teppiche (120°-Teilung) mit heller Klee-Zeichnung und Mittelrippe, flach am Boden. |
+| `3`, `4`, `5` | **3D-Wildblumen-Cluster** | Nur auf sanften Hängen (`ground.z` 0,84..0,95): zylindrischer, kameraausgerichteter Stiel mit Kelch + 3 gekreuzte 3D-Blütenkronen für **weiße Margeriten (`3`)**, **goldenen Hahnenfuß (`4`)** und **violetten Wiesenklee (`5`)** mit feinem eigenem Blütenflattern. |
+
+**Nahtfreier Wurzel-Übergang (`grass.slang` + `ground_root.slang`):** Auf den untersten `0..9,5 cm` (bei Klee `0..4,2 cm`) blendet der Shader Farbe, Rauheit, Normale und die komplette Boden-BRDF nahtlos in exakt denselben 4K-`forest_floor`-Farbton wie das Terrain ein (`harmonizeMeadowAlbedo`). So gibt es keinen harten dunklen Schnitt, wo der Halm aus der Erde kommt.
+
+<Screenshot
+  src="diagrams/streaming-ring.svg"
+  alt="15-km²-Streaming-Ring mit 8x8 Kacheln, Hysterese-Totzone und Pop-freiem Fade zwischen 20 m und 25 m"
+  caption="Der Streaming-Ring (WIND-20) hält bei 15 km² Weltausdehnung exakt 6,89 MiB GPU-Instanzspeicher (statt 24,64 GiB naiv) und garantiert weltfeste Deterministik ohne Kachel-Ploppen."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/placement_core/src/meadow_ring.cpp)"
+/>
+
+## Schlüsselparameter & Messwerte
+
+| Parameter / Kennzahl | Wert | Fundstelle |
+| --- | --- | --- |
+| Standard-Wiese (64×64 m, `examples/grass/scene.json`) | **102.331** verwurzelte Pflanzen (aus `336² = 112.896` Kandidaten) | `docs/human/status.md`, `meadow_types.hpp` |
+| Wiesen-Simulationsraster (`GrassField::grid`) | `256 × 256` Zellen à `0,25 m`, `half_depth_pa = 1.200`, `recovery_half_life_s = 60 s` | `engine/placement_core/include/wind/placement/grass_field.hpp` |
+| 3D-GPU-Windfeld / Hindernis-Voxel | `64×64×16 RGBA16F` / `128×128×32 R8_UNORM` + `128×128 R32F` Grundhöhe | `engine/render_vk/src/wind_field.hpp` |
+| Lee-Windschatten-Raymarch | `12` Gegenwind-Schritte (`0,55..15,35 m`), 3 Höhen, `shelter ∈ [0,40, 1,00]` | `wind_field.slang`, `wind_shelter.cpp` |
+| 15-km²-Streaming-Ring Standard | `8×8` Kacheln à `8 m`, `42²` Kandidaten/Kachel, Hysterese `1 m`, Fade `20..25 m`, Rand `≥ 27 m` | `engine/placement_core/include/wind/placement/meadow_types.hpp` |
+| GPU-Gras-Budget (1080p) | `grass_cull + grass_draw ≤ 1,8 ms` P95 (gemessen in WIND-21: `1,70–1,73 ms` Wiese, `0,21 ms` Showcase) | `scripts/grass_bench.py`, Thread 0681 |
+
+:::tip[Subnormal-Falle in Federsimulationen gelöst]
+In den frühen CPU-Benchmarks (Thread 0636) schoss `Meadow::step` nach längerer Windstille von `1,5 ms` auf `16,65 ms` hoch — ausgelöst durch winzige **subnormale Gleitkommazahlen** in abklingenden Federn. Heute rasten Restbewegungen unterhalb `max(1e-10, 4·FLT_EPSILON·|target|)` und Eindrucktiefen unter `1 µm` exakt auf `0.0F` ein. Ein eigenes Abkling-Gate (`nature_probe --decay` nach 3.600 ruhigen Ticks) bewacht das in jedem CPU-Testlauf.
+:::
+
+## Grenzen und offene Punkte
+
+- **Keine Bäume oder Sträucher:** Bewusst erst für Phase 2 vorgesehen (`docs/human/roadmap.md`).
+- **Windfeld-Domäne auf 32–64 m geklemmt:** `WindVolumeDomain` deckt maximal `64 × 64 m` um den Terrain-Mittelpunkt ab (`wind_field.cpp`); außerhalb der Domäne greift das Rand-Clamping der 3D-Textur.
+- **CPU-Raster-Limit:** Ein `1.024²`-`Meadow`-Raster überschritt bereits CPU-seitig das 3-ms-Budget; im Echtzeit-Einsatz bleibt `GrassField::grid` deshalb auf `256×256` (`65.536` Zellen).
+- **Wiesen-Budget sehr gut ausgelastet:** In `Meadow` liegt `Grass P95` bei `1,72 ms` gegenüber der Grenze von `1,80 ms` — hier gibt es nur noch `~0,08 ms` Reserve (Thread 0681).

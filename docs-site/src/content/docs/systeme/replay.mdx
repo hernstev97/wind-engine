@@ -1,0 +1,72 @@
+---
+title: Speichern & Replay
+description: Versionierte Spielstände (SavePackage v1→v2), deterministische Eingabebänder (ReplayTape), 3-Kamera-Sync und F9-Sofort-Repro.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+
+<PageMeta
+  summary="Das CPU-Modul replay_core speichert und lädt vollständige Sitzungszustände (SavePackage), zeichnet Eingaben und Weltbefehle für bit-identische Wiederholungen auf (ReplayTape) und berechnet drei synchronisierte Kameraposen pro Tick (CameraRigSync). Ergänzt wird das im Editor durch die F9-Sofort-Repro für deterministische Fehleranalysen."
+  paths={['engine/replay_core/include/wind/replay/save_package.hpp', 'engine/replay_core/include/wind/replay/replay_tape.hpp', 'engine/replay_core/include/wind/replay/camera_sync.hpp', 'engine/replay_core/src/save_package.cpp', 'engine/replay_core/src/replay_tape.cpp', 'engine/replay_core/src/camera_sync.cpp', 'engine/replay_core/src/integrity.cpp', 'engine/replay_core/README.md', 'tools/capture/repro.cpp']}
+/>
+
+## Was das System tut
+
+Deterministische Replays sind für Menschen **und** Coding-Agenten unbezahlbar: Wenn bei Sekunde 6 eine Bohle unerwartet bricht oder ein Roboterfuß kurz abhebt, lässt sich genau dieser Ablauf hundertmal identisch wiederholen — sogar komplett ohne Grafikkarte.
+
+`replay_core` übernimmt dafür drei getrennte Aufgaben (rein auf der CPU, ohne GPU oder Fenster):
+
+1. **Versionierte Spielstände (`SavePackage`, Version 1 → 2):** Friert genau eine Welt-Revision (komplettes Befehlslog, Undo-Cursor, reservierte IDs, Generator, Seed), alle Körper-Stichproben (`SavedBody`), eingetretene Gras-Spuren (`TrailDelta`) und Bohlenbrüche (`FractureDelta`) in einer signierten JSON-Datei ein. Alte v1-Spielstände werden beim Laden verlustfrei auf v2 migriert.
+2. **Aufzeichnung & Abspielen (`ReplayTape` & `Playback`):** Speichert Startwelt-Fingerabdrücke (`start_world_hash` + `start_scene_sha256`), 64-Bit-Seed und bis zu `65.536` zeitgesteuerte Eingabe-/Befehls-Events. Vor dem Abspielen prüft `prepare()` alle Befehle auf einer privaten Kopie, sodass ein fehlerhaftes Band niemals die laufende Sitzung beschädigt.
+3. **Synchronisierte 3-Kamera-Uhr (`CameraRigSync`):** Erzeugt aus genau einem abgeschlossenen Simulationstick drei abgestimmte Kameraposen (`player`, `observer`, `overview`) und exportiert sie direkt als `schema: 1` `--views`-JSON für `rendercheck`.
+
+## Datenfluss: Aufzeichnen, Validieren und Abspielen
+
+```mermaid
+flowchart TB
+  subgraph SAVE["Spielstand (SavePackage v1 → v2)"]
+    W1["World + BodyStates +\nTrails + Fractures"] --> CAP["SavePackage::capture()"]
+    CAP --> JSON1["Kompaktes JSON (≤ 8 MiB)\nfnv1a64 + sha256 · IEEE-754-Wörter"]
+    JSON1 --> LOAD1["SavePackage::load_file()\nPrüfsumme + Migration v1→v2"]
+  end
+
+  subgraph TAPE["Replay-Band (ReplayTape → Playback)"]
+    REC["ReplayTape::begin(world, seed)\n+ record(tick, bits, cmd)"] --> JSON2["Tape v1 JSON (≤ 8 MiB)\nstart_scene_sha256 + ≤ 65.536 Events"]
+    JSON2 --> PREP["ReplayTape::prepare()\nPrivate World::replay-Validierung"]
+    PREP --> PLAY["Playback::next() pro 60-Hz-Tick\n→ input_bits + optional neuer Snapshot"]
+    PLAY --> CAM["CameraRigSync::advance(body)\n→ player / observer / overview"]
+  end
+```
+
+## Wichtigste Typen und Dateien
+
+| Typ / Datei | Aufgabe |
+| --- | --- |
+| `SavePackage` (`save_package.hpp`, `src/save_package.cpp`) | `capture()`, `load()`, `load_file()`, `serialize()`, `save_file()`, `restore_world()`. Schreibt immer `schema_version = 2`. |
+| `SavedBody`, `TrailDelta`, `FractureDelta` (`save_package.hpp`) | Stabile 64-Bit-Speicher-IDs (keine Laufzeit-Handles!), Kugelradius + `BodyState`, spärliche Spur-Zellen (Tiefe in m), Bohlenbruch-Verweise (`tick`, `plank`, `body_id`). |
+| `ReplayTape` & `Playback` (`replay_tape.hpp`, `src/replay_tape.cpp`) | Aufnahme (`begin`, `record`), Integritätsprüfung, Vorab-Staging (`prepare`) und tickweises Abrufen (`Playback::next()`). |
+| `CameraRigSync` (`camera_sync.hpp`, `src/camera_sync.cpp`) | Gefilterte 3-Kamera-Verfolgung (`player`, `observer`, `overview`) an einer einzigen `sim_tick`-/`sim_time_ns`-Uhr; `capture_views()` schreibt direkt gültiges `--views`-JSON. |
+| `integrity.cpp` & `codec.cpp` | Berechnet `fnv1a64` (16 Hex-Zeichen) und `sha256` (64 Hex-Zeichen) über das kanonische JSON; kodiert `float`-Werte als exakte vorzeichenlose IEEE-754-32-Bit-Dezimalwörter (erhält sogar `-0.0`). |
+| `Session::repro()` (`tools/capture/repro.cpp`) | Im Editor über **F9** ausgelöst: speichert Welt, Kameras, Material-Overrides und rechnet ±30 Ticks auf der CPU gegen (`REPRO_FAILED` bei Abweichung), abgelegt unter `runs/repro-<ns>.json`. |
+
+## Drahtformat, Grenzen und Prüfsummen
+
+Beide Dateitypen (Spielstände und Replay-Bänder) nutzen ein einzelnes kompaktes, schlüsselsortiertes UTF-8-JSON-Objekt mit genau einem abschließenden Zeilenumbruch (`\n`):
+
+| Eigenschaft | `SavePackage` (v2) | `ReplayTape` (v1) |
+| --- | --- | --- |
+| **Dateigrößen-Limit** | `8 MiB` | `8 MiB` |
+| **Integrität** | `fnv1a64` + `sha256` über kanonisches JSON (ohne Prüfsummenfelder) | `fnv1a64` + `sha256` + `start_scene_sha256` über die exakten `World::serialize`-Bytes |
+| **Gleitkommazahlen** | Exakte IEEE-754-`binary32`-Ganzzahlwörter (kein Dezimal-Rundungsverlust) | Reine Ganzzahl-Ticks, 32-Bit-`input_bits`, UTF-8-`command_payload` |
+| **Kapazitäts-Limits** | Max. `128` Körper, `100.000` Spur-Zellen, `1` Bruch pro referenziertem Körper | Max. `65.536` geordnete Events |
+| **Abwärtskompatibilität** | Lädt v1 (`tests/replay/v1.json`), prüft Integrität, leitet Takt/Hash ab, migriert auf v2 | Version `1` fest |
+
+:::note[Was `fnv1a64` und `sha256` schützen — und was nicht]
+Die doppelten Prüfsummen erkennen abgeschnittene Dateien, Bitfehler und versehentliche Textänderungen zuverlässig. Sie sind jedoch **keine kryptografische Signatur** eines fremden Absenders (`engine/replay_core/README.md`).
+:::
+
+## Grenzen und offene Punkte
+
+- **Jolt-Kontaktzustand beim Laden eines Spielstands:** `SavePackage` speichert Position, Geschwindigkeit und Aktivität jedes Körpers, aber nicht die internen Kontakt-Caches von Jolt (`sim_core` bietet dafür noch keine Restore-API). Um einen laufenden Kontakt bit-identisch fortzusetzen, muss aktuell das `ReplayTape` vom Start weg abgespielt werden.
+- **Tastenbelegung gehört dem Host:** `replay_core` enthält bewusst keine Tastatur-Logik. Die Taste **F9** im Editor ist in `apps/wind_editor/input.cpp` verdrahtet und ruft `Session::repro()` (`tools/capture/repro.cpp`) auf — getrennt vom `ReplayTape`-Dateiformat.
+- **Keine UI-Menüs für `SavePackage` / `ReplayTape` im Editor:** Der Editor speichert heute Szenen als `world_core`-JSON (`Sichern` / `Strg+S`) und schreibt Fehler-Repros per `F9`; ein dedizierter „Replay-Player“ in der ImGui-Leiste ist noch nicht eingebaut.

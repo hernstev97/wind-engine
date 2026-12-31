@@ -1,0 +1,76 @@
+---
+title: Wasser, Wasserfall & Unterwasser
+description: Seen mit Brechung und Kaustik, Watwellen, 250.000 GPU-SPH-Partikel für Stromschnellen und Wasserfälle sowie das Unterwasser-Snell-Fenster bei 48,6°.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Das Wassersystem der Wind Engine deckt vier zusammenhängende Bereiche ab: ruhige Seen mit Brechung, Beer-Lambert-Absorption und Kaustik (WIND-9), interaktive Watwellen und Spritzer auf der CPU (WIND-15/17), bis zu 250.000 GPU-Wasserpartikel (SPH-SWE) für Stromschnellen, Felsüberspülung und 3-Meter-Wasserfälle mit Gischt (WIND-16/18/24/25) sowie die Unterwasser-Ansicht mit Snell-Fenster bei 48,6° und sauberem TAA-Tauchübergang (WIND-19)."
+  paths={['engine/nature_sim/src/shallow_water.cpp', 'engine/nature_sim/src/overwash.cpp', 'engine/nature_sim/src/lake_wave_field.cpp', 'engine/render_vk/src/water.cpp', 'engine/render_vk/src/sph.cpp', 'engine/render_vk/src/sph_domain.cpp', 'engine/render_vk/shaders/sph.slang', 'engine/render_vk/shaders/rapids.slang', 'engine/render_vk/shaders/water.slang', 'engine/render_vk/shaders/immersion.slang', 'tools/capture/river.cpp']}
+/>
+
+## Was das System tut
+
+Wasser verhält sich je nach Situation völlig anders — ein ruhiger Bergsee braucht andere Mathematik als ein Wasserfall über Felsen. Die Wind Engine kombiniert deshalb drei spezialisierte physikalische Modelle unter einem gemeinsamen Optik-Shader (`water.slang`):
+
+1. **Ruhige & bewegte Seen (`WIND-9` & `WIND-17`):** Das Wasser bricht das Bild des Seebodens darunter (Screen-Space-Refraktion mit 4-Tap-Vordergrundschutz, damit trockene Objekte vor dem See niemals ins Wasser „bluten“). Licht wird nach dem **Beer-Lambert-Gesetz** mit der Wassertiefe gedämpft (Rot verschwindet zuerst, Blau-Grün bleibt am tiefsten). Bei flachem Blickwinkel übernimmt eine planare Spiegelung (Fresnel-Effekt). Läuft der Roboter hinein oder fällt eine Bohle ins Wasser, berechnet `nature::LakeWaveField` echte Ringwellen, V-Kielwasser, Strömungsdrift und ballistische Spritzer-Tropfen.
+2. **CPU-Flachwasser & Fels-Überspülung (`WIND-14` & `WIND-16`):** `nature::ShallowWater` und `Overwash` lösen auf der CPU die 2D-Flachwassergleichungen (SWE) mit Manning-Reibung, adaptiven CFL-Zeitschritten und einer abklingenden Felsnässe-Historie.
+3. **250K GPU-SPH-SWE für Stromschnellen & Wasserfälle (`WIND-24`, `18`, `25`, `31`):** Für reißende Bäche und 3-Meter-Wasserfälle laufen **15 Vulkan-Compute-Kernel** (`sph.slang` + `rapids.slang`) mit wählbar `64K`, `128K` oder `250K` Wasserpartikeln. Partikel prallen über ein enges Vorzeichen-Abstandsfeld (**SDF**) an gescannten 4K-Felsen ab, schieben advektierten Schaum und Sediment-Trübung flussabwärts, springen an Klippen ballistisch ab, bilden zusammenhängende 32-Segment-Wasserfall-Vorhänge (`id = 9`) und wirbeln im Wind treibende Aerosol-Gischt (`id = 10`) auf.
+4. **Unterwasser & Snell-Fenster (`WIND-19`):** Taucht die Kamera unter die Wasseroberfläche, zeigt der Blick nach oben genau das reale optische Phänomen des **Snell-Fensters**: Bis zum kritischen Winkel von **48,6°** (`arcsin(1 / 1,333)`) sieht man durch eine helle Öffnung den Himmel, das Ufer und sogar den stürzenden Wasserfall; außerhalb von 48,6° herrscht **Totalreflexion (TIR)** — die Wasseroberfläche wirkt wie ein perfekter Spiegel des Flussbetts.
+
+<Screenshot
+  src="diagrams/sph-water-pipeline.svg"
+  alt="Ablauf der 15 Compute-Kernel der 250K-SPH-SWE-Pipeline von Spatial Hash über Kräfte und SDF-Kollision bis zu Schaum-Advektion und Wasserfall-Vorhängen"
+  caption="Die 250K GPU SPH-SWE-Pipeline (WIND-24/18/25): Pro 60-Hz-Tick laufen 3 Partikel-Substeps (dt = 1/180 s), danach rekonstruieren 6 Oberflächen- und Schaum-Kernel das Flussbild, 32-Segment-Wasserfälle und Gischt."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/render_vk/src/sph.cpp & shaders/sph.slang, rapids.slang)"
+/>
+
+## Wichtigste Typen und Dateien
+
+| Schicht | Dateien / Symbole | Aufgabe |
+| --- | --- | --- |
+| **CPU-Wellengitter** | `nature::LakeWaveField` (`lake_wave_field.hpp/.cpp`) | 2D-gedämpfte Wellengleichung (gestaffeltes Gitter), reflektierende Ufer, `BodyContact`-Ankopplung (Roboter/Bohlen/Kugel), bis `256` ballistische Tropfen mit Wind-Widerstand & Sekundärwellen. |
+| **CPU-Flachwasser** | `nature::ShallowWater`, `nature::Overwash` (`shallow_water.cpp`, `overwash.cpp`) | Konservative 2D-SWE mit Quellen (`Spring`), offenen Rändern, Wasserfall-Lippen-Erkennung (`WaterfallEmitter`) und exponentiell abtrocknender Nässe (`film_m = 3 mm`). |
+| **GPU-SPH-Kern** | `render::Sph` (`sph.hpp`, `sph.cpp`, `sph_domain.cpp`), `sph.slang`, `rapids.slang` | `64k` / `128k` / `250k` Partikel, 3× verfeinerte Domäne, `RockProxy`-SDF-Kollisionen, 9-Ebenen-1-cm-Nässehistorie, 3 phasenversetzte UV-Schaum-Charts, 32-Segment-Wasserfall-Vorhänge & Gischt. |
+| **Optik & Unterwasser** | `water.cpp`, `water.slang`, `immersion.slang`, `scene.slang` (`classifyEye`) | Brechung (`±14 px`), Beer-Lambert-Extinktion, Voronoi-Kaustik, planare Spiegelung (`W/2×H/2`), `384×384` Luft-Hemisphäre, Snell-Fenster & TIR, Split-Nahebene für Halb-Tauch-Kameras. |
+| **Fluss-Szene** | `capture::Reach` (`tools/capture/river.cpp`) | Prozeduraler Flusscanyon (`80×80` Raster à `0,12 m`, 3-m-Wasserfall-Stufe, 12–28 gescannte Felsen), genutzt von `Showcase`, `Stromschnellen` und `rendercheck rapids`. |
+
+## Unterwasser-Optik und das Snell-Fenster (`WIND-19`)
+
+<Screenshot
+  src="diagrams/snell-window.svg"
+  alt="Physikalischer Strahlengang unter Wasser mit 48,6-Grad-Snell-Fenster, Totalreflexion, Beer-Lambert-Absorption und TAA-Tauchschutz"
+  caption="Unter Wasser trennt der kritische Winkel von 48,6° zwei Welten: Innerhalb des Kegels bricht das Licht aus der 384×384-Luft-Hemisphäre herein, außerhalb spiegelt Totalreflexion (F = 1,0) den Grund."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/render_vk/shaders/water.slang & immersion.slang)"
+/>
+
+### Wie funktioniert der nahtlose Tauchübergang?
+Besonders knifflig in 3D-Engines ist der Moment, in dem die Kamera **genau durch die Wasseroberfläche** taucht (halb Luft, halb Wasser):
+1. `cullMain` (Thread 0 in `scene.slang`) testet die Kameraposition exakt gegen das aktuell verschobene Wasserdreieck und schreibt Wasserstand, signierte Augenhöhe und einen Nahebenen-Schutz (`nearPlaneGuard`) in den `medium`-Puffer.
+2. `nearHeight(at)` in `immersion.slang` projiziert die Wasseroberfläche **pixelgenau auf die Kamera-Nahebene** — obere Bildzeilen liegen in der Luft, untere im Wasser, ohne schwarze Spaltzeilen.
+3. `composite.slang` berechnet für jeden Pixel exakt das Stück des Sehstrahls, das wirklich im Wasser liegt, und wendet dort genau **einmal** die Beer-Lambert-Extinktion an.
+4. `taa.slang` kodiert den Medium-Zustand (`wet`, `guard`, `eyeWet`) in die temporale Klasse und schaltet bei Schnitt der Nahebene den Subpixel-Jitter ab, sodass beim Ein- und Auftauchen **0 Geisterbilder** entstehen.
+
+## Schlüsselparameter & Budgets
+
+| Parameter / Messgröße | Wert | Fundstelle |
+| --- | --- | --- |
+| Brechungsindex / Fresnel `F₀` | `IOR = 1,333`, `F₀ = 0,02037`, kritischer Winkel `48,6066°` | `water.slang`, `scripts/check_snell.py` |
+| Beer-Lambert-Extinktion `σ` | `(0,93 · 0,442 · 0,316) m⁻¹` (See), `(1,76 · 1,58 · 1,44)×` in Flussszenen + `ln(2)·sediment` | `view.slang`, `water.slang` |
+| SPH-Partikelstufen & Budgets (1080p TAA) | `64K` (`≤ 1,2 ms`, gemessen `0,93 ms`), `128K` (`≤ 2,0 ms`, `0,93 ms`), `250K` (`≤ 3,5 ms`, `1,93–2,04 ms` in Rapids) | `sph.cpp`, `scripts/check_sph.py`, Thread 0681 |
+| Statischer See / Unterwasser-Budget | `Water P95 ≤ 1,0 ms` (gemessen in WIND-21: `0,46 ms` Full, `0,91 ms` Unterwasser) | `scripts/bench_underwater.py`, Thread 0681 |
+| Massenerhaltung SPH (600 Ticks) | `37,79456 m³` konstant, `0` Drift, `0` verlorene Partikel, `0` NaN/Inf | Thread 0661 (`WIND-24`) |
+| Wind-Kopplung (WIND-21) | `ripple()` tastet 3D-Wind bei `z + 0,30 m`; Gischt-Drift mit `dragK = 0,85` (Tropfen) bis `12,0 s⁻¹` (Nebel) | `water.slang`, `scene.slang` |
+
+:::caution[Achtung bei SPH + 4× MSAA]
+Der 250K-SPH-Partikelpfad ist auf **1× Single-Sample + TAA** ausgelegt (so laufen `Showcase`, `Stromschnellen` und `rendercheck rapids`). Ein separater 64K-Vergleich mit **4× MSAA** überschritt in WIND-24 das 1,2-ms-Wasserbudget (`1,638 ms`, `docs/agents/fidelity-and-benchmarks.md`).
+:::
+
+## Grenzen und offene Punkte
+
+- **Fester lokaler Ausschnitt für SPH:** Die GPU-Partikelsimulation deckt ein festes lokales Fluss-/Becken-Raster (Eingabe `≤ 100×100` bei `≤ 0,13 m`, intern `3×` verfeinert, Volumen `< 200 m³`) ab — kein unbegrenzter Ozean.
+- **SPH-Shader nicht im Editor-Hot-Reload:** Die 15 Compute-Shader in `sph.slang` und `rapids.slang` werden in `Sph::init` direkt geladen und sind nicht Teil der 33 Hot-Reload-Einstiegspunkte (`engine/render_vk/src/pipelines.cpp`).
+- **Hot-Reload-Lücke bei `immersion.slang`:** `tools/capture/reload.cpp` überwacht im Verzeichnis-Modus 30 `.slang`-Dateien und lässt `immersion.slang` versehentlich aus (obwohl `scripts/editor_shaders.py` sie mitkompiliert) — siehe [Offene Punkte](/projekt/offene-punkte/).
+- **Bekannte Feinheiten aus WIND-19:** Leichte Treppung am Snell-Rand bei 400 % Vergrößerung, angenäherte Unterwasser-Parallaxe und ungeprüfte extreme Tauchwinkel (Thread 0675).

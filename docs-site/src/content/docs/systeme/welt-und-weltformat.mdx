@@ -1,0 +1,112 @@
+---
+title: Welt & Weltformat
+description: Wie die Wind Engine 3D-Welten als versioniertes JSON speichert, in vier unveränderliche Chunks aufteilt und per world_hash absichert.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Das Modul world_core verwaltet den gesamten Zustand einer 3D-Welt als deterministische Folge aus JSON-Befehlen. Es erzeugt daraus vier unveränderliche Geländekacheln (TerrainChunkMesh), berechnet zusammenhängende Seeufer (ShoreGraph) und liefert einen eindeutigen Fingerabdruck (world_hash). Alle anderen Module lesen ausschließlich schreibgeschützte Snapshots."
+  paths={['engine/world_core/include/wind/world/world.hpp', 'engine/world_core/include/wind/world/terrain.hpp', 'engine/world_core/src/world.cpp', 'engine/world_core/src/codec.cpp', 'engine/world_core/src/io.cpp', 'engine/world_core/src/shore.cpp', 'engine/world_core/src/terrain.cpp', 'examples/world/']}
+/>
+
+## Was das System tut
+
+In vielen Spiele-Engines ist eine „Welt“ eine riesige, undurchsichtige Binärdatei. In der Wind Engine ist eine Welt dagegen wie ein **Rezept** aufgebaut: Sie speichert eine Basis-Landschaft (64 × 64 m flacher Boden) plus die geordnete Liste aller Bearbeitungsschritte (`commands`), die darauf angewendet wurden.
+
+Daraus ergeben sich vier große Vorteile:
+- **Lesbar und versionierbar:** Jede Weltdatei ist reines UTF-8-JSON (`schema: 1`). Menschen und Coding-Agenten können Änderungen direkt im `git diff` lesen.
+- **Bit-identisch reproduzierbar:** Alle Koordinaten sind **ganze Millimeter** (`±32.000 mm`). Dieselbe Befehlsliste erzeugt auf jedem Linux-Rechner exakt dieselbe Geometrie und denselben `world_hash`.
+- **Unveränderliche Snapshots:** Nach jedem Befehl veröffentlicht `wind::world::World` einen neuen schreibgeschützten `Snapshot` (`std::shared_ptr<const Snapshot>`). Physik und Grafik können darauf zugreifen, ohne Sperren zu halten.
+- **Sicheres Speichern:** `save_atomic()` (`engine/world_core/src/io.cpp`) schreibt immer zuerst in eine temporäre Datei `.wind-XXXXXX` im selben Ordner, ruft `fsync()` auf und benennt sie dann atomar um (`rename`). Ein Stromausfall hinterlässt niemals eine halbe Datei.
+
+<Screenshot
+  src="diagrams/coordinate-system.svg"
+  alt="Koordinatensystem und 4-Chunk-Aufteilung der 64x64 m großen Welt"
+  caption="Jede Welt umfasst ±32 m in X und Y, aufgeteilt in vier 32×32-m-Chunks (SW, SE, NW, NE). Die Höhe Z reicht von -32.000 bis +32.000 mm."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/world_core/src/terrain.cpp)"
+/>
+
+## Wichtigste Typen und Dateien
+
+| Typ / Datei | Aufgabe |
+| --- | --- |
+| `wind::world::World` (`world.hpp`, `src/world.cpp`) | Besitzer der Weltgeschichte (`log`, `history`, `cursor`, `ids`), führt `load`, `apply`, `replay`, `inspect`, `serialize` und `save_file` aus. |
+| `wind::world::Snapshot` (`world.hpp`) | Unveränderliches Abbild eines Zustands: 4× `std::shared_ptr<const TerrainChunkMesh>`, `placements`, `lakes`, `paths`, `world_hash`, `revision`, `seed`, `playing`, `tick`. Bietet `resolve(Handle)`, `raycast()` und `surface_below()`. |
+| `wind::world::TerrainChunkMesh` (`terrain.hpp`, `src/terrain.cpp`) | Fertiges Dreiecksnetz eines 32×32-m-Chunks: `positions`, `normals`, `triangles` (mit `material_id`), `shore` (`ShoreSample`), `water` (`WaterVertex[3]`) sowie `raycast()`. |
+| `wind::world::Handle` (`world.hpp`) | Generations-Handle (`slot`, `generation`) für platzierte Objekte. Nach einem Undo ist ein altes Handle dauerhaft ungültig; Redo vergibt eine neue Generation. |
+| `codec.cpp` | Einziger strikter JSON-Parser und JSON-Schema-Generator (`wind::world::schema()`, Draft 2020-12). |
+| `shore.cpp` | Clippt geflutete Wasserdreiecke exakt über Chunk-Nähte und berechnet mit `ShoreGraph` (Union-Find) die verbundene Uferfeuchte. |
+
+## Datenfluss beim Laden und Bearbeiten
+
+```mermaid
+flowchart LR
+  JSON["Szenen-JSON\n(schema: 1, ≤ 4 MiB)"] --> CODEC["codec.cpp\nStrikte Validierung\n(Tiefe ≤ 16, keine Duplikate)"]
+  CODEC --> LOG["World::load / apply\nKopie des Zustands"]
+  LOG --> DIRTY["Dirty-Chunk-Erkennung\n(Pinselradius + 1 Halo-Zelle)"]
+  DIRTY --> MESH["terrain.cpp\nDreiecke + Halo-Normalen\n(nur betroffene Chunks)"]
+  MESH --> SHORE["shore.cpp\nWasserdreiecke + ShoreGraph\n(Copy-on-Write bei Nachbarn)"]
+  SHORE --> SNAP["Unveränderlicher Snapshot\n+ fnv1a64 world_hash"]
+```
+
+Ein schönes Detail beim Nachladen (`World::load`): Bleiben Generator und Terrain-Schlüssel eines Chunks unverändert, übernimmt `world_core` den bestehenden `std::shared_ptr<const TerrainChunkMesh>` direkt — unveränderte Quadranten werden gar nicht erst neu vernetzt.
+
+## Aufbau des Welt-JSON-Formats (`schema: 1`)
+
+Die kleinste gültige Welt (`examples/world/empty.json`) besteht aus genau einer Zeile:
+
+```json
+{"schema":1,"commands":[]}
+```
+
+Eine typische gespeicherte Landschaft (wie `examples/terrain/hill_and_lake.json`) enthält diese Felder (`engine/world_core/src/codec.cpp`):
+
+| Feld | Typ | Pflicht | Wertebereich / Standard | Bedeutung |
+| --- | --- | --- | --- | --- |
+| `schema` | Ganzzahl | Ja | genau `1` | Feste Format-Version. |
+| `commands` | Array | Ja | `0..1.024` Einträge | Vollständige Befehlsliste inklusive `undo`/`redo`. |
+| `generator` | Ganzzahl | Nein | `1` oder `2` (Standard `1`) | `1` = 1-m-Zellen (`2.048` Tri/Chunk); `2` = 0,25-m-Zellen (`32.768` Tri/Chunk). |
+| `seed` | Ganzzahl | Nein | `0..4.294.967.295` (Standard `0`) | 32-Bit-Startwert für das Ridge-Rauschen im Terrain. |
+| `revision` | Ganzzahl | Nein | `0..1.024` | Muss exakt `commands.size()` entsprechen (sonst `REVISION_CONFLICT`). |
+| `tick` | Ganzzahl | Nein | `0..4.294.967.295` (Standard `0`) | Aktueller Welt-Tick. |
+| `base_world_hash` | String | Nein | `fnv1a64:...` | Muss exakt zum Hash von `generator` passen (`BASE_MISMATCH`). |
+| `command_ticks` | Array | Nein | `0..1.024` Ticks (Standard `0`) | Muss gleich lang wie `commands`, monoton steigend und `<= tick` sein. |
+
+### Wie entsteht der `world_hash`?
+Der Fingerabdruck `world_hash` (`engine/world_core/src/world.cpp`) nutzt 64-Bit-FNV-1a (`engine/common/fingerprint.hpp`) über:
+1. Den Generator-Basis-Hash (`wind/flat-64m/generator-1` bzw. `-2`)
+2. Optional `/seed=<seed>/`, falls `seed != 0`
+3. Den aktuellen `tick`
+4. Alle **aktiven** Befehle (`history[0..cursor-1]`) in kompakter, schlüsselsortierter JSON-Darstellung plus ihren jeweiligen `command_tick`.
+
+Nicht enthalten sind `undo`/`redo`-Steuerbefehle und verworfene Redo-Zweige. Deshalb führt ein Undo exakt zum alten `world_hash` zurück!
+
+<div class="we-compare">
+  <Screenshot
+    src="repo/wind-1-before.png"
+    alt="Kalibrierungsszene vor einem JSON-Befehl: der grüne Ost-Marker steht rechts"
+    caption="Vorher (Rev. 4, world_hash fnv1a64:a210e44f47d93f62): Der mintfarbene Ost-Marker steht rechts bei [2280, 350, 0] mm."
+    source="reports/wind-1/before.png"
+  />
+  <Screenshot
+    src="repo/wind-1-after.png"
+    alt="Kalibrierungsszene nach einem einzelnen JSON-Befehl: der Ost-Marker steht links hinter dem Turm"
+    caption="Nachher (world_hash fnv1a64:2e0a398705ede5d9): Ein einzelner JSON-Befehl versetzt den Marker nach [-2550, 1900, 0] mm — nachprüfbar per Hash und 323,97 px Schwerpunkt-Verschiebung."
+    source="reports/wind-1/after.png"
+  />
+</div>
+
+## Harte Grenzen und Validierungsregeln
+
+- **Maximale Dateigröße:** `4 MiB` (`4.194.304` Bytes → sonst Exit-Code `4`, `INPUT_BUDGET`).
+- **Maximale Befehlszahl:** `1.024` Einträge im Log (`HISTORY_BUDGET`, Exit `4`).
+- **Strikte Ganzzahlen:** Gleitkommazahlen wie `1.0`, wissenschaftliche Notation oder Booleans werden abgelehnt (`INVALID_INTEGER`, Exit `2`).
+- **Strikte Objekte:** Keine NUL-Bytes, JSON-Tiefe maximal `16`, keine doppelten Schlüssel (`DUPLICATE_KEY`), keine unbekannten Felder (`UNKNOWN_FIELD` mit genauem RFC-6901-JSON-Pointer).
+- **Kartengröße:** Fest auf `±32.000 mm` (`64 × 64 m`) begrenzt; für 15-km²-Wiesen nutzt der Streaming-Ring externe Oberflächenabfragen (`MeadowSurfaceQuery`).
+
+## Offene Punkte & Unklarheiten
+
+- **Format-Versionierung:** Aktuell gibt es nur `schema: 1`. Für einen künftigen Wechsel auf ein 3D-Voxel-/SDF-Terrain-Backend (Phase 2) ist noch kein neues Szenen-Schema (`schema: 2`) definiert.
+- **Weltgröße jenseits 64 × 64 m:** `world_core` selbst kennt heute exakt 4 Chunks (`std::array<..., 4>`). Großflächiges Multi-Chunk-Streaming für editierbares Terrain ist bewusst noch nicht Teil von Phase 0/1 (`AGENTS.md`, Regel 6).

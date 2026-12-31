@@ -1,0 +1,86 @@
+---
+title: Physik (Jolt, Z-up)
+description: Deterministische 60-Hz-Starrkörper- und Charakter-Physik mit Jolt Physics — Gelände-Dreiecke, Kugel, brechender Steg, Auftrieb und Roboter unit-07.
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Das Modul sim_core kapselt Jolt Physics (v5.7.0) in einem festen 60-Hz-Zeittakt im rechtshändigen Z-up-Koordinatensystem. Es lädt Gelände ausschließlich als Dreiecksnetze (TerrainChunkMesh), simuliert Kugeln, Felsen, brechende Holzbohlen mit Wasser-Auftrieb sowie den 275 kg schweren Roboter unit-07 — komplett deterministisch auf der CPU und mit 0 Heap-Allokationen im laufenden Tick."
+  paths={['engine/sim_core/include/wind/sim/simulation.hpp', 'engine/sim_core/include/wind/sim/ball.hpp', 'engine/sim_core/include/wind/sim/robot.hpp', 'engine/sim_core/src/simulation.cpp', 'engine/sim_core/src/ball.cpp', 'engine/sim_core/src/contact.cpp', 'engine/sim_core/src/decks.hpp', 'engine/sim_core/src/robot.cpp', 'engine/sim_core/Jolt.cmake']}
+/>
+
+## Was das System tut
+
+Physik in einer 3D-Engine sorgt dafür, dass Objekte fallen, Hügel hinunterrollen, an Felsen abprallen, auf Wasser schwimmen (oder sinken) und nicht durch den Boden rutschen. In der Wind Engine leistet `sim_core` vier Hauptaufgaben:
+
+1. **Gelände-Kollision ohne Höhenfeld-Trick:** Jolt bekommt die exakten Dreiecke (`TerrainChunkMesh`) samt `material_id` pro Dreieck. Wird ein Chunk im Editor umgeformt, tauscht `replace_terrain()` die Kollisionsform aus und weckt schlafende Körper in der Umgebung ohne Heap-Allokation wieder auf (`engine/sim_core/src/simulation.cpp`).
+2. **Rollende Kugel & brechender 6-Bohlen-Steg (`BallRun`):** Eine Kugel (`r = 0,5 m`, Standard `32 kg` auf Steg-Szenen) rollt über Gelände und Holzbohlen. Kontaktimpulse werden pro Tick an `placement::BridgeAssembly` weitergereicht. Bricht die Opferbohle, schaltet `release_box()` die Bohle im selben Körper von `Static` auf `Dynamic` um und stößt sie ins Wasser.
+3. **Auftrieb, Strömung und Wellen-Rückkopplung:** Dynamische Körper im See bekommen Auftrieb (`1.000 kg/m³` Wasserdichte), Strömungswiderstand und speisen ihre Geschwindigkeit und Tauchfläche als `nature::BodyContact` direkt in das `LakeWaveField` zurück — so erzeugen sinkende Bohlen und watende Füße echte Ringwellen und Spritzer.
+4. **Roboter-Steuerung (`RobotRun`):** Ein `275 kg` schwerer `JPH::CharacterVirtual` (aufrechte Kapsel, `r = 0,188 m`) steuert `unit-07` über Steigungen, Stufen und durchbiegende Holzbohlen, gekoppelt an analytische 2-Gelenk-Bein-IK und 18 Sohlen-Tastpunkte pro Fuß.
+
+<Screenshot
+  src="diagrams/bridge-fracture-physics.svg"
+  alt="Zusammenspiel von Jolt-Kontakten, Euler-Bernoulli-Balken in BridgeAssembly, Bohlenbruch und Wasser-Auftrieb"
+  caption="Physik-Kette am 6-Bohlen-Holzsteg: Jolt meldet vertikale Kontaktimpulse an BridgeAssembly. Überschreitet die Biegespannung das Bruchlimit der Opferbohle (Bohle 0), wechselt sie in-place auf Dynamic und fällt ins Wasser."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/sim_core/src/decks.hpp & simulation.cpp)"
+/>
+
+## Wichtigste Typen und Dateien
+
+| Typ / Datei | Aufgabe |
+| --- | --- |
+| `wind::sim::Simulation` (`simulation.hpp`, `src/simulation.cpp`) | Hauptklasse: verwaltet Jolt `PhysicsSystem`, 2 Kollisions-Layer (`fixed = 0`, `moving = 1`), max. `128` Körper und max. `4` Terrain-Chunks bei `ticks_per_second = 60`. |
+| `wind::sim::BodyHandle` (`simulation.hpp`) | Sicherer Körper-Zeiger über `std::weak_ptr<const Generation>`. Verhindert jede Wiederverwendung gelöschter Jolt-Body-IDs (`Error::stale_handle`). |
+| `wind::sim::BallRun` (`ball.hpp`, `src/ball.cpp`) | Kompletter Simulationslauf für Kugel + Gelände + Felsen + Stege + Wasserwellen. |
+| `diagnose_contacts()` (`contact.hpp` / `src/contact.cpp`) | Unabhängiges 3D-Punkt-zu-Dreieck-Orakel (ohne Jolt), das den Kontaktfehler in Millimetern direkt gegen die rohen `TerrainChunkMesh`-Dreiecke nachmisst. |
+| `Decks` (`src/decks.hpp`) | Interne Kopplung zwischen Jolt, `placement::BridgeAssembly` (bis zu `12` Stege × `6` Bohlen) und `nature::LakeWaveField` (`144×144`). |
+| `wind::sim::RobotRun` (`robot.hpp`, `src/robot.cpp`, `src/robot_spec.cpp`) | Steuert `unit-07` (Gehen, Sprinten, Springen, 4 gedämpfte Federn, 2-Gelenk-IK, 18-Punkt-Sohle, `sight_fraction` für die Kamera). |
+
+## Datenfluss in einem 60-Hz-Physikschritt
+
+```mermaid
+flowchart LR
+  IN["Eingabe / Startzustand\nSnapshot + optional RobotInput"] --> BUOY["1. Auftrieb & Strömung\nApplyBuoyancyImpulse\n+ FlowProbe-Override"]
+  BUOY --> JOLT["2. Jolt PhysicsSystem::Update\n60 Hz · 1 oder 4 Substeps\nSingle-Threaded + 32-KiB-PMR-Pool"]
+  JOLT --> LIST["3. ContactListener (Supports)\nVertikalimpuls aus v_z-Delta\nnormal.z ≥ 0,75 (Terrain) / 0,90 (Steg)"]
+  LIST --> DECK["4. BridgeAssembly::step\nDurchbiegung & Spannung\nbei Bruch → release_box()"]
+  DECK --> WAVE["5. LakeWaveField::step\nBodyContact → Ringwellen\n& ballistische Spritzer"]
+  WAVE --> OUT["BodyState / BallPose / RobotPose\n+ PlankPose[] für Renderer"]
+```
+
+## Wichtige Parameter und Betriebsmodi
+
+### Drei Kontakt-Modi (`Simulation::Contacts`)
+- **`standard`:** `1` Substep pro Tick, Gravitation `(0, 0, -9,81) m/s²`, `mPenetrationSlop = 2 mm`, `mLinearCastThreshold = 0,04 m`.
+- **`fine`:** `4` Substeps pro Tick, `mSpeculativeContactDistance = 3 mm`, `mPenetrationSlop = 0,5 mm` (Standard für `BallRun` ohne Steg).
+- **`deck`:** Wie `fine`, aber mit exakter Standard-Erdbeschleunigung `-9,80665 m/s²` (`nature::gravity_m_s2`), damit Jolt und die Balkenstatik in `nature_sim` exakt übereinstimmen (Standard sobald ein `timber-bridge` existiert).
+
+### Determinismus-Einstellungen (`engine/sim_core/Jolt.cmake`)
+Damit dieselbe Eingabe auf jeder x86-64-Linux-CPU bit-identische Positionen liefert, baut `sim_core` Jolt mit:
+- `CROSS_PLATFORM_DETERMINISTIC ON`, alle GPU-Backends von Jolt (`VK`, `DX12`, `MTL`) `OFF`
+- Baseline-SIMD (`SSE4`, `AVX`, `AVX2`, `AVX512`, `FMADD` alle `OFF`)
+- Strikte Gleitkomma-Flags: `-fno-fast-math -ffp-contract=off -fno-associative-math`
+- Einzelthread-Jobsystem (`JPH::JobSystemSingleThreaded`)
+
+### Auftrieb und Dichten
+- Standard-Holzdichte: `550 kg/m³` (trockenes Holz schwimmt auf Wasser mit `1.000 kg/m³`).
+- Im Unterwasser- und Bruchtest (`WIND-9`): Kugel mit `--ball-mass-kg 620` (statt `32 kg`) und Holz mit `--timber-kg-m3 1100` — beide sinken nach dem Stegbruch realistisch auf den Seeboden.
+- Strömungswiderstand: linearer Drag `0,47` für Kugeln, `1,1` für Quader/Bohlen, Winkel-Drag `1,0`.
+
+:::tip[Zero-Allocation-Pool für Jolt]
+Jolt legt beim Entfernen oder Aktualisieren von Körpern normalerweise kurzfristig kleine Heap-Listen an. `Simulation::Impl` fängt das mit einem eigenen `32 KiB`-PMR-Pool (`thread_local`) und einem `4 MiB`-`TempAllocatorImpl` ab. Dadurch laufen selbst 1.800-Frame-Benchmarks mit exakt **0 dynamischen Heap-Allokationen** (`steady_calls == 0`).
+:::
+
+## Grenzen
+
+- **Körper-Limit:** Maximal `128` Körper gleichzeitig (`body_capacity = 128`), davon bis zu `4` Terrain-Chunks (`terrain_capacity = 4`) und maximal `12` Holzstege (je 8 Körper: 6 Bohlen + 2 Widerlager).
+- **Koordinaten-Grenze:** Alle Terrain-Vertices müssen innerhalb `±65.504 m` liegen (Jolt-BVH-Bereich).
+- **Erster See für Wellenfeld:** `Decks::build_water()` rasterisiert das dynamische `144×144`-`LakeWaveField` für den **ersten** See (`snapshot.lakes.front()`); weitere Seen in derselben Szene nutzen eine ebene Auftriebsebene ohne Wellenfeld (`engine/sim_core/src/decks.hpp`).
+- **Optionales Physik-Plugin:** Über `-DWIND_EXTERNAL_PHYSICS_DIR=<dir>` kann eine externe statische Bibliothek `ExternalPhysicsCore` neben Jolt eingebunden werden (`contracts.physics_option`).
+
+## Offene Punkte & Unklarheiten
+
+- **Keine direkte Wiederherstellung interner Jolt-Kontaktzustände:** `Simulation` exportiert Position, Geschwindigkeit und Aktivität (`BodyState`), aber keine internen Jolt-Kontakt-Caches (`engine/replay_core/README.md`). Für eine bit-identische Fortsetzung muss eine Sitzung daher vom Startzustand neu durchgespielt werden.
+- **Horizontales Fußrutschen:** Vertikale Sohlenfehler (`±5 mm`) werden streng geprüft; horizontales Mikrorutschen eines aufgesetzten Roboterfußes ist bisher nur mittelbar über Spur- und Bildprüfungen abgedeckt (Thread-Retrospektive 0653).

@@ -1,0 +1,97 @@
+---
+title: Terrain & Boden-Blending
+description: 4-Chunk-Gelände mit Halo-Normalen, Pinsel-Profilen, verbundener Ufernässe und organischem 4K-Height-Map-Blending (Triplanar).
+---
+
+import PageMeta from '../../../components/PageMeta.astro';
+import Screenshot from '../../../components/Screenshot.astro';
+
+<PageMeta
+  summary="Das Terrain-System verbindet die CPU-Geometrie in world_core mit der triplanaren 4K-Boden-Schattierung in render_vk. Es formt 64×64 m große Landschaften nahtfrei über vier Chunks, schützt trockene Mulden per ShoreGraph vor falscher Feuchtigkeit und mischt vier gescannte 4K-Naturmaterialien anhand echter Höhenkarten (Height-Map-Blending) statt flacher Alpha-Übergänge."
+  paths={['engine/world_core/src/terrain.cpp', 'engine/world_core/src/shore.cpp', 'engine/render_vk/shaders/ground_blend.slang', 'engine/render_vk/shaders/ground_root.slang', 'engine/render_vk/shaders/landscape.slang', 'engine/render_vk/shaders/surface_output.slang', 'engine/render_vk/src/materials.cpp']}
+/>
+
+## Was das System tut
+
+Terrain in der Wind Engine besteht aus zwei sauber getrennten Hälften:
+
+1. **Geometrie & Feuchtigkeit auf der CPU (`world_core`):** Aus Pinselstrichen (`terrain.stroke`), Seen (`lake`) und Wegen (`path`) entstehen vier nahtfreie Dreiecksnetze (`TerrainChunkMesh`). Über einen 1-Zellen-Überlappungsrand (**Halo**) stimmen Positionen und Normalen an den Chunk-Grenzen `X = 0` und `Y = 0` bitgenau überein.
+2. **Triplanares 4K-Boden-Blending auf der GPU (`render_vk`, WIND-3 & WIND-21):** Anstatt eine einzige Textur platt von oben auf den Boden zu spannen (was an steilen Klippen sofort häßlich streckt), projiziert der Shader vier hochauflösende 4K-CC0-Materialien aus allen drei Raumrichtungen (**Triplanar-Mapping**). Übergänge zwischen Waldboden, Moosfels, Flusskies und steinigen Pfaden werden nicht linear verwischt, sondern über echte 4K-Höhenkarten (**Displacement Maps**) ausgespielt: Steinkuppen ragen scharf heraus, während Moos und Erde zuerst die Fugen füllen.
+
+<div class="we-compare">
+  <Screenshot
+    src="repo/wind-3-before.png"
+    alt="Vier-Chunk-Landschaft vor dem Anheben der Insel: der See bedeckt die Chunk-Kreuzung"
+    caption="Vorher (WIND-3, Rev. 8): Ein See bei -660 mm überdeckt genau die Kreuzung aller vier Chunks — ohne Naht oder Sprung."
+    source="reports/wind-3/window-before.png"
+  />
+  <Screenshot
+    src="repo/wind-3-after.png"
+    alt="Vier-Chunk-Landschaft nach einem einzigen Pinselstrich: Eine Insel ragt genau am Vier-Chunk-Eck aus dem See"
+    caption="Nachher (Rev. 9): Ein einzelner Ridge-Strich (raise_island.json) hebt am Vier-Chunk-Eck eine Insel mit neu berechneter, verbundener Ufernässe an."
+    source="reports/wind-3/window-after.png"
+  />
+</div>
+
+## Wichtigste Typen, Dateien und Pinsel-Profile
+
+### CPU-Geometrie (`engine/world_core/src/terrain.cpp`, `shore.cpp`)
+- **Auflösung nach Generator:**
+  - `generator == 1`: `1.000 mm` (1 m) Zellabstand → `32×32` Zellen, `1.089` Vertices, `2.048` Dreiecke pro Chunk.
+  - `generator == 2`: `250 mm` (0,25 m) Zellabstand → `128×128` Zellen, `16.641` Vertices, `32.768` Dreiecke pro Chunk (`131.072` Dreiecke gesamt).
+- **Drei Pinsel-Profile für `terrain.stroke`:**
+  - `plain`: weicher (`smoothstep`) oder linearer Hügel/Senke.
+  - `crater`: nur absenkend (`delta_mm < 0`), formt eine Senke mit leicht aufgeworfenem Kraterrand (`-0,18` Randwulst bei `t = 0,22`).
+  - `ridge`: addiert 3-Oktaven-Rauschen mit Welt-`seed` für zerklüftete Bergrücken.
+- **Gezogene Striche (`trail_mm`):** Vor dem Anwenden der Höhe wird pro Gitterpunkt der **kürzeste Abstand zu allen Strichsegmenten** berechnet — ein Hin- und Herfahren mit dem Pinsel schaukelt die Höhe daher nicht doppelt auf.
+- **Verbundene Uferfeuchte (`ShoreGraph`):** Eine Union-Find-Komponentenanalyse über Dreieckskanten und verschweißte Chunk-Nähte sorgt dafür, dass nur Bodenstellen feucht werden, die direkt mit einer echten gefluteten Wasserfläche verbunden sind. Eine tiefe trockene Mulde hinter einem Hügel bleibt trocken!
+
+### GPU-Boden-Blending (`ground_blend.slang`, `ground_root.slang`, `landscape.slang`)
+
+<Screenshot
+  src="diagrams/heightmap-ground-blending.svg"
+  alt="Vergleich zwischen linearem Alpha-Blending und Height-Map-Blending (reliefMix) sowie die vier Bausteine des 4K-Boden-Shaders"
+  caption="Wie das organische 4K-Boden-Blending (WIND-21) funktioniert: 4K-Höhenkarten lassen Kiesel und Felsrippen scharf durch Moos und Humus brechen, Anti-Tiling bricht Wiederholungen auf und ground_root.slang stimmt den Farbton exakt mit Grashalmen ab."
+  source="docs-site/scripts/generate_diagrams.py (nach engine/render_vk/shaders/ground_blend.slang & ground_root.slang)"
+/>
+
+## Datenfluss: Vom Pinselstrich bis zum 4K-Pixel
+
+```mermaid
+flowchart LR
+  OP["terrain.stroke / lake / path"] --> PATCH["Patch (cells+3)²\nGanzzahl-mm + Halo"]
+  PATCH --> MESH["TerrainChunkMesh\nDreiecke + material_id (1=Boden, 2=Weg)\n+ ShoreSample + WaterVertex"]
+  MESH --> GPU["render_vk::Geometry\nVertex-Upload (nur bei neuer Revision)"]
+  PACK["4K Ground Pack (CC0)\n4× Albedo/Normal (13 Mips)\n+ 3× R8 Displacement (13 Mips)"] --> SHADER["ground_blend.slang\nTriplanar pow(|n|,5) + Anti-Tiling\n+ reliefMix + Ufernässe + Pinselring"]
+  GPU --> SHADER
+```
+
+## Parameter und Material-Zuordnung (`ground_blend.slang`)
+
+Wenn das 4K-Ground-Pack geladen ist (Standard nach `scripts/setup_pbr.py --group all`), nutzt `ground_blend.slang` vier spezialisierte Textur-Slots:
+
+| Slot | 4K-CC0-Material | Kachelgröße (Terrain / Weg / Fluss) | Einsatz |
+| --- | --- | --- | --- |
+| `0` | `ganges_river_pebbles` (+ `disp.r8`) | `1,48 m` / `1,35 m` / `1,32 m` | Flussbett, untergetauchter Seeboden, fleckiger Wegkies |
+| `1` | `mossy_rock` (+ `disp.r8`) | `3,35 m` / `3,15 m` (Flussufer) | Steile Hänge, Felsbänke, bemooste Böschungen |
+| `2` | `forest_floor` (+ `disp.r8`) | `2,65 m` | Wiesenboden, Humus, Waldboden (geteilt mit Graswurzeln!) |
+| `3` | `stony_dirt_path` (geteilt mit WIND-2-Pack) | `2,05 m` | Wegkern, steinige Erde (`-172 MiB` VRAM durch Sharing) |
+
+- **Triplanar-Gewichte:** `pow(abs(normal), 5.0)`, schmale Anteile werden mit `smoothstep(0.025, 0.085, w)` sauber ausgeblendet (spart Texturabgriffe auf flachen Böden). Mit `--no-triplanar` schaltet der Shader zum Gegenbeweis auf reine Z-Projektion `(0, 0, 1)` um.
+- **Anti-Tiling:** Weicher 2-Frequenz-Domain-Warp (`groundMacroWarp`, Amplitude `0,16`) kombiniert mit einer gedrehten `0,29×`-Makro-Helligkeitsmodulation (`lerp(0.82, 1.20)` bei Mip `+3.0`).
+- **Weiche organische Wege (`id == 3`):** Abgerundete, ausgefranste offene Wegenden (`construction.cpp`), leicht wellige Kanten, eingestreute Kiesel-Inseln per `reliefMix` und bemooste Ränder.
+- **Dynamische Ufer- und Überspül-Nässe:**
+  - Statische Seen dunkeln feuchte Uferstellen ab (bis Faktor `0,36`, Rauheit `0,20..0,29`) und stellen unter Wasser wieder matte Kies-Rauheit (`0,76..0,92`) her.
+  - Bei dynamischem Wasser (Overwash / 250K SPH) liest `shoreFilm()` eine **8-Ebenen-Nässehistorie in 1-cm-Höhenscheiben** (32 cm Band um das Bett), sodass eine Welle genau die überspülte Schulter dunkel-glänzend hinterlässt, während eine trockene Kuppe 1 cm darüber komplett trocken bleibt.
+- **Pinsel-Overlay (`surface_output.slang::brushRing`):** Zeichnet den Pinselring mit konstanter Linienbreite (`fwidth`) über Gelände, Gras und Wasser — Cyan-Grün (`Heben`), Orange (`Senken`), Blau (`See`).
+- **Fallback ohne 4K-Scans (`landscape.slang`):** Fällt auf ein prozedurales 5-Oktaven-Rauschen mit analytischen Ableitungen und Voronoi-Felsbrüchen zurück.
+
+:::note[Bereit für Phase-2-Voxel]
+Sowohl die CPU-Schnittstelle (`TerrainChunkMesh`) als auch die GPU-Schattierung (`ground_blend.slang`, Triplanar) setzen an keiner Stelle eine 2,5D-Höhenkarte voraus. Die `TerrainChunkMesh`-Grenze wird in jedem Build per `contracts.terrain_boundary` geprüft.
+:::
+
+## Grenzen und offene Punkte
+
+- **Sichtbare Kachelung im älteren WIND-2-Flachboden:** In der reinen WIND-2-PBR-Kalibrierungsszene (`examples/pbr/scene.json`, Einzel-Scan-Modus ohne 4K-Ground-Pack) zeigt der flache Horizont noch leichte Textur-Wiederholung (`reports/wind-2/README.md`).
+- **Feste 64×64-m-Bearbeitungsfläche:** Die vier editierbaren Chunks decken `[-32, +32] m` ab; die weite Landschaft darüber hinaus (z. B. `4K-Felsental` oder `Showcase`) nutzt ein separates Fernhorizont-Relief (`id = 11`) und instanziierte 4K-Fels-Meshlets.
+- **Doku-Abweichung:** `docs/agents/rendercheck.md` spricht im Terrain-Abschnitt noch vom älteren `pow(abs(n), 4)` aus `landscape.slang` statt vom neuen `pow(abs(n), 5)` in `ground_blend.slang`.
